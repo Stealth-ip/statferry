@@ -1,0 +1,16 @@
+# Allow only files used by the container build. Local state, credentials,
+# captures, lab evidence, and Git metadata stay outside the build context.
+**
+!Dockerfile
+!go.mod
+!go.sum
+!LICENSE
+!THIRD_PARTY_NOTICES
+!cmd/
+!cmd/**/
+!cmd/**/*.go
+!internal/
+!internal/**/
+!internal/**/*.go
+!internal/iptoasn/ipv4.asn.gz
+**/*_test.go

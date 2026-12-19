@@ -1,0 +1,65 @@
+# Security design
+
+## RouterOS access
+
+Use a dedicated lab account in a custom RouterOS group with only `read` and
+`api` policies as the starting point. MikroTik's built-in `read` group
+includes additional privileges, including reboot and access to sensitive
+configuration. Restrict the account and service to the collector's management
+network or address. Verify TLS against the expected router identity and trusted
+CA. Fail closed on certificate or authentication errors.
+See the MikroTik [user policy reference](https://manual.mikrotik.com/docs/authentication-authorization-accounting/user/)
+and [API transport reference](https://manual.mikrotik.com/docs/developer-guides/api/).
+
+Expose typed collection operations backed by a fixed allowlist of command and
+argument combinations. Limit the properties retrieved to needed telemetry.
+Exclude mutation commands, arbitrary scripts, file operations, and general
+command passthrough. Treat controller replies and reported interface names
+as untrusted input. Validate configured destinations and reject redirects or
+controller-directed endpoint changes outside explicitly trusted lab endpoints.
+
+Use SNMP only for an explicit lab comparison. Configure a dedicated SNMPv3
+`authPriv` account with `read-access=yes`, `write-access=no` and a source
+restriction to the collector's isolated management address. Disable access via
+the default `public` community before enabling the agent. Store the username
+and separate authentication and privacy passphrases in protected files. The
+client sends only fixed indexed GETs. RouterOS SNMP service changes remain
+operator actions. [RouterOS SNMP manual](https://manual.mikrotik.com/docs/diagnostics-monitoring-and-troubleshooting/snmp/)
+
+IPFIX is opt-in over an isolated UDP management path. Restrict ingress at the
+host firewall to the explicitly configured exporter and publish only the
+needed UDP port. The source address is a filter. UDP IPFIX has no transport
+authentication or confidentiality. Restrict what the operator exports because
+IPFIX fields can reveal client identifiers and network activity. The process
+reports counters by configured slot, with no raw records, endpoint addresses,
+or transport ports in logs or stored adoption state. Keep any captures made for
+lab validation private and separate from the repository.
+
+## UniFi and container isolation
+
+Use a designated non-production controller and a separate test site. Restrict
+the inform path to trusted lab peers. An HTTP inform endpoint provides no TLS
+transport protection. Keep such endpoints on a restricted management network
+or private tunnel. Complete adoption manually in the test site so the bridge
+needs no UniFi admin credentials.
+
+The opt-in wired-client report sends learned MAC addresses and VLAN IDs from
+one bridge to the bound companion controller. Enable it only on the test site
+authorized to receive this data. RouterOS and the controller each apply their
+own retention for learned records. The bridge keeps these observations in
+memory and excludes them from identity state and logs. See
+[ADR 0007](adr/0007-publish-wired-clients-from-bridge-hosts.md).
+
+Run the container as a non-root user with minimal permissions, a read-only
+root filesystem, and a dedicated writable state mount. Protect the adoption
+key as a credential. Restrict state to the process owner and keep backups, if
+needed to recover the identity, under the same access controls. Treat state
+loss, key rotation, and explicit readoption as operator recovery procedures.
+
+## Logging and fixtures
+
+Keep credentials, adoption keys, raw controller replies, private addresses,
+MACs, serials, client names, and captures out of logs, CI artifacts, and Git.
+Log protocol state and error categories using synthetic or redacted identifiers.
+Use generated fixtures for public examples and check sanitized reproductions
+before sharing. See the [reporting policy](../SECURITY.md).

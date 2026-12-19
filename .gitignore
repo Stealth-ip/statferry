@@ -1,0 +1,24 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+/config.local.*
+/secrets/
+*.key
+*.p12
+*.pfx
+
+# Local adoption state and packet captures
+/state/
+/captures/
+*.pcap
+*.pcapng
+
+# Private lab inventory, configuration snapshots, and test results
+/lab-evidence/
+
+# Local build and test output
+/bin/
+/dist/
+coverage.out
+.DS_Store

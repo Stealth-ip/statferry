@@ -1,0 +1,132 @@
+# StatFerry
+
+StatFerry shows MikroTik RouterOS telemetry in UniFi Network without replacing
+your router. It runs in a separate Docker container, reads RouterOS over
+API-SSL, and presents the measurements as a virtual UXG-Fiber gateway.
+An optional Flex 2.5G 8 PoE companion shows individual LAN ports.
+
+**Experimental and unofficial.** Start in a separate test site, not in a site
+with a real gateway. StatFerry does not configure RouterOS, forward user
+traffic, or replace UniFi device management. Use a dedicated, read-only
+RouterOS account and keep adoption state private.
+
+## Quick start
+
+### 1. Prepare RouterOS and UniFi
+
+- Use a Docker host that can reach RouterOS API-SSL and the UniFi inform
+  endpoint over a restricted network. The image supports Linux amd64 and
+  arm64. Building it locally requires Docker Buildx.
+- On RouterOS 7, use a dedicated account in a custom group with exactly
+  `read,api`. Assign a server certificate to `api-ssl`. Its subject alternative
+  name must match the IP address or DNS name used in `routeros.endpoint`.
+  Keep the public CA certificate for the StatFerry configuration.
+- The initial public release targets self-hosted UniFi OS Server 6 with
+  UniFi Network 11. This is a release target, not a compatibility claim for
+  every build. Use a dedicated test site that can adopt a UXG-Fiber. Copy the exact
+  inform URL advertised for that site, including `/inform`.
+  See the [compatibility matrix](docs/COMPATIBILITY.md) for test evidence.
+
+See the [lab setup guide](docs/LAB_SETUP.md) for service access and test-site
+preparation.
+
+### 2. Configure StatFerry
+
+From the repository root, create the two local directories.
+
+```sh
+mkdir -p config.local.d secrets
+```
+
+Save this example as `config.local.d/config.yaml`. Replace the example
+addresses and `counter_source` names with the values for your deployment.
+
+```yaml
+routeros:
+  endpoint: 192.0.2.20:8729
+  ca_file: /run/config/router-ca.pem
+  username_file: /run/secrets/routeros_user
+  password_file: /run/secrets/routeros_password
+unifi:
+  inform_url: http://192.0.2.10:8080/inform
+  state_dir: /var/lib/statferry
+ports:
+  - {slot: 5, role: wan, counter_source: wan-test}
+  - {slot: 1, role: lan, counter_source: lan-test}
+polling:
+  interval: 15s
+  timeout: 5s
+```
+
+Place the CA certificate in `config.local.d/router-ca.pem`. Put the RouterOS
+username and password in `secrets/routeros_user` and
+`secrets/routeros_password`, respectively, one value per file. Limit access
+on the host and give container UID `10001` read access to the mounted files
+and traversal access to their directories. Both directories are Git-ignored.
+Use non-overlapping accounting sources so that a LAN bridge and its member
+ports do not count the same bytes twice.
+
+### 3. Validate, start, and adopt
+
+Build the local image and validate the configuration and mounts before starting.
+The validation command does not contact the router or controller.
+
+```sh
+docker buildx build --load -t statferry:local .
+docker volume create statferry-state
+docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --mount type=bind,src="$PWD/config.local.d",dst=/run/config,readonly \
+  --mount type=bind,src="$PWD/secrets",dst=/run/secrets,readonly \
+  --mount type=volume,src=statferry-state,dst=/var/lib/statferry \
+  statferry:local -config /run/config/config.yaml -check
+```
+
+After validation succeeds, start the service on the restricted lab network.
+
+```sh
+docker run -d --name statferry --restart unless-stopped \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --mount type=bind,src="$PWD/config.local.d",dst=/run/config,readonly \
+  --mount type=bind,src="$PWD/secrets",dst=/run/secrets,readonly \
+  --mount type=volume,src=statferry-state,dst=/var/lib/statferry \
+  statferry:local
+docker logs -f statferry
+```
+
+In the test site, open **Devices**, adopt the pending UXG-Fiber, and check
+that it comes **Online**. In **Port Manager**, confirm that the mapped WAN
+and LAN slots show counters and that rates update while traffic flows.
+Use `docker stop statferry` to stop the service and keep its adoption volume.
+Reuse `statferry-state` and the exact inform URL when replacing the container
+to preserve the adopted device. Keep one container attached to that state
+volume at a time.
+
+## Features and limits
+
+- **Gateway:** WAN and LAN link, counters and live rates; CPU, RAM and uptime
+  when RouterOS supplies them. Historical WAN charts are not a release promise.
+- **Optional WAN details:** SFP measurements, Netwatch latency and availability,
+  and offline ISP name lookup for a public DHCP IPv4 address. ISP name and logo
+  are different: logo rendering is up to the controller.
+- **Optional Flex companion:** physical ports, available PoE readings and wired
+  clients when the current RouterOS evidence is sufficient. Missing fields are
+  not guessed; wired-client discovery does not provide per-client throughput.
+- **Not included:** Matter and Thread integration.
+
+See [optional configuration](docs/CONFIGURATION.md) for WAN, Flex and wired
+clients. See [compatibility](docs/COMPATIBILITY.md) and
+[release notes](docs/RELEASE_NOTES.md) to distinguish historical lab results
+from the pending public release candidate.
+
+## Documentation
+
+- [Lab setup](docs/LAB_SETUP.md), [development and Docker](docs/DEVELOPMENT.md),
+  and [testing](docs/TESTING.md)
+- [Architecture](docs/ARCHITECTURE.md), [roadmap](ROADMAP.md), and
+  [public release checklist](docs/PUBLIC_RELEASE.md), and
+  [GitHub CI and Docker Hub](docs/GITHUB_CI.md)
+- [Contributing](CONTRIBUTING.md), [security reporting](SECURITY.md), and
+  [third-party notices](THIRD_PARTY_NOTICES)
+
+StatFerry is independent of MikroTik and Ubiquiti. Licensed under [MIT](LICENSE).
