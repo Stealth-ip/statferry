@@ -15,8 +15,8 @@ as approval to publish or deploy.
   attribution and record the source revision. Removing a file in a later
   commit does not remove it from published history.
 - Keep private Gitea workflows, Homelab promotion scripts and deploy credentials
-  out of the public source export. The separate [GitHub CI](GITHUB_CI.md) does not publish unless manually
-  requested and configured. Review the Docker build context for local files and verify
+  out of the public source export. The separate [GitHub CI](GITHUB_CI.md) does not
+  publish unless manually requested and configured. Review the Docker build context for local files and verify
   bundled license and data notices in both image variants.
 - Enable a private reporting channel and check the instructions in
   [SECURITY.md](../SECURITY.md) before opening the repository.

@@ -71,45 +71,42 @@ See the [snapshot and inform details](adr/0013-resolve-wan-operator-offline.md).
 
 ## Optional Flex companion
 
-The optional Flex 2.5G 8 PoE companion represents up to eight Ethernet LAN ports
-alongside the existing UXG-Fiber. In a test deployment, keep the current
-`routeros` and `unifi` settings, make `ports` WAN-only, and add `companion`.
-On an identified RB5009, you can omit `companion.ports`. StatFerry fills
-empty Flex slots 1–8 from the corresponding RouterOS Ethernet `default-name`
-(`ether1`–`ether8`). It requires bridge membership and a resolvable active
-IPv4 default route in the main table. When `wired_clients.bridge` is set,
-automatic mapping requires membership in that bridge. Configured WAN
-interfaces and the resolved WAN path are excluded. Unresolved or conflicting
-discovery leaves automatic slots without measurements.
-
-Explicit companion mappings take precedence for their slots. If two explicit
-slots resolve to the same physical Ethernet port, StatFerry leaves both
-conflicting slots without measurements rather than duplicating counters or
-clients. Use `-inspect-ports` to identify each physical LAN interface. On an RB5009,
-a `counter_source` can also use an unambiguous Ethernet `default-name`
-when no interface has that exact current name. Other boards use explicit
-mappings. The following example specifies all eight slots manually.
-
-With the existing `rb5009upr-48v` PoE profile, the adopted Flex reports the
-PoE-Out limit in whole watts for the RB5009 indoor board's active power input.
-The budget requires a fresh poll that identifies one energized input and
-returns its per-input PoE-Out limit.
+The optional Flex 2.5G 8 PoE companion represents Ethernet LAN ports alongside
+the UXG-Fiber. Keep the gateway's WAN mapping and use a separate companion
+state volume. On an identified RB5009, start without any explicit LAN slots:
 
 ```yaml
 ports:
   - {slot: 5, role: wan, counter_source: wan-test}
 companion:
   state_dir: /var/lib/statferry-lan
-  ports:
-    - {slot: 1, counter_source: lan-test-8}
-    - {slot: 2, counter_source: lan-test-1}
-    - {slot: 3, counter_source: lan-test-2}
-    - {slot: 4, counter_source: lan-test-3}
-    - {slot: 5, counter_source: lan-test-4}
-    - {slot: 6, counter_source: lan-test-5}
-    - {slot: 7, counter_source: lan-test-6}
-    - {slot: 8, counter_source: lan-test-7}
 ```
+
+Slot 5 is the example gateway's virtual WAN slot, not the router's physical
+port number. Use your existing WAN mapping for an adopted gateway.
+
+StatFerry maps router factory names ether1–ether8 to Flex slots 1–8 even
+when RouterOS interfaces were renamed. It requires bridge membership and
+one resolvable active IPv4 default route in the main table. When
+wired_clients.bridge is set, automatic mapping is restricted to that bridge.
+WAN interfaces and ambiguous or unresolved sources are excluded.
+
+Use companion.ports only to override a slot or map ports on another board.
+For example, this fragment reserves slot 2 for one explicit RouterOS
+counter source. Merge it under the existing companion block:
+
+```yaml
+  ports:
+    - {slot: 2, counter_source: lan-test}
+```
+
+Two slots that resolve to the same physical port are not published twice.
+Use -inspect-ports to find current and factory interface names. See
+[ADR 0012](adr/0012-map-rb5009-companion-lan-ports.md) for precedence.
+
+With the rb5009upr-48v profile, a confirmed active-input PoE-Out budget can
+be reported in watts. If the active power input or its limit is ambiguous,
+the budget is omitted.
 
 Build a local image with this feature, create a dedicated Docker volume with
 `docker volume create statferry-lan-state`, and add the following mount to
@@ -126,18 +123,9 @@ and its configuration for rollback. The optional logical uplink uses gateway
 position 6 and the SFP+ side of the Flex combo uplink. The configured link
 describes topology and does not report measured uplink speed.
 
-This is a measured-mode experiment. The shared-poll mapping and independent
-sessions have fixture coverage. Controller adoption and display with this
-runtime and physical end-to-end validation are tracked in
-[ADR 0006](adr/0006-evaluate-eight-port-unifi-layout.md).
-
-The gateway and companion are a logical representation of the same router:
-
-```text
-RouterOS API-SSL -> StatFerry -> UniFi test site
-                                |- UXG-Fiber: WAN and router health
-                                `- Flex 2.5G 8 PoE: individual LAN ports
-```
+The logical gateway-to-Flex link is not a measured physical uplink.
+Validate Flex adoption, port display and real hardware behavior separately
+for your controller build. See the [test plan](TESTING.md).
 
 ## Optional wired-client publication
 
@@ -155,9 +143,8 @@ Use the name of the bridge that owns the mapped physical LAN ports. Set
 the test site. Without a fallback, StatFerry skips such entries. A learned
 forwarding path can pass through another switch. RouterOS applies its own
 aging to these entries before StatFerry can observe their removal. Once
-StatFerry clears an entry, UniFi also applies its own retention. Network
-10.5.67 kept a synthetic client active in its API for about five minutes
-after clearing. Native Clients and Connection display depend on the controller build.
+StatFerry clears an entry, UniFi can keep its own client record. Client
+and connection display depend on the controller build.
 For a client already present in the forwarding table, StatFerry can include
 an IPv4 address from matching, unambiguous RouterOS DHCP or ARP evidence.
 For a mapped routed LAN port, StatFerry publishes a client only when the

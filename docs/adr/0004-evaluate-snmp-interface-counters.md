@@ -50,4 +50,4 @@ its link state, CPU, RAM, uptime, and all controller telemetry from the API
 path. Operators manage the isolated lab SNMP service and recheck mappings
 after configuration changes or device restarts. See the
 [configuration](../DEVELOPMENT.md#optional-snmp-comparison) and
-[compatibility notes](../COMPATIBILITY.md#optional-snmp-counter-comparison).
+[compatibility notes](../COMPATIBILITY.md).

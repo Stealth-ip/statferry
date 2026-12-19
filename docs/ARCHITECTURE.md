@@ -1,8 +1,8 @@
 # Architecture
 
-StatFerry will run as a single Docker container outside the router. It bundles
+StatFerry runs as a single Docker container outside the router. It bundles
 the collectors, telemetry normalization, mappers, and the UXG-Fiber inform
-adapter. In the MVP, the RouterOS collector polls the router over the binary
+adapter. The RouterOS collector polls the router over the binary
 API with TLS. The adapter sends inform messages to the designated lab
 controller and processes its replies. User traffic flows through RouterOS.
 
@@ -22,10 +22,9 @@ The container keeps adoption state on a mounted volume. Each deployment requires
 one bridge container and uses the existing RouterOS device and UniFi Network
 controller. The bridge requires no separate database.
 
-After the MVP, collectors for DHCP, ARP, and neighbor observations and the
-client and topology mappers will run in the same container. The SNMP diagnostic
-and optional IPFIX receiver use the same binary. IPFIX remains disabled until
-configured and relies on an operator-configured RouterOS exporter.
+Collectors and mappers run in the same container. Diagnostic SNMP and the
+optional IPFIX receiver use the same binary; IPFIX remains disabled until
+configured and requires an operator-configured RouterOS exporter.
 
 ## RouterOS collector and telemetry
 
@@ -35,7 +34,7 @@ failure discards the connection so the next poll can reconnect. Each poll reads
 CPU load, total and free memory, and uptime through
 `/system/resource/print`. It reads interface names, link state, and byte
 counters through `/interface/print` with `=stats=`. See the
-[validated CHR projections](COMPATIBILITY.md#routeros-collector-pilot).
+[compatibility notes](COMPATIBILITY.md).
 
 Samples use CPU percentage, byte counters and memory, `time.Duration` uptime,
 and a timestamp. An incomplete resource record or counter row is omitted.
@@ -104,37 +103,14 @@ DHCP and ARP bindings.
 The implementation uses the RouterOS 7.26 [DHCP lease
 reference](https://manual.mikrotik.com/docs/cli-reference/ip/dhcp-server/lease/)
 and [ARP reference](https://manual.mikrotik.com/docs/cli-reference/ip/arp/).
-Go fixtures exercise the projected queries and mapper. The fixed LLDP
-projection and slot mapping were also verified on
-[RouterOS CHR 7.24.7](COMPATIBILITY.md#lldp-neighbor-observations).
-
-The code keeps the DHCP, ARP, and LLDP observations in memory and outside
-controller informs. The published UniFi Network 10.5.67 client API reads records the controller
-already knows. The pinned emulator describes access point stations, a
-gateway bridge lease count, and topology evidence from a switch on Network
-10.6.106. A synthetic Lite 8 PoE test on Network 10.5.67 returned an LLDP
-parent in the device API when reciprocal LLDP rows and the child's local
-uplink fields were present. The derived parent survived the short
-clearance check after both LLDP arrays emptied. Publication stays disabled
-pending native rendering and relationship removal checks. A separate
-synthetic Lite 8 PoE test placed and moved one active wired client using
-`port_table[].mac_table`. A timed follow-up showed the client association
-staying visible in the active-client API for about five minutes after
-explicit clearing, with its last-seen time frozen while the switch stayed
-Online. Native rendering and the UXG-Fiber payload remain unverified. Keep
-any control captures private.
-[Companion LLDP observations](COMPATIBILITY.md#unifi-companion-lldp-informs),
-[companion wired-client observations](COMPATIBILITY.md#unifi-companion-wired-client-informs),
-[UniFi client API](https://developer.ui.com/network/v10.5.67/getconnectedclientoverviewpage),
-[pinned emulator protocol](https://github.com/jamesbraid/unifi-emu/blob/aba02353ca21efb9bbd94933882db9654a4047fe/docs/PROTOCOL.md),
-[switch fixture](https://github.com/jamesbraid/unifi-emu/blob/aba02353ca21efb9bbd94933882db9654a4047fe/inform/payload_test.go#L180-L185)
-
-The optional wired-client path adds the fixed Ethernet inventory and bridge
-host projections at the end of the same API-SSL poll. It scopes observed
-dynamic MAC addresses to one bridge and publishes them only on mapped, up
-Lite 8 PoE LAN ports. The companion sends empty arrays when client evidence
-is missing or stale. Traffic statistics continue after an optional read
-failure. See [ADR 0007](adr/0007-publish-wired-clients-from-bridge-hosts.md).
+Go fixtures exercise the projected queries and mapper. The optional
+wired-client mapper uses current bridge forwarding evidence and adds IPv4
+only when an observation can be matched unambiguously. On mapped routed
+LAN ports it requires a currently reachable neighbor in the connected
+subnet. The collector does not retain client history. The controller's
+own retention and rendering are separate. See
+[ADR 0007](adr/0007-publish-wired-clients-from-bridge-hosts.md) and
+[compatibility](COMPATIBILITY.md).
 
 ## Interface and port mapping
 

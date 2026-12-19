@@ -4,8 +4,7 @@
 
 StatFerry v1 targets UniFi OS Server 6 or newer and UniFi Network 11 or
 newer. Validate each release on a dedicated non-production site and record
-the exact controller versions. The earlier results for Network 10.x remain
-part of the compatibility record.
+the exact controller versions. Older Network 10 results are not validation of this target.
 
 The service exchanges device informs with its configured endpoint and
 persists the negotiated session for the adopted device. Keep these session

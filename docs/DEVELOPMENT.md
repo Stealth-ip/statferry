@@ -6,44 +6,22 @@ MIT notice for its libyaml-derived files when redistributing binaries. The
 inform adapter uses the [selected codec](adr/0002-evaluate-unifi-emu.md) and
 the [accompanying notices](../THIRD_PARTY_NOTICES).
 
-## Planned workflow
+## Development checks
 
-1. Start with synthetic RouterOS samples and a fake controller. Keep collectors,
-   normalization, identity storage, and the UniFi adapter independently testable.
-2. Review the production dependency graph and data sources before adding a Go
-   module dependency or adapting upstream files. Pin the chosen revision and
-   preserve required notices.
-3. Run formatting checks, `go vet ./...`, `go test ./...`, and race tests on a
-   supported host. Keep live lab tests
-   opt-in and use the dedicated CHR VM for RouterOS integration checks.
-   See [testing](TESTING.md).
-4. Build the [Docker image](#docker) for `linux/amd64` and `linux/arm64`.
-   Test process startup, signal handling, mounted configuration, and state
-   recovery on both architectures.
-5. Use the [Gitea checks](#gitea-ci) for formatting, vetting, unit tests,
-   and image builds. Keep live lab checks and credentials outside routine CI.
+Use synthetic fixtures for routine development. Before opening a pull request:
 
-## Gitea CI
+```sh
+gofmt -l cmd internal
+go mod verify
+go vet ./...
+go test ./...
+go test -race ./...
+```
 
-The [CI workflow](../.gitea/workflows/ci.yaml) runs on pushes to `main`. It
-checks formatting and module integrity, runs `go vet` and the Go tests with
-and without the race detector, then builds the `linux/amd64` and `linux/arm64`
-images. The Go checks use synthetic and loopback fixtures. Build results stay
-in the runner's local Buildx cache.
-
-The runner contract is a dedicated Linux worker that advertises
-`mikrounifi-linux-docker:host`. The runner account needs Bash, Git, Node.js 24
-or later for the pinned checkout action, and access to a local Docker daemon
-with Buildx and BuildKit. Use a worker isolated from production and lab systems.
-The worker needs access to Gitea, GitHub for the checkout action, and the Go
-module and container registries for dependencies. The workflow uses a
-read-only repository job token. Keep the test image digest aligned with the
-Go builder in the [Dockerfile](../Dockerfile) when upgrading the toolchain.
-See the [Gitea runner label documentation](https://docs.gitea.com/runner/labels/).
-
-The workflow's verification and build commands were reproduced locally with
-Docker Engine 29.9.3 on Linux arm64 and Buildx 0.38.1. A successful Gitea run
-confirms the remote worker can pick up and execute the workflow.
+Build the Docker image for Linux amd64 and arm64; test process startup, signal
+handling and state recovery separately from image builds. See [GitHub CI and
+Docker Hub](GITHUB_CI.md) for automation and [testing](TESTING.md) for the lab.
+Keep credentials and live lab traffic outside CI.
 
 ## Configuration
 
@@ -71,7 +49,9 @@ polling:
 ```
 
 Each slot is unique within 1–7, each counter source maps to one slot, and
-the configuration needs at least one `wan` and one `lan` role. The polling
+a gateway-only configuration needs both WAN and LAN mappings. With a Flex
+companion, at least one WAN mapping is required; LAN mapping is handled by the
+companion. The polling
 interval ranges from 1s to 1h. The timeout ranges from 100ms to the configured
 interval. The UniFi inform interval ranges from 5s to 1m and applies to both
 the gateway and the companion. Failed informs back off up to 1m. The example
@@ -118,7 +98,7 @@ VLAN totals are outside this inventory. A `counter_status` of `missing`,
 available when only the counters are missing. A failed statistics query
 returns the inventory with unavailable counters and a nonzero exit status.
 Keep the report private because interface names can identify local equipment.
-See the [CHR check](COMPATIBILITY.md#physical-port-inventory).
+See the [hardware/virtual test boundary](COMPATIBILITY.md).
 
 ### Optional SNMP comparison
 
@@ -237,13 +217,9 @@ For an existing deployment, keep its volume name and mount target, including
 target, and set `unifi.state_dir` to match. Keep the same inform URL. Update
 direct invocations and entrypoint overrides to use `/usr/local/bin/statferry`.
 
-Packaging smoke tests ran on Docker Desktop with the Linux arm64 engine
-29.9.3 and Buildx 0.38.1. Both the native arm64 image and the emulated amd64
-image validated read-only fixture mounts, rejected missing configuration,
-started normally, exited cleanly after SIGTERM, and reused the same identity
-after container replacement. The tests used synthetic data with networking
-disabled. The [lab suite](TESTING.md#isolated-lab-acceptance) covers live
-controller and router compatibility.
+Use the offline CLI check for mounted configuration, and the
+[isolated lab acceptance](TESTING.md#isolated-lab-acceptance) for measured
+telemetry and restart behavior.
 
 ## Negotiated link speed
 

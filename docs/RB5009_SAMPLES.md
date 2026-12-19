@@ -47,9 +47,8 @@ elapsed seconds.
 
 Use the pair to check field parsing, cumulative counter deltas and rate
 calculation offline. Record any reboot or counter reset between samples so
-the second reading becomes a new baseline. The terminal capture was checked
-on isolated CHR 7.24.7 long-term with VirtIO interfaces. Physical RB5009
-samples will provide the offline validation inputs.
+the second reading becomes a new baseline. Record the model and RouterOS version with the sample and keep the raw
+output outside the repository.
 
 See the [RouterOS console and scripting guide](https://manual.mikrotik.com/docs/developer-guides/scripting/)
 and [RouterOS interface counters](https://manual.mikrotik.com/docs/cli-reference/interface/).

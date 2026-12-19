@@ -43,8 +43,8 @@ transport protection. Keep such endpoints on a restricted management network
 or private tunnel. Complete adoption manually in the test site so the bridge
 needs no UniFi admin credentials.
 
-The opt-in wired-client report sends learned MAC addresses and VLAN IDs from
-one bridge to the bound companion controller. Enable it only on the test site
+The opt-in wired-client report can send MAC addresses, available IPv4 and
+VLAN information to the bound controller. Enable it only on the test site
 authorized to receive this data. RouterOS and the controller each apply their
 own retention for learned records. The bridge keeps these observations in
 memory and excludes them from identity state and logs. See

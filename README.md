@@ -40,6 +40,9 @@ mkdir -p config.local.d secrets
 
 Save this example as `config.local.d/config.yaml`. Replace the example
 addresses and `counter_source` names with the values for your deployment.
+This example is gateway-only. For **RB5009 + Flex**, use the
+[automatic LAN setup](docs/CONFIGURATION.md#optional-flex-companion): keep
+only the WAN mapping here and omit `companion.ports`.
 
 ```yaml
 routeros:
@@ -123,8 +126,8 @@ from the pending public release candidate.
 
 - [Lab setup](docs/LAB_SETUP.md), [development and Docker](docs/DEVELOPMENT.md),
   and [testing](docs/TESTING.md)
-- [Architecture](docs/ARCHITECTURE.md), [roadmap](ROADMAP.md), and
-  [public release checklist](docs/PUBLIC_RELEASE.md), and
+- [Architecture](docs/ARCHITECTURE.md) and [roadmap](ROADMAP.md)
+- [Public release checklist](docs/PUBLIC_RELEASE.md) and
   [GitHub CI and Docker Hub](docs/GITHUB_CI.md)
 - [Contributing](CONTRIBUTING.md), [security reporting](SECURITY.md), and
   [third-party notices](THIRD_PARTY_NOTICES)

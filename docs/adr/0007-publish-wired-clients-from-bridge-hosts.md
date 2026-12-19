@@ -18,7 +18,7 @@ bridge and deduplicate identical observations. Use the projected VLAN ID
 when present. Map an absent or zero VLAN ID only with an explicitly configured
 untagged VLAN. [RouterOS bridge hosts table](https://help.mikrotik.com/docs/spaces/ROS/pages/328068/Bridging%2Band%2BSwitching#BridgingandSwitching-HostsTable).
 
-Include rows only on exact mapped, up Lite 8 PoE LAN slots. Use the
+Include rows only on exact mapped, up companion LAN slots. Use the
 controller-tested `port_table[].mac_table` shape with the observed `mac`
 and `vlan`, `static: false`, and `age: 0` for a learned entry present in the
 current poll. The latter represents a sampled forwarding entry. RouterOS
@@ -54,14 +54,9 @@ Client MAC addresses, VLAN IDs, and those IPv4 addresses leave the collector
 in the companion inform to its bound controller. Keep them out of adoption
 state and logs.
 
-On Network 10.5.67 (build 35187), `stat/sta` showed one synthetic wired client
-on the reported slot and updated the slot after a move. Its `last_seen` froze
-when empty arrays replaced the entry and it disappeared after 304.5 to 308.6
-seconds in the timed trial. RouterOS applies its own aging first, so an
-entry can remain present on the router after traffic stops. The UniFi
-interval was measured from the first accepted clear after the probe stopped
-refreshing the entry. See the
-[compatibility evidence](../COMPATIBILITY.md#unifi-companion-wired-client-informs).
+RouterOS applies its own aging before a forwarding observation disappears.
+The controller can also retain a client association after StatFerry clears it.
+Do not infer current packet activity from a retained entry.
 
 Fixtures exercise the fixed query, single shared poll, optional failure,
 source ambiguity, filtering, and positive and empty informs. Validate the

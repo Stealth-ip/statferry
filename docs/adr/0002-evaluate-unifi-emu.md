@@ -89,7 +89,7 @@ expanded payloads to 4 MiB. The adapter requires the reply header MAC to match
 the request identity and requires GCM replies after negotiation. With those
 checks active and the exact advertised inform URI configured, MU-06 passed
 synthetic UXG-Fiber adoption and same-record reconnect on the designated
-controller. See the [compatibility matrix](../COMPATIBILITY.md#synthetic-adoption-pilot).
+controller. See the [compatibility matrix](../COMPATIBILITY.md).
 
 The adapter accepts adoption and session metadata updates. Firmware, tunnel,
 reboot, and reset commands return an unsupported reply result. The recorded
