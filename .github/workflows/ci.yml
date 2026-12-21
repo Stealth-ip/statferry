@@ -159,8 +159,10 @@ jobs:
               | .digest | select(test("^sha256:[0-9a-f]{64}$"))
             ' "$DOCKER_CONFIG/index.json")"
             ref="$image@$manifest"
-            docker pull --platform "$platform" "$image@$digest"
+            # Pull the manifest selected from the index. The classic Docker image
+            # store cannot keep two platforms under the same index digest.
             docker pull --platform "$platform" "$ref"
+            [[ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$ref")" == "$platform" ]]
             docker image inspect --format '{{json .Config}}' "$ref" > "$DOCKER_CONFIG/$arch.config.json"
             container="$(docker create --platform "$platform" "$ref")"
             for notice in LICENSE THIRD_PARTY_NOTICES; do
