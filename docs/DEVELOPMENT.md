@@ -20,7 +20,7 @@ go test -race ./...
 
 Build the Docker image for Linux amd64 and arm64; test process startup, signal
 handling and state recovery separately from image builds. See [GitHub CI and
-Docker Hub](GITHUB_CI.md) for automation and [testing](TESTING.md) for the lab.
+Container Registry](GITHUB_CI.md) for automation and [testing](TESTING.md) for the lab.
 Keep credentials and live lab traffic outside CI.
 
 ## Configuration

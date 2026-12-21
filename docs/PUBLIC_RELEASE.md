@@ -1,7 +1,7 @@
 # Public release checklist
 
 This is a checklist, not a publication decision. The public repository,
-CI workflow and Docker Hub namespace are separate from the development and
+CI workflow and GHCR package are separate from the development and
 private deployment automation. Do not treat a successful development build
 as approval to publish or deploy.
 
@@ -16,8 +16,11 @@ as approval to publish or deploy.
   commit does not remove it from published history.
 - Keep private Gitea workflows, Homelab promotion scripts and deploy credentials
   out of the public source export. The separate [GitHub CI](GITHUB_CI.md) does not
-  publish unless manually requested and configured. Review the Docker build context for local files and verify
-  bundled license and data notices in both image variants.
+  publish unless manually requested. Review the Docker build context for local
+  files and verify bundled license and data notices in both image variants.
+- Review retained Actions logs and artifacts and any attached image provenance
+  before opening visibility. Confirm package visibility separately and test
+  anonymous pulls of the approved digest after public publication.
 - Enable a private reporting channel and check the instructions in
   [SECURITY.md](../SECURITY.md) before opening the repository.
 

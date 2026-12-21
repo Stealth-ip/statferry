@@ -128,7 +128,7 @@ from the pending public release candidate.
   and [testing](docs/TESTING.md)
 - [Architecture](docs/ARCHITECTURE.md) and [roadmap](ROADMAP.md)
 - [Public release checklist](docs/PUBLIC_RELEASE.md) and
-  [GitHub CI and Docker Hub](docs/GITHUB_CI.md)
+  [GitHub CI and Container Registry](docs/GITHUB_CI.md)
 - [Contributing](CONTRIBUTING.md), [security reporting](SECURITY.md), and
   [third-party notices](THIRD_PARTY_NOTICES)
 
