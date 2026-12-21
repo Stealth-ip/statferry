@@ -84,7 +84,8 @@ jobs:
       - name: Build Linux amd64 and arm64
         shell: bash
         run: |
-          docker buildx create --driver docker-container --use
+          # Keep SLSA provenance without embedding the GitHub event payload.
+          docker buildx create --driver docker-container --driver-opt provenance-add-gha=false --use
           docker buildx build --platform linux/amd64,linux/arm64 --output type=cacheonly .
           docker buildx build --platform linux/amd64 --load --tag statferry:ci .
           docker run --rm --network none --read-only --cap-drop ALL statferry:ci -help
@@ -177,24 +178,24 @@ jobs:
           import json, os, re, sys
           from pathlib import Path
 
-          def require(condition):
+          def require(condition, check):
               if not condition:
-                  sys.exit("Image metadata did not satisfy release checks; inspect privately.")
+                  sys.exit(f"Image metadata check failed: {check}")
 
           work = Path(sys.argv[1])
           provenance = json.loads((work / "provenance.json").read_text())
           for arch in ("amd64", "arm64"):
               entries = [v for k, v in (provenance or {}).items()
                          if k == f"linux/{arch}" or k.startswith(f"linux/{arch}/")]
-              require(len(entries) == 1 and isinstance(entries[0], dict) and entries[0].get("SLSA"))
+              require(len(entries) == 1 and isinstance(entries[0], dict) and entries[0].get("SLSA"), f"{arch} SLSA provenance")
               config = json.loads((work / f"{arch}.config.json").read_text())
               require(config.get("Labels") == {
                   "org.opencontainers.image.source": os.environ["GITHUB_SERVER_URL"] + "/" + os.environ["GITHUB_REPOSITORY"],
                   "org.opencontainers.image.revision": os.environ["GITHUB_SHA"],
-              })
+              }, f"{arch} OCI labels")
               require((config.get("Env") or []) in ([], [
                   "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-              ]))
+              ]), f"{arch} image environment")
 
           markers = re.compile(
               r"(?:\b(?:192\.168|10\.(?:\d{1,3})|172\.(?:1[6-9]|2[0-9]|3[01]))\.\d{1,3}\.\d{1,3}\b"
@@ -204,7 +205,11 @@ jobs:
               re.IGNORECASE,
           )
           for name in ("provenance.json", "amd64.config.json", "arm64.config.json"):
-              require(not markers.search((work / name).read_text()))
+              payload = (work / name).read_text()
+              if name == "provenance.json":
+                  require(not re.search(r"github[_-]actions[_-]context|github[_-]event[_-]payload", payload, re.I),
+                          "unexpected GitHub Actions event payload")
+              require(not markers.search(payload), f"{name} private-data marker")
           PY
           {
             printf 'Published %s\n\nPull by digest: %s@%s\n' "$tag" "$image" "$digest"
