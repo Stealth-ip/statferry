@@ -16,33 +16,70 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  go-tests:
+    name: Go tests (${{ matrix.suite }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [standard, race]
     steps:
       - name: Check out source
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           persist-credentials: false
 
-      - name: Check formatting, module integrity, vet, and tests
+      - name: Cache Go modules and build objects
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/statferry-go/mod
+            ${{ runner.temp }}/statferry-go/build
+          key: go1.27.4-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.suite }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go1.27.4-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.suite }}-${{ hashFiles('go.mod', 'go.sum') }}-
+
+      - name: Check Go code and run tests
         shell: bash
+        env:
+          GO_SUITE: ${{ matrix.suite }}
         run: |
-          docker run --rm --env GOTOOLCHAIN=local --workdir /src \
+          mkdir -p "$RUNNER_TEMP/statferry-go/"{mod,build}
+          docker run --rm --user "$(id -u):$(id -g)" --workdir /src \
+            --env HOME=/tmp --env GOTOOLCHAIN=local --env GO_SUITE \
+            --env GOMODCACHE=/cache/mod --env GOCACHE=/cache/build \
             --mount "type=bind,src=$PWD,dst=/src,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/statferry-go,dst=/cache" \
             golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 \
             bash -euo pipefail -c '
-              unformatted=$(gofmt -l cmd internal)
-              if [[ -n "$unformatted" ]]; then
-                printf "Run gofmt on:\n%s\n" "$unformatted" >&2
-                exit 1
-              fi
               go mod download
               go mod verify
-              go vet -mod=readonly ./...
-              go test -mod=readonly ./...
-              go test -mod=readonly -race ./...
+              case "$GO_SUITE" in
+                standard)
+                  unformatted=$(gofmt -l cmd internal)
+                  if [[ -n "$unformatted" ]]; then
+                    printf "Run gofmt on:\n%s\n" "$unformatted" >&2
+                    exit 1
+                  fi
+                  go vet -mod=readonly ./...
+                  go test -mod=readonly -count=1 ./...
+                  ;;
+                race)
+                  go test -mod=readonly -count=1 -race ./...
+                  ;;
+                *) exit 1 ;;
+              esac
             '
+
+  build-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
 
       - name: Build Linux amd64 and arm64
         shell: bash
@@ -51,6 +88,20 @@ jobs:
           docker buildx build --platform linux/amd64,linux/arm64 --output type=cacheonly .
           docker buildx build --platform linux/amd64 --load --tag statferry:ci .
           docker run --rm --network none --read-only --cap-drop ALL statferry:ci -help
+
+  verify:
+    if: ${{ always() }}
+    needs: [go-tests, build-image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require both test suites and the multiarch build to pass
+        shell: bash
+        env:
+          TESTS: ${{ needs.go-tests.result }}
+          BUILD: ${{ needs.build-image.result }}
+        run: |
+          [[ "$TESTS" == success && "$BUILD" == success ]]
 
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
