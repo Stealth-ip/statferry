@@ -19,8 +19,10 @@ from main. No Docker Hub account, secret, or repository variable is needed.
    **publish**. The workflow retests that commit and signs in with the short-lived
    `GITHUB_TOKEN`, scoped to package writes only in the publish job. It pushes
    `ghcr.io/stealth-ip/statferry:sha-<commit>`, verifies the amd64/arm64 registry
-   index and pulls both variants by digest. Pin the exact reference from the
-   job summary where you deploy.
+   index and pulls both variants by digest. It checks the attached minimal
+   provenance, image labels and environment, and bundled notices without
+   printing the raw metadata. Pin the exact reference from the job summary
+   where you deploy.
 
 To pull a private package outside GitHub Actions, authenticate to GHCR with a
 GitHub personal access token (classic) that has `read:packages` and package

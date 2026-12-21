@@ -21,8 +21,9 @@ as approval to publish or deploy.
 - Review retained Actions logs and artifacts and any attached image provenance
   before opening visibility. Confirm package visibility separately and test
   anonymous pulls of the approved digest after public publication.
-- Enable a private reporting channel and check the instructions in
-  [SECURITY.md](../SECURITY.md) before opening the repository.
+- Before changing visibility, review [SECURITY.md](../SECURITY.md) and plan a
+  private reporting channel. Once the repository is public, enable and verify
+  GitHub private vulnerability reporting before creating the release tag.
 
 ## Verify the release candidate
 
