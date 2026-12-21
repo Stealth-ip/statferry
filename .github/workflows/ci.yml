@@ -138,7 +138,8 @@ jobs:
           trap 'if [[ -n "$container" ]]; then docker rm "$container" >/dev/null 2>&1 || true; fi; docker logout ghcr.io >/dev/null 2>&1 || true; rm -rf -- "$DOCKER_CONFIG"' EXIT
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           unset GHCR_TOKEN
-          docker buildx create --driver docker-container --use
+          # Apply the same provenance policy to the builder that actually pushes.
+          docker buildx create --driver docker-container --driver-opt provenance-add-gha=false --use
           image="ghcr.io/$repository"
           tag="$image:sha-$GITHUB_SHA"
           metadata="$DOCKER_CONFIG/build-metadata.json"
