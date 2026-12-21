@@ -32,7 +32,8 @@ preparation.
 
 ### 2. Configure StatFerry
 
-From the repository root, create the two local directories.
+In the directory where you plan to run StatFerry, create the two local directories.
+If you plan to build from source, use the repository root.
 
 ```sh
 mkdir -p config.local.d secrets
@@ -71,18 +72,35 @@ ports do not count the same bytes twice.
 
 ### 3. Validate, start, and adopt
 
-Build the local image and validate the configuration and mounts before starting.
-The validation command does not contact the router or controller.
+Pull the pinned Linux amd64/arm64 image from GitHub Container Registry (GHCR).
+If the package is private, first run `docker login ghcr.io -u YOUR_GITHUB_USERNAME`
+and use a classic personal access token with `read:packages` as the password.
+Your account must have access to the package. See
+[GitHub's registry authentication guide](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry).
+
+```sh
+IMAGE=ghcr.io/stealth-ip/statferry@sha256:636c1c6c186afcba65039fc9bae2237d1484abb02fe979eaf0ebee4eef27574c
+docker pull "$IMAGE"
+```
+
+Alternatively, build from the repository root instead of pulling:
 
 ```sh
 docker buildx build --load -t statferry:local .
+IMAGE=statferry:local
+```
+
+Validate the configuration and mounts before starting. The validation command
+does not contact the router or controller.
+
+```sh
 docker volume create statferry-state
 docker run --rm --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges \
   --mount type=bind,src="$PWD/config.local.d",dst=/run/config,readonly \
   --mount type=bind,src="$PWD/secrets",dst=/run/secrets,readonly \
   --mount type=volume,src=statferry-state,dst=/var/lib/statferry \
-  statferry:local -config /run/config/config.yaml -check
+  "$IMAGE" -config /run/config/config.yaml -check
 ```
 
 After validation succeeds, start the service on the restricted lab network.
@@ -93,7 +111,7 @@ docker run -d --name statferry --restart unless-stopped \
   --mount type=bind,src="$PWD/config.local.d",dst=/run/config,readonly \
   --mount type=bind,src="$PWD/secrets",dst=/run/secrets,readonly \
   --mount type=volume,src=statferry-state,dst=/var/lib/statferry \
-  statferry:local
+  "$IMAGE"
 docker logs -f statferry
 ```
 
