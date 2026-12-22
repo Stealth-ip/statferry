@@ -74,10 +74,10 @@ ports do not count the same bytes twice.
 
 Pull the public, pinned Linux amd64/arm64 image from GitHub Container Registry
 (GHCR). No registry login is required. See the
-[`v0.1.0-rc.1` release](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.1).
+[`v0.1.0-rc.2` release](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.2).
 
 ```sh
-IMAGE=ghcr.io/stealth-ip/statferry@sha256:636c1c6c186afcba65039fc9bae2237d1484abb02fe979eaf0ebee4eef27574c
+IMAGE=ghcr.io/stealth-ip/statferry@sha256:d1765e08c1f8133ab51fa6e506d0cd4bc6850e9bcfef4e7c8a8374d9652ce20e
 docker pull "$IMAGE"
 ```
 
