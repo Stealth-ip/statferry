@@ -141,6 +141,11 @@ adopted informs still carry device identity and the configured port layout
 when measurements are unavailable. The `-synthetic` pilot uses separate
 fixture measurements and leaves the collector idle.
 
+Active, mapped physical LAN bridge ports can also supply transient STP
+observations. The mapper sends only the current reported state; it does
+not present a UniFi capability for controlling STP. See
+[ADR 0016](adr/0016-report-observed-stp.md).
+
 ## UniFi adapter and identity
 
 Use one synthetic identity per deployment and bind adopted state to the

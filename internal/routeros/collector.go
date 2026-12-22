@@ -27,6 +27,7 @@ var (
 type Collector struct {
 	companion          *companionLAN
 	lldp               *lldpMapping
+	stpGateway         []config.Port
 	wanMonitor         *wanMonitor
 	wanLeaseSource     string
 	wanOperatorDB      *iptoasn.Database
@@ -203,14 +204,14 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 	if interfaceErr != nil {
 		return sample, pollError(ctx, interfaceErr, errReply)
 	}
-	optionalLLDPFailed := false
+	finalOptionalFailed := false
 	if resourceErr != nil {
 		// A complete command rejection leaves the session usable. Keep
 		// polling independent telemetry, but distinguish this from absent
 		// resource fields in a successful reply.
 		defer func() {
 			if resultErr == nil {
-				if conn.failed && !optionalLLDPFailed {
+				if conn.failed && !finalOptionalFailed {
 					resultErr = pollError(ctx, errReply, errReply)
 				} else {
 					resultErr = errResourcesUnavailable
@@ -291,7 +292,8 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 	} else if inventory == nil && checkWAN && ctx.Err() == nil {
 		routes = s.activeRoutes()
 	}
-	source := directWANSource(routes)
+	activeWANSource := directWANSource(routes)
+	source := activeWANSource
 	if !slices.Contains(c.wanSources, source) {
 		source = ""
 	}
@@ -330,9 +332,15 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 	}
 	if c.lldp != nil && !conn.failed && ctx.Err() == nil {
 		sample.LLDPNeighbors = c.collectLLDP(s, sample, names, inventory)
-		optionalLLDPFailed = conn.failed
+		finalOptionalFailed = conn.failed
 	}
-	if wiredIPv4Poll || len(c.wanSources) != 0 || c.wanMonitor != nil {
+	// STP is independent and last: a lost monitor must not discard counters,
+	// delay future polls or suppress measurements gathered above.
+	if len(c.stpGateway) > 0 && !conn.failed && ctx.Err() == nil {
+		c.observeSTP(s, &sample, names, inventory, activeWANSource)
+		finalOptionalFailed = conn.failed
+	}
+	if wiredIPv4Poll || len(c.wanSources) != 0 || c.wanMonitor != nil || finalOptionalFailed {
 		return sample, parent.Err()
 	}
 	return sample, pollErr

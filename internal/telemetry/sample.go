@@ -73,7 +73,8 @@ type Interface struct {
 	RXDropped         *uint64
 	TXDropped         *uint64
 	LinkState         LinkState
-	LinkSpeedMbps     uint32 // Zero means no negotiated speed was observed.
+	STP               STPState `json:"-"`
+	LinkSpeedMbps     uint32   // Zero means no negotiated speed was observed.
 	LinkDuplex        LinkDuplex
 	SFP               *SFPObservation `json:"-"`
 	WANMedia          PortMedia       `json:"-"`
@@ -113,4 +114,14 @@ const (
 	DuplexUnknown LinkDuplex = iota
 	DuplexHalf
 	DuplexFull
+)
+
+// STPState is current common-tree evidence from an active bridge port.
+type STPState uint8
+
+const (
+	STPUnknown STPState = iota
+	STPForwarding
+	STPLearning
+	STPDiscarding
 )
