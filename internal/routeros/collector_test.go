@@ -28,7 +28,7 @@ import (
 
 const (
 	resourceProjection  = "=.proplist=cpu-load,total-memory,free-memory,uptime"
-	interfaceProjection = "=.proplist=name,running,disabled,rx-byte,tx-byte"
+	interfaceProjection = "=.proplist=name,running,disabled,rx-byte,tx-byte,rx-packet,tx-packet,rx-error,tx-error,rx-drop,tx-drop"
 )
 
 func TestPollReadOnly(t *testing.T) {

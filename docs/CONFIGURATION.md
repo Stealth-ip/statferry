@@ -104,6 +104,16 @@ Two slots that resolve to the same physical port are not published twice.
 Use -inspect-ports to find current and factory interface names. See
 [ADR 0012](adr/0012-map-rb5009-companion-lan-ports.md) for precedence.
 
+Mapped gateway and Flex ports report the cumulative receive/transmit packet,
+error, and drop counters returned by the current RouterOS interface poll.
+Missing or invalid counters are omitted individually; a reported zero is valid.
+These counters describe the selected `counter_source`. A logical WAN source
+(for example, a VLAN or PPPoE interface) does not measure its underlying
+physical jack. Hardware-offloaded traffic may not appear in these interface
+counters. StatFerry does not add Ethernet CRC/FCS errors or queue-specific
+drops to those totals and does not publish counters for the optional logical
+gateway-to-Flex link.
+
 With the rb5009upr-48v profile, a confirmed active-input PoE-Out budget can
 be reported in watts. If the active power input or its limit is ambiguous,
 the budget is omitted.

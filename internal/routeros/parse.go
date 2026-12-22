@@ -36,7 +36,23 @@ func parseInterface(fields map[string]string) (telemetry.Interface, bool) {
 	if !validInterfaceName(name) || rxErr != nil || txErr != nil {
 		return telemetry.Interface{}, false
 	}
-	return telemetry.Interface{Name: name, RXBytes: rx, TXBytes: tx, LinkState: parseLinkState(fields)}, true
+	return telemetry.Interface{
+		Name: name, RXBytes: rx, TXBytes: tx, LinkState: parseLinkState(fields),
+		RXPackets: parseOptionalCounter(fields["rx-packet"]),
+		TXPackets: parseOptionalCounter(fields["tx-packet"]),
+		RXErrors:  parseOptionalCounter(fields["rx-error"]),
+		TXErrors:  parseOptionalCounter(fields["tx-error"]),
+		RXDropped: parseOptionalCounter(fields["rx-drop"]),
+		TXDropped: parseOptionalCounter(fields["tx-drop"]),
+	}, true
+}
+
+func parseOptionalCounter(value string) *uint64 {
+	n, err := strconv.ParseUint(value, 10, 64)
+	if err != nil {
+		return nil
+	}
+	return &n
 }
 
 func validInterfaceName(name string) bool {

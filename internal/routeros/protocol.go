@@ -83,7 +83,7 @@ func (s session) interfaces() ([]telemetry.Interface, map[string]int, error) {
 }
 
 func (s session) readInterfaceRows(accept func(map[string]string)) error {
-	if err := writeSentence(s.conn, "/interface/print", "=stats=", "=.proplist=name,running,disabled,rx-byte,tx-byte"); err != nil {
+	if err := writeSentence(s.conn, "/interface/print", "=stats=", "=.proplist=name,running,disabled,rx-byte,tx-byte,rx-packet,tx-packet,rx-error,tx-error,rx-drop,tx-drop"); err != nil {
 		return err
 	}
 	return s.readRows(accept)
