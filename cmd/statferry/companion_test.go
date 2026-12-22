@@ -102,7 +102,7 @@ func TestMeasuredCompanionUsesOnePollAndIndependentSessions(t *testing.T) {
 				[][]string{{"!re", "=jack-poe-out-max-power=71W"}, {"!done"}},
 			})
 		}
-		serveRouterFixture(t, conn, steps)
+		serveRouterFixture(t, conn, append(steps, emptyLLDPStep()))
 	})
 	writeFixture(t, dir, "ca.pem", ca)
 	cfg = strings.Replace(cfg, privateMarker+".example:8729", router, 1)

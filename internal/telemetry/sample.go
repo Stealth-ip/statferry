@@ -15,6 +15,7 @@ type Sample struct {
 	PoEBudgetWatts *uint32 `json:"-"`
 	Interfaces     []Interface
 	WiredClients   []WiredClient
+	LLDPNeighbors  []LLDPNeighbor
 	WANMonitor     WANMonitorMeasurements
 	CompanionLAN   *[8]string // Resolved sources in Flex slot order, when available.
 }

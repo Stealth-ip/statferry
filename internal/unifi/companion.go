@@ -128,6 +128,9 @@ func buildCompanionPayload(record identity.Record, key string, ports []config.LA
 		fields["uplink"] = "eth9"
 		fields["if_table"] = []map[string]any{{"name": "eth9", "mac": record.MAC, "num_port": 1, "up": true}}
 	}
+	for i, source := range sources {
+		appendObservedLLDP(fields, measured, now, source, i+1, record.MAC, peerMAC)
+	}
 	fields["port_table"] = portTable
 	return json.Marshal(fields)
 }

@@ -26,6 +26,7 @@ var (
 
 type Collector struct {
 	companion          *companionLAN
+	lldp               *lldpMapping
 	wanMonitor         *wanMonitor
 	wanLeaseSource     string
 	wanOperatorDB      *iptoasn.Database
@@ -202,13 +203,14 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 	if interfaceErr != nil {
 		return sample, pollError(ctx, interfaceErr, errReply)
 	}
+	optionalLLDPFailed := false
 	if resourceErr != nil {
 		// A complete command rejection leaves the session usable. Keep
 		// polling independent telemetry, but distinguish this from absent
 		// resource fields in a successful reply.
 		defer func() {
 			if resultErr == nil {
-				if conn.failed {
+				if conn.failed && !optionalLLDPFailed {
 					resultErr = pollError(ctx, errReply, errReply)
 				} else {
 					resultErr = errResourcesUnavailable
@@ -325,6 +327,10 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 	// Optional address reads come after counter and routed client observations.
 	if c.wanOperatorDB != nil && !conn.failed && ctx.Err() == nil && slices.Contains(c.wanOperatorSources, source) {
 		s.observeWANOperator(sample.Interfaces, source, c.wanLeaseSource == source, c.wanOperatorDB)
+	}
+	if c.lldp != nil && !conn.failed && ctx.Err() == nil {
+		sample.LLDPNeighbors = c.collectLLDP(s, sample, names, inventory)
+		optionalLLDPFailed = conn.failed
 	}
 	if wiredIPv4Poll || len(c.wanSources) != 0 || c.wanMonitor != nil {
 		return sample, parent.Err()
