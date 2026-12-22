@@ -1,8 +1,8 @@
 # Release notes
 
-## v0.1.0-rc.1 (candidate, not yet released)
+## [v0.1.0-rc.1](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.1)
 
-First experimental release of StatFerry for RouterOS 7 and self-hosted UniFi OS
+First experimental prerelease of StatFerry for RouterOS 7 and self-hosted UniFi OS
 Server 6 / UniFi Network 11. StatFerry presents read-only RouterOS telemetry
 through a virtual UXG-Fiber gateway and optional Flex 2.5G 8 PoE companion.
 
