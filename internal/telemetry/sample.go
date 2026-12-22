@@ -58,13 +58,19 @@ type SFPObservation struct {
 	Vendor       string
 }
 
-// Interface holds cumulative receive and transmit byte counters from one
-// RouterOS interface. Both counters must be present in the source observation.
+// Interface holds cumulative counters from one RouterOS interface. Byte
+// counters are required; nil packet, error, and drop counters mean unavailable.
 type Interface struct {
 	PoE               *PoEObservation
 	Name              string
 	RXBytes           uint64
 	TXBytes           uint64
+	RXPackets         *uint64
+	TXPackets         *uint64
+	RXErrors          *uint64
+	TXErrors          *uint64
+	RXDropped         *uint64
+	TXDropped         *uint64
 	LinkState         LinkState
 	LinkSpeedMbps     uint32 // Zero means no negotiated speed was observed.
 	LinkDuplex        LinkDuplex

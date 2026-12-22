@@ -37,7 +37,7 @@ func TestPortInspectionRunsWithRouterOSOnly(t *testing.T) {
 		serveRouterFixture(t, conn, []routerStep{
 			{[]string{"/login", "=name=" + privateMarker, "=password=" + privateMarker}, [][]string{{"!done"}}},
 			{[]string{"/interface/ethernet/print", "=.proplist=name,default-name,running,disabled"}, append(physical, []string{"!done"})},
-			{[]string{"/interface/print", "=stats=", "=.proplist=name,running,disabled,rx-byte,tx-byte"}, append(counters, []string{"!done"})},
+			{[]string{"/interface/print", "=stats=", "=.proplist=name,running,disabled,rx-byte,tx-byte,rx-packet,tx-packet,rx-error,tx-error,rx-drop,tx-drop"}, append(counters, []string{"!done"})},
 		})
 	})
 	writeFixture(t, dir, "ca.pem", ca)
@@ -96,7 +96,7 @@ func TestPortInspectionReportsOptionalPoE(t *testing.T) {
 			{[]string{"/interface/ethernet/print", "=.proplist=name,default-name,running,disabled"}, [][]string{
 				{"!re", "=name=ether1", "=running=yes"}, {"!re", "=name=ether2", "=running=no"}, {"!re", "=name=ether3"}, {"!re", "=name=ether4"}, {"!re", "=name=ether5"}, {"!re", "=name=ether6"}, {"!re", "=name=ether7"}, {"!done"},
 			}},
-			{[]string{"/interface/print", "=stats=", "=.proplist=name,running,disabled,rx-byte,tx-byte"}, [][]string{{"!done"}}},
+			{[]string{"/interface/print", "=stats=", "=.proplist=name,running,disabled,rx-byte,tx-byte,rx-packet,tx-packet,rx-error,tx-error,rx-drop,tx-drop"}, [][]string{{"!done"}}},
 			{[]string{"/interface/ethernet/poe/print", "=.proplist=.id,name,poe-out"}, [][]string{
 				{"!re", "=.id=*1", "=name=ether1", "=poe-out=auto-on"}, {"!re", "=.id=*2", "=name=ether2", "=poe-out=off"}, {"!re", "=.id=*3", "=name=ether3", "=poe-out=forced-on"}, {"!re", "=.id=*A", "=name=ether5"}, {"!re", "=.id=*a", "=name=ether6"}, {"!re", "=.id=*7", "=name=ether7"}, {"!done"},
 			}},

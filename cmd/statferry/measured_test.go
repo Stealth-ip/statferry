@@ -284,7 +284,7 @@ func measuredPollSteps(lanTX string) []routerStep {
 		{[]string{"/system/resource/print", "=.proplist=cpu-load,total-memory,free-memory,uptime"}, [][]string{
 			{"!re", "=cpu-load=41", "=total-memory=2048", "=free-memory=512", "=uptime=2m53s"}, {"!done"},
 		}},
-		{[]string{"/interface/print", "=stats=", "=.proplist=name,running,disabled,rx-byte,tx-byte"}, [][]string{
+		{[]string{"/interface/print", "=stats=", "=.proplist=name,running,disabled,rx-byte,tx-byte,rx-packet,tx-packet,rx-error,tx-error,rx-drop,tx-drop"}, [][]string{
 			{"!re", "=name=wan-test", "=running=true", "=rx-byte=9007199254740997", "=tx-byte=13"},
 			{"!re", "=name=lan-test", "=running=true", "=rx-byte=15", "=tx-byte=" + lanTX}, {"!done"},
 		}},

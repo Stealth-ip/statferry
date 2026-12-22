@@ -293,6 +293,21 @@ func populatePorts(fields map[string]any, ports []config.Port, synthetic bool, m
 
 func addPortStats(row map[string]any, stats telemetry.InterfaceStats) {
 	addCounters(row, stats)
+	for _, counter := range [...]struct {
+		name  string
+		value *uint64
+	}{
+		{"rx_packets", stats.RXPackets},
+		{"tx_packets", stats.TXPackets},
+		{"rx_errors", stats.RXErrors},
+		{"tx_errors", stats.TXErrors},
+		{"rx_dropped", stats.RXDropped},
+		{"tx_dropped", stats.TXDropped},
+	} {
+		if counter.value != nil {
+			row[counter.name] = *counter.value
+		}
+	}
 	addLink(row, stats.LinkState)
 	if stats.LinkState == telemetry.LinkUp {
 		if stats.LinkSpeedMbps > 0 {
