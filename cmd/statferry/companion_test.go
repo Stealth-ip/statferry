@@ -102,7 +102,25 @@ func TestMeasuredCompanionUsesOnePollAndIndependentSessions(t *testing.T) {
 				[][]string{{"!re", "=jack-poe-out-max-power=71W"}, {"!done"}},
 			})
 		}
-		serveRouterFixture(t, conn, append(steps, emptyLLDPStep()))
+		steps = append(steps, emptyLLDPStep(), emptySTPStep())
+		if poll == 1 {
+			steps[len(steps)-1].replies = [][]string{
+				{"!re", "=.id=*12", "=bridge=bridge-test", "=interface=lan-test"},
+				{"!re", "=.id=*13", "=bridge=bridge-test", "=interface=lan-test-3"},
+				{"!done"},
+			}
+			steps = append(steps,
+				routerStep{[]string{"/interface/bridge/print", "=.proplist=name,protocol-mode,disabled,invalid"}, [][]string{
+					{"!re", "=name=bridge-test", "=protocol-mode=rstp"}, {"!done"},
+				}},
+				routerStep{[]string{"/interface/bridge/port/monitor", "=numbers=*12,*13", "=once=", "=.proplist=interface,status,role,learning,forwarding"}, [][]string{
+					{"!re", "=interface=lan-test", "=status=in-bridge", "=role=alternate-port", "=learning=false", "=forwarding=false"},
+					{"!re", "=interface=lan-test-3", "=status=in-bridge", "=role=designated-port", "=learning=true", "=forwarding=true"},
+					{"!done"},
+				}},
+			)
+		}
+		serveRouterFixture(t, conn, steps)
 	})
 	writeFixture(t, dir, "ca.pem", ca)
 	cfg = strings.Replace(cfg, privateMarker+".example:8729", router, 1)
@@ -116,6 +134,7 @@ func TestMeasuredCompanionUsesOnePollAndIndependentSessions(t *testing.T) {
 
 	type port struct {
 		Slot    int             `json:"port_idx"`
+		STP     *string         `json:"stp_state"`
 		Duplex  *bool           `json:"full_duplex"`
 		Speed   *uint32         `json:"speed"`
 		RX      *uint64         `json:"rx_bytes"`
@@ -130,6 +149,7 @@ func TestMeasuredCompanionUsesOnePollAndIndependentSessions(t *testing.T) {
 		Default      bool            `json:"default"`
 		Ports        []port          `json:"port_table"`
 		Budget       json.RawMessage `json:"total_max_power"`
+		SwitchCaps   json.RawMessage `json:"switch_caps"`
 		afterFailure bool
 		afterRestart bool
 	}
@@ -234,6 +254,22 @@ func TestMeasuredCompanionUsesOnePollAndIndependentSessions(t *testing.T) {
 				unset, lan := message.Ports[0], message.Ports[1]
 				if unset.Slot == 1 && unset.RX == nil && unset.TX == nil && unset.Up == nil && string(unset.Clients) == "[]" && unset.Speed == nil && lan.Slot == 2 && lan.RX != nil && *lan.RX == 15 && lan.Up != nil && *lan.Up && lan.TX != nil && *lan.TX == 17 && lan.Speed != nil && *lan.Speed == 2500 && lan.Duplex != nil && *lan.Duplex &&
 					string(lan.Clients) == `[{"mac":"`+clientMAC+`","age":0,"vlan":1,"static":false}]` {
+					if message.SwitchCaps != nil || lan.STP == nil || *lan.STP != "discarding" {
+						t.Fatalf("measured STP indication or capability: %v, %s", lan.STP, message.SwitchCaps)
+					}
+					for i, p := range message.Ports {
+						switch i + 1 {
+						case 2: // checked above
+						case 3:
+							if p.STP == nil || *p.STP != "forwarding" {
+								t.Fatal("measured forwarding state missing from slot 3")
+							}
+						default:
+							if p.STP != nil {
+								t.Fatalf("invented STP state on slot %d", i+1)
+							}
+						}
+					}
 					for slot := 3; slot <= 8; slot++ {
 						port := message.Ports[slot-1]
 						wantClients := "[]"
@@ -321,6 +357,11 @@ func TestMeasuredCompanionUsesOnePollAndIndependentSessions(t *testing.T) {
 			}
 			if message.Budget != nil {
 				t.Fatalf("inform with ambiguous active input included budget %s", message.Budget)
+			}
+			for _, p := range message.Ports {
+				if p.STP != nil {
+					t.Fatalf("retained STP observation on slot %d after restart", p.Slot)
+				}
 			}
 			if mac, waiting := wantMAC[message.Model]; waiting {
 				if message.MAC != mac || message.Default {

@@ -123,6 +123,16 @@ port identifier is passed through when safe, not converted into a port
 number. Unknown chassis may not appear as native topology links in UniFi.
 See [ADR 0015](adr/0015-report-observed-lldp.md).
 
+StatFerry also reads the current [bridge-port STP state](https://manual.mikrotik.com/docs/cli-reference/interface/bridge/port/monitor/)
+of uniquely mapped, active physical LAN ports on STP, RSTP or MSTP bridges.
+For MSTP this is the common-tree observation, not per-VLAN or per-instance
+state. Network 11.1 can flag a confirmed discarding port in Port Manager
+without exposing STP controls. The STP settings and column are not enabled
+by StatFerry. Unknown, inactive, unmapped, routed and logical ports receive
+no STP state. Unsupported or rejected monitor reads leave regular telemetry
+available. No extra configuration or history is needed. See
+[ADR 0016](adr/0016-report-observed-stp.md).
+
 With the rb5009upr-48v profile, a confirmed active-input PoE-Out budget can
 be reported in watts. If the active power input or its limit is ambiguous,
 the budget is omitted.

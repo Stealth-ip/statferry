@@ -314,7 +314,7 @@ func routerPollingFixture(t *testing.T, next func() []routerStep) (string, []byt
 			}
 			steps := next()
 			if len(steps) != 0 && !rejectsAccounting(steps) {
-				steps = append(steps, emptyLLDPStep())
+				steps = append(steps, emptyLLDPStep(), emptySTPStep())
 			}
 			if len(steps) == 0 || !serveRouterSteps(t, conn, reader, steps) {
 				return
@@ -325,6 +325,10 @@ func routerPollingFixture(t *testing.T, next func() []routerStep) (string, []byt
 
 func emptyLLDPStep() routerStep {
 	return routerStep{[]string{"/ip/neighbor/lldp/print", "=.proplist=interface,mac-address,lldp-chassis-id-subtype,lldp-chassis-id,lldp-port-id-subtype,lldp-port-id,lldp-port-description,lldp-system-name,lldp-ttl"}, [][]string{{"!done"}}}
+}
+
+func emptySTPStep() routerStep {
+	return routerStep{[]string{"/interface/bridge/port/print", "=.proplist=.id,bridge,interface,disabled,invalid"}, [][]string{{"!done"}}}
 }
 
 func rejectsAccounting(steps []routerStep) bool {
@@ -373,9 +377,32 @@ func serveRouterSteps(t *testing.T, conn net.Conn, reader *bufio.Reader, steps [
 func readFixtureSentence(reader *bufio.Reader) ([]string, error) {
 	var words []string
 	for {
-		length, err := reader.ReadByte()
-		if err != nil || length == 0 {
+		prefix, err := reader.ReadByte()
+		if err != nil || prefix == 0 {
 			return words, err
+		}
+		length := int(prefix)
+		// Projected fields (including the detailed LLDP query) can exceed
+		// the single-byte length prefix. Decode the RouterOS API framing.
+		switch {
+		case prefix < 0x80:
+		case prefix < 0xc0:
+			low, err := reader.ReadByte()
+			if err != nil {
+				return nil, err
+			}
+			length = int(prefix&0x3f)<<8 | int(low)
+		case prefix < 0xe0:
+			var low [2]byte
+			if _, err := io.ReadFull(reader, low[:]); err != nil {
+				return nil, err
+			}
+			length = int(prefix&0x1f)<<16 | int(low[0])<<8 | int(low[1])
+		default:
+			return nil, fmt.Errorf("unsupported fixture word length prefix %x", prefix)
+		}
+		if length == 0 || length > 32<<10 {
+			return nil, fmt.Errorf("invalid fixture word length %d", length)
 		}
 		word := make([]byte, length)
 		if _, err := io.ReadFull(reader, word); err != nil {
@@ -657,7 +684,7 @@ func TestMeasuredWANPhysicalPortLifecycle(t *testing.T) {
 					})
 				}
 			}
-			if !serveRouterSteps(t, conn, reader, append(steps, emptyLLDPStep())) {
+			if !serveRouterSteps(t, conn, reader, append(steps, emptyLLDPStep(), emptySTPStep())) {
 				return
 			}
 		}

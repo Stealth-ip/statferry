@@ -59,7 +59,11 @@ func buildGatewayPayload(record identity.Record, key string, ports []config.Port
 			fields["config_network_wan"] = map[string]string{}
 			populateWANMonitor(fields, measured.WANMonitor, now)
 			populatePorts(fields, ports, false, func(port config.Port) (telemetry.InterfaceStats, bool) {
-				return measured.Interface(port.CounterSource)
+				stats, ok := measured.Interface(port.CounterSource)
+				if port.Slot == gatewayUplinkSlot && (virtualWAN || peerMAC != "") {
+					stats.STP = telemetry.STPUnknown
+				}
+				return stats, ok
 			})
 		}
 	}
@@ -235,6 +239,9 @@ func populatePorts(fields map[string]any, ports []config.Port, synthetic bool, m
 				}
 			}
 			addPortStats(portRow, portStats)
+			if !synthetic && !isWAN {
+				addPortSTP(portRow, portStats)
+			}
 		}
 		portTable = append(portTable, portRow)
 		if !isWAN {

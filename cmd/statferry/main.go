@@ -160,6 +160,7 @@ func runMeasured(ctx context.Context, settings config.Config, state *identity.St
 		identities = append(identities, companionState.Current().MAC)
 	}
 	collector.ObserveLLDPOn(settings.Ports, identities...)
+	collector.ObserveSTPOn(settings.Ports)
 	if settings.Companion != nil && settings.RouterOS.PoEInventory {
 		var sources, extended []string
 		for _, port := range settings.Companion.Ports {

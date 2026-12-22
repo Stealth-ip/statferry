@@ -87,6 +87,7 @@ func buildCompanionPayload(record identity.Record, key string, ports []config.LA
 			if measured.Freshness == telemetry.Fresh {
 				if stats, found := measured.Interface(source); found {
 					addPortStats(row, stats)
+					addPortSTP(row, stats)
 					if stats.PoE != nil {
 						if stats.PoE.StandardPoE {
 							switch stats.PoE.ConfiguredMode {
