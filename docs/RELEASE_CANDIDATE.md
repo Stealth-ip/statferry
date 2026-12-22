@@ -1,7 +1,6 @@
 # Release candidate
 
-The selected candidate for the first experimental release, `v0.1.0-rc.1`,
-is not yet tagged or publicly released.
+The first experimental prerelease, [`v0.1.0-rc.1`](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.1), is published. Its Git tag points to the exact source revision below.
 
 ## Artifact identity
 
@@ -35,5 +34,5 @@ image was built and retrieved, not exercised on a native arm64 controller lab.
   SLA visualization and ISP logo rendering were not validated in this CHR run.
   See the [compatibility matrix](COMPATIBILITY.md).
 
-The public release remains subject to the [release checklist](PUBLIC_RELEASE.md).
+For future releases, follow the [release checklist](PUBLIC_RELEASE.md).
 No production deployment was part of this check.
