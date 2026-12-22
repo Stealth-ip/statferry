@@ -73,8 +73,8 @@ func parseRouterDuration(value string) (time.Duration, bool) {
 		if number == "" {
 			continue
 		}
-		value, err := strconv.ParseUint(number, 10, 64)
-		if err != nil || value > uint64((math.MaxInt64-uptime)/factors[i]) {
+		value, err := strconv.ParseInt(number, 10, 64)
+		if err != nil || value < 0 || value > int64((math.MaxInt64-uptime)/factors[i]) {
 			return 0, false
 		}
 		uptime += time.Duration(value) * factors[i]

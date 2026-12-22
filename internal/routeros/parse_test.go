@@ -54,6 +54,26 @@ func TestParseUptime(t *testing.T) {
 	}
 }
 
+func TestParseUptimeBounds(t *testing.T) {
+	const maxWholeSeconds = 9223372036 * time.Second
+	for _, value := range []string{"9223372036s", "153722867m16s"} {
+		if got, ok := parseRouterDuration(value); !ok || got != maxWholeSeconds {
+			t.Errorf("uptime %q = %s, %t; want %s", value, got, ok, maxWholeSeconds)
+		}
+	}
+	for _, value := range []string{
+		"9223372037s",
+		"153722867m17s",
+		"9223372036854775807s",
+		"9223372036854775808s",
+		"18446744073709551615s",
+	} {
+		if got, ok := parseRouterDuration(value); ok || got != 0 {
+			t.Errorf("accepted invalid uptime %q: %s, %t", value, got, ok)
+		}
+	}
+}
+
 func TestParseMalformedRead(t *testing.T) {
 	if got := parseResources(map[string]string{"cpu-load": "102", "total-memory": "100", "free-memory": "0", "uptime": "0s"}); got != nil {
 		t.Fatal("accepted an out-of-range CPU sample")
