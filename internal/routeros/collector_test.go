@@ -130,7 +130,9 @@ func TestPollPartialDataAfterTrap(t *testing.T) {
 				!replyWith(t, conn, "!done") ||
 				!expect(t, reader, "/ip/route/print", "?active=true", "?routing-table=main", "=.proplist=dst-address,active,routing-table,immediate-gw") ||
 				!replyWith(t, conn, "!re", "=dst-address=0.0.0.0/0", "=active=true", "=routing-table=main", "=immediate-gw="+gateway) ||
-				!replyWith(t, conn, "!done") {
+				!replyWith(t, conn, "!done") ||
+				!expect(t, reader, "/system/health/print", "=.proplist=name,value,type") ||
+				!replyWith(t, conn, "!trap", "=message=sensors unavailable") || !replyWith(t, conn, "!done") {
 				return
 			}
 		}
@@ -140,7 +142,7 @@ func TestPollPartialDataAfterTrap(t *testing.T) {
 	for i := range gateways {
 		sample, err := collector.Poll(t.Context())
 		if !errors.Is(err, errResourcesUnavailable) || sample.ObservedAt.IsZero() || sample.Resources != nil ||
-			sample.CompanionLAN != nil || len(sample.Interfaces) != 1 {
+			sample.DeviceTemperatureC != nil || sample.CompanionLAN != nil || len(sample.Interfaces) != 1 {
 			t.Fatalf("poll %d: want counter sample without resources or board mapping, got %+v, %v", i+1, sample, err)
 		}
 		want := 1

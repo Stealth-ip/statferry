@@ -90,12 +90,17 @@ func TestMeasuredCompanionUsesOnePollAndIndependentSessions(t *testing.T) {
 		if poll > 1 {
 			pinVoltage = "48"
 		}
-		steps = append(steps, routerStep{[]string{"/system/health/print", "=.proplist=name,value,type"}, [][]string{
+		healthRows := [][]string{
 			{"!re", "=name=jack-voltage", "=value=48.2", "=type=V"},
 			{"!re", "=name=2pin-voltage", "=value=" + pinVoltage, "=type=V"},
 			{"!re", "=name=poe-in-voltage", "=value=0", "=type=V"},
-			{"!done"},
-		}})
+		}
+		if poll == 1 {
+			healthRows = append(healthRows,
+				[]string{"!re", "=name=board-temperature1", "=value=42", "=type=C"},
+				[]string{"!re", "=name=cpu-temperature", "=value=53", "=type=C"})
+		}
+		steps = append(steps, healthStep(healthRows...))
 		if poll == 1 {
 			steps = append(steps, routerStep{
 				[]string{"/interface/ethernet/poe/settings/print", "=.proplist=jack-poe-out-max-power,psu1-poe-out-max-power"},
@@ -148,6 +153,8 @@ func TestMeasuredCompanionUsesOnePollAndIndependentSessions(t *testing.T) {
 		Version      string          `json:"version"`
 		Default      bool            `json:"default"`
 		Ports        []port          `json:"port_table"`
+		HasTemp      *bool           `json:"has_temperature"`
+		Temperature  json.RawMessage `json:"general_temperature"`
 		Budget       json.RawMessage `json:"total_max_power"`
 		SwitchCaps   json.RawMessage `json:"switch_caps"`
 		afterFailure bool
@@ -190,6 +197,9 @@ func TestMeasuredCompanionUsesOnePollAndIndependentSessions(t *testing.T) {
 			}
 			switch {
 			case message.Model == identity.Model && key == gatewayKey && !message.Default:
+				if message.HasTemp != nil || message.Temperature != nil {
+					t.Error("temperature duplicated in gateway inform")
+				}
 				w.WriteHeader(http.StatusNoContent)
 			case message.Model == identity.CompanionModel && key == wire.DefaultKey && message.Default:
 				if afterRestart {
@@ -285,6 +295,9 @@ func TestMeasuredCompanionUsesOnePollAndIndependentSessions(t *testing.T) {
 					if string(message.Budget) != "71" {
 						t.Fatalf("confirmed budget in adopted inform = %s, want numeric 71", message.Budget)
 					}
+					if message.HasTemp == nil || !*message.HasTemp || string(message.Temperature) != "42" {
+						t.Fatalf("adopted companion temperature = %s, want numeric 42", message.Temperature)
+					}
 					companionMAC, sawCompanion = message.MAC, true
 				}
 			} else if message.Model == identity.Model && len(message.Ports) == 1 && sawCompanion && message.afterFailure {
@@ -355,6 +368,10 @@ func TestMeasuredCompanionUsesOnePollAndIndependentSessions(t *testing.T) {
 			if !message.afterRestart {
 				continue
 			}
+			if message.Model == identity.CompanionModel &&
+				(message.HasTemp == nil || *message.HasTemp || message.Temperature != nil) {
+				t.Fatalf("temperature was not withdrawn after restart: %s", message.Temperature)
+			}
 			if message.Budget != nil {
 				t.Fatalf("inform with ambiguous active input included budget %s", message.Budget)
 			}
@@ -376,6 +393,11 @@ func TestMeasuredCompanionUsesOnePollAndIndependentSessions(t *testing.T) {
 			t.Fatal("missing adopted inform after restart")
 		}
 	}
+}
+
+func healthStep(rows ...[]string) routerStep {
+	return routerStep{[]string{"/system/health/print", "=.proplist=name,value,type"},
+		append(rows, []string{"!done"})}
 }
 
 func wiredDHCPServerStep(iface string, rows [][]string) routerStep {
@@ -538,7 +560,7 @@ func TestMeasuredCompanionWithdrawsAmbiguousOrUnavailableClient(t *testing.T) {
 			}
 		}
 		return steps
-	})
+	}, healthStep([]string{"!trap", "=message=sensors unavailable"}))
 	type port struct {
 		Slot    int `json:"port_idx"`
 		TX      int `json:"tx_bytes"`
@@ -548,7 +570,13 @@ func TestMeasuredCompanionWithdrawsAmbiguousOrUnavailableClient(t *testing.T) {
 			IP   string `json:"ip"`
 		} `json:"mac_table"`
 	}
-	informs := make(chan []port, 8)
+	type companionInform struct {
+		Model       string   `json:"model"`
+		Ports       []port   `json:"port_table"`
+		HasTemp     *bool    `json:"has_temperature"`
+		Temperature *float64 `json:"general_temperature"`
+	}
+	informs := make(chan companionInform, 8)
 	controller := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
@@ -561,15 +589,12 @@ func TestMeasuredCompanionWithdrawsAmbiguousOrUnavailableClient(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		var msg struct {
-			Model string `json:"model"`
-			Ports []port `json:"port_table"`
-		}
+		var msg companionInform
 		if err := json.Unmarshal(packet.Payload, &msg); err != nil || msg.Model != identity.CompanionModel {
 			t.Error("invalid companion inform")
 			return
 		}
-		informs <- msg.Ports
+		informs <- msg
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(controller.Close)
@@ -611,12 +636,16 @@ func TestMeasuredCompanionWithdrawsAmbiguousOrUnavailableClient(t *testing.T) {
 		phase.Store(int32(n))
 		for {
 			select {
-			case rows := <-informs:
+			case msg := <-informs:
+				rows := msg.Ports
 				if len(rows) != 10 || rows[1].Slot != 2 || rows[2].Slot != 3 {
 					t.Fatal("missing mapped companion slot")
 				}
 				if rows[1].TX != 17+n {
 					continue
+				}
+				if msg.HasTemp == nil || *msg.HasTemp || msg.Temperature != nil {
+					t.Fatal("rejected optional health query was reported as a temperature")
 				}
 				for _, p := range []port{rows[1], rows[2], rows[6]} {
 					if p.Slot != stage.wantSlot {

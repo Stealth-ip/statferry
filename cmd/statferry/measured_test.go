@@ -298,7 +298,7 @@ type routerStep struct {
 
 // routerPollingFixture authenticates once and selects the response for each
 // poll when the next request arrives. A nil response simulates a lost peer.
-func routerPollingFixture(t *testing.T, next func() []routerStep) (string, []byte) {
+func routerPollingFixture(t *testing.T, next func() []routerStep, afterLLDP ...routerStep) (string, []byte) {
 	t.Helper()
 	return routerTLSFixture(t, func(conn net.Conn) {
 		reader := bufio.NewReader(conn)
@@ -317,6 +317,9 @@ func routerPollingFixture(t *testing.T, next func() []routerStep) (string, []byt
 				steps = append(steps, emptyLLDPStep(), emptySTPStep())
 			}
 			if len(steps) == 0 || !serveRouterSteps(t, conn, reader, steps) {
+				return
+			}
+			if len(afterLLDP) > 0 && !rejectsAccounting(steps) && !serveRouterSteps(t, conn, reader, afterLLDP) {
 				return
 			}
 		}

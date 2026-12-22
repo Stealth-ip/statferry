@@ -10,14 +10,15 @@ import (
 // Sample is one poll of a router. A nil Resources or an omitted interface
 // indicates missing data. A zero observation time marks a missed poll.
 type Sample struct {
-	ObservedAt     time.Time
-	Resources      *Resources
-	PoEBudgetWatts *uint32 `json:"-"`
-	Interfaces     []Interface
-	WiredClients   []WiredClient
-	LLDPNeighbors  []LLDPNeighbor
-	WANMonitor     WANMonitorMeasurements
-	CompanionLAN   *[8]string // Resolved sources in Flex slot order, when available.
+	ObservedAt         time.Time
+	Resources          *Resources
+	DeviceTemperatureC *float64 `json:"-"` // Board or CPU sensor, not an SFP module.
+	PoEBudgetWatts     *uint32  `json:"-"`
+	Interfaces         []Interface
+	WiredClients       []WiredClient
+	LLDPNeighbors      []LLDPNeighbor
+	WANMonitor         WANMonitorMeasurements
+	CompanionLAN       *[8]string // Resolved sources in Flex slot order, when available.
 }
 
 // WiredClient is one dynamic bridge forwarding observation, scoped to a
