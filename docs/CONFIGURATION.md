@@ -108,9 +108,11 @@ With the rb5009upr-48v profile, a confirmed active-input PoE-Out budget can
 be reported in watts. If the active power input or its limit is ambiguous,
 the budget is omitted.
 
-Build a local image with this feature, create a dedicated Docker volume with
+The pinned public image in the [quick start](../README.md#3-validate-start-and-adopt)
+already includes the Flex companion. Create a dedicated Docker volume with
 `docker volume create statferry-lan-state`, and add the following mount to
-the run command while retaining the existing gateway volume and inform URL.
+both the validation and service run commands while retaining the existing
+gateway volume and inform URL.
 
 ```sh
 --mount type=volume,src=statferry-lan-state,dst=/var/lib/statferry-lan
