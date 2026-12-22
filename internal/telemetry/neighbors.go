@@ -2,6 +2,13 @@ package telemetry
 
 import "time"
 
+// LLDPNeighbor is current, physically scoped detailed LLDP evidence.
+// ValidUntil limits local retention; it is not the neighbor's remaining TTL.
+type LLDPNeighbor struct {
+	Interface, Chassis, PortID, PortDescription, ChassisDescription string
+	ValidUntil                                                      time.Time
+}
+
 // NeighborObservation records LLDP participation in an existing RouterOS
 // discovery row. DiscoveryAge covers the last packet from any protocol in
 // the row. It is specific to LLDP only when LLDPOnly is true.

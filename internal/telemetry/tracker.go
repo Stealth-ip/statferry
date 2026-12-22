@@ -32,6 +32,7 @@ type Snapshot struct {
 	PoEBudgetWatts *uint32
 	WANMonitor     WANMonitorMeasurements
 	WiredClients   []WiredClient
+	LLDPNeighbors  []LLDPNeighbor
 	interfaces     map[string]InterfaceStats
 	CompanionLAN   *[8]string
 }
@@ -77,11 +78,12 @@ func (t *Tracker) Observe(sample Sample) {
 	}
 	t.lastObserved = sample.ObservedAt
 	current := Snapshot{
-		ObservedAt:   sample.ObservedAt,
-		Freshness:    Fresh,
-		WiredClients: slices.Clone(sample.WiredClients),
-		WANMonitor:   sample.WANMonitor,
-		interfaces:   make(map[string]InterfaceStats, len(sample.Interfaces)),
+		ObservedAt:    sample.ObservedAt,
+		Freshness:     Fresh,
+		WiredClients:  slices.Clone(sample.WiredClients),
+		LLDPNeighbors: slices.Clone(sample.LLDPNeighbors),
+		WANMonitor:    sample.WANMonitor,
+		interfaces:    make(map[string]InterfaceStats, len(sample.Interfaces)),
 	}
 	if sample.PoEBudgetWatts != nil {
 		watts := *sample.PoEBudgetWatts
@@ -145,5 +147,6 @@ func (t *Tracker) Snapshot(now time.Time) Snapshot {
 		latest.CompanionLAN = &ports
 	}
 	latest.WiredClients = slices.Clone(latest.WiredClients)
+	latest.LLDPNeighbors = slices.Clone(latest.LLDPNeighbors)
 	return latest
 }

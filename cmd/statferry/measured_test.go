@@ -313,11 +313,27 @@ func routerPollingFixture(t *testing.T, next func() []routerStep) (string, []byt
 				return
 			}
 			steps := next()
+			if len(steps) != 0 && !rejectsAccounting(steps) {
+				steps = append(steps, emptyLLDPStep())
+			}
 			if len(steps) == 0 || !serveRouterSteps(t, conn, reader, steps) {
 				return
 			}
 		}
 	})
+}
+
+func emptyLLDPStep() routerStep {
+	return routerStep{[]string{"/ip/neighbor/lldp/print", "=.proplist=interface,mac-address,lldp-chassis-id-subtype,lldp-chassis-id,lldp-port-id-subtype,lldp-port-id,lldp-port-description,lldp-system-name,lldp-ttl"}, [][]string{{"!done"}}}
+}
+
+func rejectsAccounting(steps []routerStep) bool {
+	for _, step := range steps {
+		if step.request[0] == "/interface/print" {
+			return slices.ContainsFunc(step.replies, func(row []string) bool { return row[0] == "!trap" })
+		}
+	}
+	return false
 }
 
 func serveRouterFixture(t *testing.T, conn net.Conn, steps []routerStep) {
@@ -641,7 +657,7 @@ func TestMeasuredWANPhysicalPortLifecycle(t *testing.T) {
 					})
 				}
 			}
-			if !serveRouterSteps(t, conn, reader, steps) {
+			if !serveRouterSteps(t, conn, reader, append(steps, emptyLLDPStep())) {
 				return
 			}
 		}

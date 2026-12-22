@@ -114,6 +114,15 @@ counters. StatFerry does not add Ethernet CRC/FCS errors or queue-specific
 drops to those totals and does not publish counters for the optional logical
 gateway-to-Flex link.
 
+The detailed RouterOS LLDP table supplies optional neighbor observations
+for uniquely mapped, up physical LAN ports without extra configuration.
+The bridge uses the current poll only; an unsupported or rejected query
+does not affect normal measurements. Tagged frames not exposed by RouterOS
+cannot be inferred from client or forwarding tables. The advertised remote
+port identifier is passed through when safe, not converted into a port
+number. Unknown chassis may not appear as native topology links in UniFi.
+See [ADR 0015](adr/0015-report-observed-lldp.md).
+
 With the rb5009upr-48v profile, a confirmed active-input PoE-Out budget can
 be reported in watts. If the active power input or its limit is ambiguous,
 the budget is omitted.

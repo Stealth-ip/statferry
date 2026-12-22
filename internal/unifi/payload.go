@@ -34,6 +34,7 @@ func buildGatewayPayload(record identity.Record, key string, ports []config.Port
 	if synthetic {
 		fields["uptime"] = int64(max(now.Sub(started), 0) / time.Second)
 	}
+	var measured telemetry.Snapshot
 	if record.Session.Adopted {
 		if synthetic {
 			uptime := max(now.Sub(started), 0)
@@ -48,7 +49,7 @@ func buildGatewayPayload(record identity.Record, key string, ports []config.Port
 				}}, true
 			})
 		} else {
-			measured := snapshot(now)
+			measured = snapshot(now)
 			if measured.Freshness != telemetry.Fresh {
 				measured = telemetry.Snapshot{}
 			}
@@ -105,6 +106,13 @@ func buildGatewayPayload(record identity.Record, key string, ports []config.Port
 			fields["port_table"] = append(portTable, map[string]any{
 				"port_idx": gatewayUplinkSlot, "ifname": "eth5", "media": "SFP+",
 			})
+		}
+	}
+	if record.Session.Adopted && !synthetic {
+		for _, port := range ports {
+			if port.Role == "lan" && (port.Slot != gatewayUplinkSlot || (!virtualWAN && peerMAC == "")) {
+				appendObservedLLDP(fields, measured, now, port.CounterSource, port.Slot, record.MAC, peerMAC)
+			}
 		}
 	}
 	return json.Marshal(fields)
