@@ -17,9 +17,13 @@ type PortInventory struct {
 	Ports      []PhysicalPort `json:"ports"`
 }
 
+const ethernetInventoryProjection = "=.proplist=.id,name,default-name,running,disabled"
+const companionPortProjection = ethernetInventoryProjection + ",loop-protect-status"
+
 type PhysicalPort struct {
 	PoE               *PoEObservation `json:"poe,omitempty"`
 	id                string
+	loopProtected     bool
 	Name              string  `json:"name"`
 	DefaultName       string  `json:"default_name,omitempty"`
 	IdentityAmbiguous bool    `json:"identity_ambiguous,omitempty"`
@@ -98,7 +102,7 @@ func (s session) ethernetInventory(projection string) ([]PhysicalPort, error) {
 	}
 	ports := make([]PhysicalPort, 0)
 	names, defaults, ids := make(map[string]int), make(map[string]int), make(map[string]int)
-	err := s.readRows(func(fields map[string]string) {
+	err := s.readTelemetryRows(func(fields map[string]string) {
 		name, defaultName := fields["name"], fields["default-name"]
 		id := strings.ToUpper(fields[".id"])
 		if id != "" {
@@ -113,8 +117,11 @@ func (s session) ethernetInventory(projection string) ([]PhysicalPort, error) {
 			return
 		}
 		names[name]++
-		ports = append(ports, PhysicalPort{id: fields[".id"], Name: name, DefaultName: defaultName, LinkState: linkLabel(parseLinkState(fields))})
-	})
+		ports = append(ports, PhysicalPort{
+			id: fields[".id"], Name: name, DefaultName: defaultName, LinkState: linkLabel(parseLinkState(fields)),
+			loopProtected: projection == companionPortProjection && parseLoopProtection(fields),
+		})
+	}, projection == companionPortProjection)
 	if err != nil {
 		return nil, err
 	}

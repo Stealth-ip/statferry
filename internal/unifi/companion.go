@@ -94,6 +94,11 @@ func buildCompanionPayload(record identity.Record, key string, ports []config.LA
 				if stats, found := measured.Interface(source); found {
 					addPortStats(row, stats)
 					addPortSTP(row, stats)
+					if stats.LoopProtected && stats.LinkState == telemetry.LinkDown {
+						// Observed Loop Protect shutdown, not an instruction
+						// to recover the port or a general health score.
+						row["error_disabled"], row["error_disabled_reason"] = true, 1
+					}
 					if stats.PoE != nil {
 						if stats.PoE.StandardPoE {
 							switch stats.PoE.ConfiguredMode {

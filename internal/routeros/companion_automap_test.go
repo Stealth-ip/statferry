@@ -38,7 +38,7 @@ func TestCompanionLANUnresolvedDefaultRoute(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// A zero session also verifies that unresolved routing skips the bridge query.
-			if got := lan.resolve(session{}, ports, names, tc.routes, ""); got != ([8]string{3: "explicit"}) {
+			if got := lan.resolve(session{}, ports, names, tc.routes, "").slots; got != ([8]string{3: "explicit"}) {
 				t.Fatalf("slots = %v, want explicit slot only", got)
 			}
 		})
@@ -84,7 +84,7 @@ func TestCompanionLANMapsAllFactorySlots(t *testing.T) {
 	}()
 	lan := companionLAN{gateway: []config.Port{{Role: "wan", CounterSource: wan.Name}}}
 	routes := []activeRoute{{netip.MustParsePrefix("0.0.0.0/0"), "192.0.2.1%" + wan.Name}}
-	got := lan.resolve(session{conn: client, reader: bufio.NewReader(client)}, ports, names, routes, "lan-bridge")
+	got := lan.resolve(session{conn: client, reader: bufio.NewReader(client)}, ports, names, routes, "lan-bridge").slots
 	if err := <-result; err != nil {
 		t.Fatal(err)
 	}
@@ -113,14 +113,14 @@ func TestCompanionLANOmitsConflictingExplicitAliases(t *testing.T) {
 	// Automatic mapping must not reuse the ambiguous source in factory slot 2;
 	// all other physical sources are already reserved, so no query is needed.
 	routes := []activeRoute{{netip.MustParsePrefix("0.0.0.0/0"), "192.0.2.1%gateway"}}
-	if got := lan.resolve(session{}, ports, names, routes, ""); got != ([8]string{5: "unrelated"}) {
+	if got := lan.resolve(session{}, ports, names, routes, "").slots; got != ([8]string{5: "unrelated"}) {
 		t.Fatalf("slots = %v, want only the unrelated explicit mapping", got)
 	}
 
 	// An exact current name is not an alias even when it is another port's
 	// factory name. Both explicit mappings can then be published.
 	names["ether2"] = 1
-	if got := lan.resolve(session{}, ports, names, routes, ""); got != ([8]string{3: "renamed", 4: "ether2", 5: "unrelated"}) {
+	if got := lan.resolve(session{}, ports, names, routes, "").slots; got != ([8]string{3: "renamed", 4: "ether2", 5: "unrelated"}) {
 		t.Fatalf("slots = %v, want both distinct names and the unrelated mapping", got)
 	}
 }

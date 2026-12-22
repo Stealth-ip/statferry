@@ -26,8 +26,15 @@ type companionLAN struct {
 	gateway []config.Port
 }
 
-func (c companionLAN) resolve(s session, ports []PhysicalPort, names map[string]int, routes []activeRoute, bridge string) [8]string {
-	var slots [8]string
+type companionResolution struct {
+	slots       [8]string
+	wanResolved bool
+	members     map[string]int
+}
+
+func (c companionLAN) resolve(s session, ports []PhysicalPort, names map[string]int, routes []activeRoute, bridge string) companionResolution {
+	var result companionResolution
+	slots := &result.slots
 	var reserved [8]bool
 	byName := make(map[string]PhysicalPort, len(ports))
 	byDefault := make(map[string]PhysicalPort, len(ports))
@@ -84,8 +91,9 @@ func (c companionLAN) resolve(s session, ports []PhysicalPort, names map[string]
 		}
 	}
 	if defaults != 1 || !resolved {
-		return slots
+		return result
 	}
+	result.wanResolved = true
 	var candidates [8]string
 	for i := range candidates {
 		name := "ether" + strconv.Itoa(i+1)
@@ -97,15 +105,19 @@ func (c companionLAN) resolve(s session, ports []PhysicalPort, names map[string]
 		candidates[i] = port.Name
 	}
 	if candidates == ([8]string{}) {
-		return slots
+		return result
 	}
-	members := s.bridgeMembers(bridge)
+	result.members = s.bridgeMembers(bridge)
+	if result.members == nil {
+		// Distinguish an attempted read from an unnecessary one.
+		result.members = map[string]int{}
+	}
 	for i, source := range candidates {
-		if members[source] == 1 {
+		if result.members[source] == 1 {
 			slots[i] = source
 		}
 	}
-	return slots
+	return result
 }
 
 func routeInterface(gateway string) string {
@@ -173,7 +185,7 @@ func (s session) bridgeMembers(bridge string) map[string]int {
 		return nil
 	}
 	members := make(map[string]int)
-	if err := s.readRows(func(row map[string]string) {
+	if err := s.readTelemetryRows(func(row map[string]string) {
 		name := row["interface"]
 		if !validInterfaceName(row["bridge"]) || (bridge != "" && row["bridge"] != bridge) ||
 			!flagUnset(row["disabled"]) || !flagUnset(row["invalid"]) {
@@ -182,7 +194,7 @@ func (s session) bridgeMembers(bridge string) map[string]int {
 			return
 		}
 		members[name]++
-	}); err != nil {
+	}, true); err != nil {
 		return nil
 	}
 	return members

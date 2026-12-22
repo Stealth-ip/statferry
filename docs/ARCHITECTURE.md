@@ -152,6 +152,11 @@ observations. The mapper sends only the current reported state; it does
 not present a UniFi capability for controlling STP. See
 [ADR 0016](adr/0016-report-observed-stp.md).
 
+An identified RB5009's Flex companion can also report a currently confirmed
+Loop Protect shutdown on a mapped, bridged physical port. This is independent
+of STP and does not advertise recovery controls. See
+[ADR 0018](adr/0018-report-observed-loop-protection.md).
+
 ## UniFi adapter and identity
 
 Use one synthetic identity per deployment and bind adopted state to the
