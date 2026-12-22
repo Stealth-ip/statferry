@@ -72,11 +72,9 @@ ports do not count the same bytes twice.
 
 ### 3. Validate, start, and adopt
 
-Pull the pinned Linux amd64/arm64 image from GitHub Container Registry (GHCR).
-If the package is private, first run `docker login ghcr.io -u YOUR_GITHUB_USERNAME`
-and use a classic personal access token with `read:packages` as the password.
-Your account must have access to the package. See
-[GitHub's registry authentication guide](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry).
+Pull the public, pinned Linux amd64/arm64 image from GitHub Container Registry
+(GHCR). No registry login is required. See the
+[`v0.1.0-rc.1` release](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.1).
 
 ```sh
 IMAGE=ghcr.io/stealth-ip/statferry@sha256:636c1c6c186afcba65039fc9bae2237d1484abb02fe979eaf0ebee4eef27574c
@@ -138,7 +136,7 @@ volume at a time.
 See [optional configuration](docs/CONFIGURATION.md) for WAN, Flex and wired
 clients. See [compatibility](docs/COMPATIBILITY.md) and
 [release notes](docs/RELEASE_NOTES.md) to distinguish historical lab results
-from the pending public release candidate.
+from the published public release candidate.
 
 ## Documentation
 
