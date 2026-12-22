@@ -133,6 +133,13 @@ no STP state. Unsupported or rejected monitor reads leave regular telemetry
 available. No extra configuration or history is needed. See
 [ADR 0016](adr/0016-report-observed-stp.md).
 
+For the RB5009 Flex companion, a fresh RouterOS Loop Protect shutdown can
+appear as a **Network Loop Detected** event in UniFi System Log. The evidence
+must belong to one physical bridged LAN slot, not WAN, a routed port, or the
+logical uplink. StatFerry neither enables Loop Protect nor offers to recover
+the port. It does not derive a health score from cumulative counters. See
+[ADR 0018](adr/0018-report-observed-loop-protection.md).
+
 With the rb5009upr-48v profile, a confirmed active-input PoE-Out budget can
 be reported in watts. If the active power input or its limit is ambiguous,
 the budget is omitted.

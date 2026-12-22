@@ -220,6 +220,7 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 		}()
 	}
 	var inventory []PhysicalPort
+	var companion companionResolution
 	var routes []activeRoute
 	speedSources, poeSources := c.portSpeedSources, c.poeSources
 	standardPoE := poeProfile && (board == "RB5009UPr+S+" || board == "RB5009UPr+S+IN")
@@ -227,14 +228,19 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 		poeSources = c.poeExtendedSources
 	}
 	if c.companion != nil && rb5009(board) {
-		inventory, _ = s.ethernetInventory("=.proplist=.id,name,default-name,running,disabled")
+		inventory, err = s.ethernetInventory(companionPortProjection)
+		if errors.Is(err, errReject) {
+			// A device rejecting the optional property must still provide
+			// the usual inventory for slot mapping, link speed, and PoE.
+			inventory, _ = s.ethernetInventory(ethernetInventoryProjection)
+		}
 		// An attempted read is shared even when RouterOS rejects it.
 		if inventory == nil {
 			inventory = []PhysicalPort{}
 		}
 		routes = s.activeRoutes()
-		slots := c.companion.resolve(s, inventory, names, routes, c.wiredClients.Bridge)
-		sample.CompanionLAN = &slots
+		companion = c.companion.resolve(s, inventory, names, routes, c.wiredClients.Bridge)
+		sample.CompanionLAN = &companion.slots
 		speedSources = nil
 		if c.router.PortSpeed {
 			for _, port := range c.companion.gateway {
@@ -242,7 +248,7 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 			}
 		}
 		poeSources = nil
-		for i, source := range slots {
+		for i, source := range companion.slots {
 			if source == "" {
 				continue
 			}
@@ -334,10 +340,16 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 		sample.LLDPNeighbors = c.collectLLDP(s, sample, names, inventory)
 		finalOptionalFailed = conn.failed
 	}
-	// STP is independent and last: a lost monitor must not discard counters,
+	// STP is independent: a lost monitor must not discard counters,
 	// delay future polls or suppress measurements gathered above.
 	if len(c.stpGateway) > 0 && !conn.failed && ctx.Err() == nil {
 		c.observeSTP(s, &sample, names, inventory, activeWANSource)
+		finalOptionalFailed = conn.failed
+	}
+	// The fault read is optional and last. A denied or interrupted
+	// membership query has no effect on earlier telemetry.
+	if !conn.failed && ctx.Err() == nil && companion.wanResolved {
+		s.observeLoopProtection(ctx, sample.Interfaces, inventory, names, companion, c.wiredClients.Bridge)
 		finalOptionalFailed = conn.failed
 	}
 	if wiredIPv4Poll || len(c.wanSources) != 0 || c.wanMonitor != nil || finalOptionalFailed {

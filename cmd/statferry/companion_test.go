@@ -66,9 +66,12 @@ func TestMeasuredCompanionUsesOnePollAndIndependentSessions(t *testing.T) {
 				fmt.Sprintf("=default-name=ether%d", slot), fmt.Sprintf("=running=%t", slot != 8),
 			})
 		}
+		if poll == 1 {
+			inventory[len(inventory)-1] = append(inventory[len(inventory)-1], "=disabled=false", "=loop-protect-status=disabled")
+		}
 		steps = append(steps,
-			routerStep{[]string{"/interface/ethernet/print", "=.proplist=.id,name,default-name,running,disabled"}, append(inventory, []string{"!done"})},
-			activeRoutesStep(nil),
+			routerStep{[]string{"/interface/ethernet/print", "=.proplist=.id,name,default-name,running,disabled,loop-protect-status"}, append(inventory, []string{"!done"})},
+			activeRoutesStep([][]string{{"!re", "=dst-address=0.0.0.0/0", "=active=true", "=routing-table=main", "=immediate-gw=192.0.2.1%wan-test"}}),
 			routerStep{[]string{"/interface/bridge/host/print", "=.proplist=bridge,on-interface,mac-address,vid,dynamic,local,disabled,invalid"}, [][]string{
 				{"!re", "=bridge=bridge-test", "=on-interface=lan-test", "=mac-address=" + clientMAC, "=dynamic=true"},
 				{"!re", "=bridge=bridge-test", "=on-interface=" + downstreamPort, "=mac-address=" + downstreamMAC, "=vid=20", "=dynamic=true"},
@@ -77,7 +80,7 @@ func TestMeasuredCompanionUsesOnePollAndIndependentSessions(t *testing.T) {
 			}},
 			routerStep{[]string{"/interface/ethernet/poe/print", "=.proplist=.id,name,poe-out"}, [][]string{{"!done"}}},
 			netwatchConfigStep(nil),
-			routerStep{[]string{"/interface/ethernet/monitor", "=numbers=*4,*2,*3,*5,*6,*7,*1", "=once=", "=.proplist=name,status,rate,full-duplex"}, [][]string{
+			routerStep{[]string{"/interface/ethernet/monitor", "=numbers=*4,*2,*3,*5,*6,*7,*1", "=once=", "=.proplist=name,status,rate,full-duplex,sfp-module-present,sfp-rx-power,sfp-tx-power,sfp-temperature,sfp-vendor-name"}, [][]string{
 				{"!re", "=name=lan-test", "=status=link-ok", "=rate=2.5Gbps", "=full-duplex=true"},
 				{"!re", "=name=wan-test", "=status=no-link", "=rate=1Gbps", "=full-duplex=true"},
 				{"!done"},
@@ -102,7 +105,10 @@ func TestMeasuredCompanionUsesOnePollAndIndependentSessions(t *testing.T) {
 				[][]string{{"!re", "=jack-poe-out-max-power=71W"}, {"!done"}},
 			})
 		}
-		steps = append(steps, emptyLLDPStep(), emptySTPStep())
+		steps = append(steps,
+			routerStep{[]string{"/ip/dhcp-client/print", "=.proplist=interface,status,disabled,address", "?interface=wan-test"}, [][]string{{"!done"}}},
+			emptyLLDPStep(), emptySTPStep(),
+		)
 		if poll == 1 {
 			steps[len(steps)-1].replies = [][]string{
 				{"!re", "=.id=*12", "=bridge=bridge-test", "=interface=lan-test"},
@@ -117,6 +123,13 @@ func TestMeasuredCompanionUsesOnePollAndIndependentSessions(t *testing.T) {
 					{"!re", "=interface=lan-test", "=status=in-bridge", "=role=alternate-port", "=learning=false", "=forwarding=false"},
 					{"!re", "=interface=lan-test-3", "=status=in-bridge", "=role=designated-port", "=learning=true", "=forwarding=true"},
 					{"!done"},
+				}},
+			)
+		}
+		if poll == 1 {
+			steps = append(steps,
+				routerStep{[]string{"/interface/bridge/port/print", "=.proplist=bridge,interface,disabled,invalid"}, [][]string{
+					{"!re", "=bridge=bridge-test", "=interface=lan-test-8", "=disabled=false", "=invalid=false"}, {"!done"},
 				}},
 			)
 		}
@@ -135,6 +148,8 @@ func TestMeasuredCompanionUsesOnePollAndIndependentSessions(t *testing.T) {
 	type port struct {
 		Slot    int             `json:"port_idx"`
 		STP     *string         `json:"stp_state"`
+		Fault   *bool           `json:"error_disabled"`
+		Reason  *int            `json:"error_disabled_reason"`
 		Duplex  *bool           `json:"full_duplex"`
 		Speed   *uint32         `json:"speed"`
 		RX      *uint64         `json:"rx_bytes"`
@@ -258,6 +273,13 @@ func TestMeasuredCompanionUsesOnePollAndIndependentSessions(t *testing.T) {
 						t.Fatalf("measured STP indication or capability: %v, %s", lan.STP, message.SwitchCaps)
 					}
 					for i, p := range message.Ports {
+						if i == 7 {
+							if p.Fault == nil || !*p.Fault || p.Reason == nil || *p.Reason != 1 || p.Up == nil || *p.Up {
+								t.Fatalf("Loop Protect missing from the observed down physical port: %+v", p)
+							}
+						} else if p.Fault != nil || p.Reason != nil {
+							t.Fatalf("invented Loop Protect fault on slot %d", i+1)
+						}
 						switch i + 1 {
 						case 2: // checked above
 						case 3:
@@ -357,6 +379,11 @@ func TestMeasuredCompanionUsesOnePollAndIndependentSessions(t *testing.T) {
 			}
 			if message.Budget != nil {
 				t.Fatalf("inform with ambiguous active input included budget %s", message.Budget)
+			}
+			for _, p := range message.Ports {
+				if p.Fault != nil || p.Reason != nil {
+					t.Fatalf("former fault survived a poll without evidence: %+v", p)
+				}
 			}
 			for _, p := range message.Ports {
 				if p.STP != nil {
@@ -757,7 +784,7 @@ func TestMeasuredRB5009CompanionAutomapping(t *testing.T) {
 		stats.replies = append(stats.replies[:len(stats.replies)-1], counters...)
 		stats.replies = append(stats.replies, []string{"!done"})
 		return append(steps[1:],
-			routerStep{[]string{"/interface/ethernet/print", "=.proplist=.id,name,default-name,running,disabled"}, append(inventory, []string{"!done"})},
+			routerStep{[]string{"/interface/ethernet/print", "=.proplist=.id,name,default-name,running,disabled,loop-protect-status"}, append(inventory, []string{"!done"})},
 			activeRoutesStep([][]string{{"!re", "=dst-address=0.0.0.0/0", "=active=true", "=routing-table=main", "=immediate-gw=provider-ppp"}}),
 			routerStep{[]string{"/interface/vlan/print", "=.proplist=name,interface"}, [][]string{{"!re", "=name=provider-vlan", "=interface=moved-wan"}, {"!done"}}},
 			routerStep{[]string{"/interface/pppoe-client/print", "=.proplist=name,interface"}, [][]string{{"!re", "=name=provider-ppp", "=interface=provider-vlan"}, {"!done"}}},

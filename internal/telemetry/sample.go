@@ -74,6 +74,7 @@ type Interface struct {
 	TXDropped         *uint64
 	LinkState         LinkState
 	STP               STPState `json:"-"`
+	LoopProtected     bool     `json:"-"` // Confirmed current self-disable on a mapped bridged Ethernet port.
 	LinkSpeedMbps     uint32   // Zero means no negotiated speed was observed.
 	LinkDuplex        LinkDuplex
 	SFP               *SFPObservation `json:"-"`
