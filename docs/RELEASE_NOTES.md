@@ -1,21 +1,34 @@
 # Release notes
 
-## Unreleased
+## v0.1.0-rc.1 (candidate, not yet released)
 
-There is no public release or supported public container tag yet. Build a
-local image using the [quick start](../README.md#quick-start).
+First experimental release of StatFerry for RouterOS 7 and self-hosted UniFi OS
+Server 6 / UniFi Network 11. StatFerry presents read-only RouterOS telemetry
+through a virtual UXG-Fiber gateway and optional Flex 2.5G 8 PoE companion.
 
-The first public candidate targets RouterOS 7 and self-hosted UniFi OS
-Server 6 / UniFi Network 11. It includes a virtual UXG-Fiber with live
-telemetry and an optional Flex 2.5G 8 PoE companion. On an identified
-RB5009 the companion can map LAN ports by factory interface name. WAN SLA,
-SFP observations, available PoE telemetry, wired-client reporting and offline
-ISP name lookup depend on current RouterOS data and the controller's display.
+- Live WAN/LAN port telemetry, traffic counters, device health and uptime.
+- Automatic LAN port mapping for identified RB5009 devices, with manual
+  overrides available when needed.
+- Optional SFP and PoE observations, Netwatch SLA probes, wired-client
+  observations and offline ISP name lookup when the relevant RouterOS data
+  is available. The controller determines how these are displayed.
+- Docker image for Linux amd64 and arm64; see the pinned digest in
+  [Quick start](../README.md#quick-start).
 
-We are not claiming compatibility with every controller build, historical
-WAN charts, per-client throughput, Matter or Thread support. For the
-verification boundary and gates, see [compatibility](COMPATIBILITY.md)
-and the [public release checklist](PUBLIC_RELEASE.md).
+### Validation and limitations
 
-When cutting the first candidate, record the exact source revision, OCI
-index digest, platform manifests, lab matrix and known limitations here.
+The candidate was exercised on RouterOS CHR 7.24.7 with self-hosted UniFi OS
+Server 6.0.24 and UniFi Network 11.1.61 (build 38169) on Linux amd64. Fresh
+adoption, reconnect with persistent identities and upgrade of an existing pair
+passed. Rollback to the prior lab image and the return to the candidate also passed,
+with persistent identities, the existing logical uplink and advancing counters.
+
+The arm64 image was built and pulled successfully but was not run on native
+arm64 in this validation. Physical SFP and PoE, fresh logical uplink rendering,
+wired-client display, SLA visualization and ISP logo rendering were not
+validated in this lab run. Historical WAN charts, per-client throughput, Matter
+and Thread are not release features or claims of compatibility.
+
+For exact image identity, tested scope and remaining limitations see the
+[release candidate record](RELEASE_CANDIDATE.md) and
+[compatibility matrix](COMPATIBILITY.md).

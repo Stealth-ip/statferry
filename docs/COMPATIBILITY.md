@@ -13,6 +13,12 @@ not a claim that any version matching a major version will work.
 
 ## Evidence and limits
 
+- The selected first candidate passed clean adoption, upgrade and reconnect on
+  Linux amd64 with RouterOS CHR 7.24.7, UniFi OS Server 6.0.24 and UniFi Network
+  11.1.61 (build 38169). Both gateway and companion kept their identities and
+  counters after restart. Rollback and return to the candidate passed on copied lab state.
+  See the [candidate record](RELEASE_CANDIDATE.md) for precise scope.
+
 - Earlier lab work observed live CHR counters and reconnect on both
   architectures using Network 10 and an older build of StatFerry. That is
   historical evidence, not validation of the current Network 11 candidate.
