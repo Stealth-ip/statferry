@@ -137,6 +137,14 @@ With the rb5009upr-48v profile, a confirmed active-input PoE-Out budget can
 be reported in watts. If the active power input or its limit is ambiguous,
 the budget is omitted.
 
+The adopted Flex can show the physical router's temperature when RouterOS
+exports it through the read-only [system health
+menu](https://manual.mikrotik.com/docs/cli-reference/system/health/).
+A single Celsius board sensor is preferred; if there is no board sensor row,
+the CPU temperature is used. Missing, invalid, ambiguous, and stale readings
+are not displayed. The value is not an SFP reading, and isn't duplicated on
+the virtual gateway. No configuration change is required.
+
 The pinned public image in the [quick start](../README.md#3-validate-start-and-adopt)
 already includes the Flex companion. Create a dedicated Docker volume with
 `docker volume create statferry-lan-state`, and add the following mount to

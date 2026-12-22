@@ -41,7 +41,7 @@ func TestPoEBudgetRequiresConfirmedInputAndLimit(t *testing.T) {
 				}
 			}
 			s := session{conn: &commands, reader: bufio.NewReader(&replies)}
-			got := s.poeBudgetWatts()
+			got := s.poeBudgetWatts(s.systemHealth().voltages)
 			if tc.want == nil {
 				if got != nil {
 					t.Errorf("unexpected budget of %d W", *got)

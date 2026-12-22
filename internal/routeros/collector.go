@@ -188,6 +188,24 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 	}()
 	s := conn.session
 
+	usedPoEHealth := false
+	// For a Flex companion, read temperature as optional telemetry after the
+	// other commands unless the existing PoE budget query already read health.
+	if c.companion != nil {
+		defer func() {
+			if resultErr != nil && !errors.Is(resultErr, errResourcesUnavailable) {
+				result.DeviceTemperatureC = nil
+				return
+			}
+			if !usedPoEHealth && !result.ObservedAt.IsZero() && !conn.failed && ctx.Err() == nil {
+				health := s.systemHealth()
+				if ctx.Err() == nil {
+					result.DeviceTemperatureC = health.temperatureC
+				}
+			}
+		}()
+	}
+
 	poeProfile := c.router.PoECapabilityProfile == config.PoEProfileRB5009UPr48V
 	resources, board, resourceErr := s.resources(poeProfile || c.companion != nil)
 	if resourceErr != nil && !errors.Is(resourceErr, errReject) {
@@ -313,9 +331,14 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 	}
 	pollErr := ctx.Err()
 	if standardPoE && !conn.failed && pollErr == nil {
-		watts := s.poeBudgetWatts()
+		usedPoEHealth = true
+		health := s.systemHealth()
+		watts := s.poeBudgetWatts(health.voltages)
 		if ctx.Err() == nil {
 			sample.PoEBudgetWatts = watts
+			if c.companion != nil {
+				sample.DeviceTemperatureC = health.temperatureC
+			}
 		}
 	}
 	if len(lan) != 0 && !conn.failed && ctx.Err() == nil {

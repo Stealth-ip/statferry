@@ -42,6 +42,12 @@ func buildCompanionPayload(record identity.Record, key string, ports []config.LA
 	var measured telemetry.Snapshot
 	if snapshot != nil {
 		measured = snapshot(now)
+		// Clear a previous reading when this poll has no fresh sensor data.
+		fields["has_temperature"] = false
+		if measured.Freshness == telemetry.Fresh && measured.DeviceTemperatureC != nil {
+			fields["has_temperature"] = true
+			fields["general_temperature"] = *measured.DeviceTemperatureC
+		}
 	}
 	if measured.Freshness == telemetry.Fresh && measured.PoEBudgetWatts != nil {
 		fields["total_max_power"] = *measured.PoEBudgetWatts

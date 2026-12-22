@@ -8,24 +8,8 @@ import (
 
 // poeBudgetWatts is scoped to the indoor RB5009 PoE board. Its legacy
 // settings call the DC jack PSU1 and the 2-pin terminal PSU2.
-func (s session) poeBudgetWatts() *uint32 {
-	if err := writeSentence(s.conn, "/system/health/print", "=.proplist=name,value,type"); err != nil {
-		return nil
-	}
-	voltages := make(map[string]float64, 3)
-	err := s.readTelemetryRows(func(row map[string]string) {
-		name := row["name"]
-		switch name {
-		case "jack-voltage", "2pin-voltage", "poe-in-voltage":
-			value, parseErr := strconv.ParseFloat(row["value"], 64)
-			if _, duplicate := voltages[name]; duplicate || row["type"] != "V" ||
-				parseErr != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
-				value = math.NaN()
-			}
-			voltages[name] = value
-		}
-	}, true)
-	if err != nil || len(voltages) != 3 {
+func (s session) poeBudgetWatts(voltages map[string]float64) *uint32 {
+	if len(voltages) != 3 {
 		return nil
 	}
 	var active string
@@ -61,7 +45,7 @@ func (s session) poeBudgetWatts() *uint32 {
 	}
 	var settings map[string]string
 	var rows int
-	err = s.readTelemetryRows(func(row map[string]string) {
+	err := s.readTelemetryRows(func(row map[string]string) {
 		rows++
 		settings = row
 	}, true)

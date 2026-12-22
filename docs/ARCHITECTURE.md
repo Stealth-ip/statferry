@@ -68,6 +68,12 @@ RouterOS export's packet and IP-octet deltas into log aggregates by ingress
 and egress slot. It has no interface to the adoption store, UniFi inform or
 API-SSL baselines. See [ADR 0005](adr/0005-evaluate-ipfix-reception.md).
 
+A measured Flex companion can report current device temperature from the
+RouterOS system health table. The same fixed projection is reused when the
+PoE budget also needs health values. No SFP sensor, historical value, or
+synthetic reading is substituted. See
+[ADR 0017](adr/0017-report-observed-device-temperature.md).
+
 ## Client and neighbor observations
 
 The explicit topology poll reads fixed projections of IPv4 DHCP leases, ARP,

@@ -26,15 +26,16 @@ type InterfaceStats struct {
 // Snapshot is a view of the last accepted sample at the requested time.
 // Measurements are available only while the snapshot is fresh.
 type Snapshot struct {
-	ObservedAt     time.Time
-	Freshness      Freshness
-	Resources      *Resources
-	PoEBudgetWatts *uint32
-	WANMonitor     WANMonitorMeasurements
-	WiredClients   []WiredClient
-	LLDPNeighbors  []LLDPNeighbor
-	interfaces     map[string]InterfaceStats
-	CompanionLAN   *[8]string
+	ObservedAt         time.Time
+	Freshness          Freshness
+	Resources          *Resources
+	DeviceTemperatureC *float64
+	PoEBudgetWatts     *uint32
+	WANMonitor         WANMonitorMeasurements
+	WiredClients       []WiredClient
+	LLDPNeighbors      []LLDPNeighbor
+	interfaces         map[string]InterfaceStats
+	CompanionLAN       *[8]string
 }
 
 // Interface returns the counters and any usable rates for the named source.
@@ -84,6 +85,10 @@ func (t *Tracker) Observe(sample Sample) {
 		LLDPNeighbors: slices.Clone(sample.LLDPNeighbors),
 		WANMonitor:    sample.WANMonitor,
 		interfaces:    make(map[string]InterfaceStats, len(sample.Interfaces)),
+	}
+	if sample.DeviceTemperatureC != nil {
+		temperature := *sample.DeviceTemperatureC
+		current.DeviceTemperatureC = &temperature
 	}
 	if sample.PoEBudgetWatts != nil {
 		watts := *sample.PoEBudgetWatts
@@ -137,6 +142,10 @@ func (t *Tracker) Snapshot(now time.Time) Snapshot {
 	if latest.Resources != nil {
 		resources := *latest.Resources
 		latest.Resources = &resources
+	}
+	if latest.DeviceTemperatureC != nil {
+		temperature := *latest.DeviceTemperatureC
+		latest.DeviceTemperatureC = &temperature
 	}
 	if latest.PoEBudgetWatts != nil {
 		watts := *latest.PoEBudgetWatts
