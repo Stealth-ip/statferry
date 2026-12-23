@@ -97,6 +97,14 @@ func (s session) ethernetPorts() ([]PhysicalPort, error) {
 }
 
 func (s session) ethernetInventory(projection string) ([]PhysicalPort, error) {
+	return s.readEthernetInventory(projection, projection == companionPortProjection)
+}
+
+func (s session) discoveryEthernetInventory(projection string) ([]PhysicalPort, error) {
+	return s.readEthernetInventory(projection, true)
+}
+
+func (s session) readEthernetInventory(projection string, rejectMalformed bool) ([]PhysicalPort, error) {
 	if err := writeSentence(s.conn, "/interface/ethernet/print", projection); err != nil {
 		return nil, err
 	}
@@ -121,7 +129,7 @@ func (s session) ethernetInventory(projection string) ([]PhysicalPort, error) {
 			id: fields[".id"], Name: name, DefaultName: defaultName, LinkState: linkLabel(parseLinkState(fields)),
 			loopProtected: projection == companionPortProjection && parseLoopProtection(fields),
 		})
-	}, projection == companionPortProjection)
+	}, rejectMalformed)
 	if err != nil {
 		return nil, err
 	}

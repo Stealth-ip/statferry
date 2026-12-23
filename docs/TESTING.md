@@ -39,6 +39,22 @@ Historical chart data is a separate test from live Throughput. Do not
 claim historical WAN coverage unless time-aligned chart buckets agree with
 independent router counters.
 
+## Automatic RB5009 mapping (main)
+
+Use the new automatic configuration on an isolated RB5009 before claiming
+hardware validation. Verify startup from a fresh identity, restart with
+the same identity and saved virtual WAN slot, gateway-only bridge counters,
+and the optional companion's factory-numbered port map. With clients
+explicitly enabled, verify the discovered bridge is the intended source.
+
+Fixture cases must include route loss/recovery, multiple active defaults,
+multiple bridges, a bridged WAN underlay, logical parent chains, malformed
+rows, and conflicting overrides. Confirm a changed mapping withdraws
+measurements without silently switching WAN or retaining client state.
+Do not change an active production route or induce a network loop to test
+these cases. A legacy adopted identity lacking layout evidence should
+reject conversion to auto mode without any inform exchange.
+
 ## Optional collector tests
 
 For SNMP comparison, LLDP and IPFIX, first establish the relevant source

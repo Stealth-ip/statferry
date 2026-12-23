@@ -3,6 +3,68 @@
 Start with the [gateway quick start](../README.md#quick-start). Enable or
 validate one optional feature at a time in the test site.
 
+## Automatic RB5009 mapping (main, not in v0.1.0-rc.2)
+
+On an identified RB5009 UG/UPr, a measured configuration can omit the
+top-level `ports` list. At startup StatFerry reads the active IPv4 main
+routing table, interface inventory and bridge membership using API-SSL.
+There must be exactly one active default route with an unambiguous
+Ethernet underlay, and one eligible LAN bridge with a factory Ethernet
+LAN member. Custom interface names are supported. ECMP, multiple eligible
+bridges, unavailable evidence, a bridged WAN underlay, mixed logical/physical
+bridge membership, and other boards
+require explicit mappings. A uniquely resolved VLAN or PPPoE parent chain
+can identify the WAN accounting interface without counting its physical
+underlay again; this does not fabricate physical optical readings for
+logical WAN interfaces.
+
+For gateway-only mode, omit `ports` and keep the other gateway quick-start
+settings. The automatic layout uses the active route interface for WAN
+and the LAN bridge for the single aggregate LAN source. With a companion,
+add the following to the same minimal configuration:
+
+```yaml
+companion:
+  state_dir: /var/lib/statferry-lan
+```
+
+The companion maps eligible physical LAN ports to their factory-numbered
+slots and the gateway does not account for the LAN bridge a second time.
+Optional wired-client reporting remains opt-in. For example:
+
+```yaml
+companion:
+  state_dir: /var/lib/statferry-lan
+  wired_clients:
+    untagged_vlan: 1
+```
+
+Omit `wired_clients.bridge` to use the discovered bridge, or specify a known
+eligible bridge when more than one is present. An untagged VLAN fallback
+remains an explicit choice, not a guessed VLAN. The existing
+`companion.ports` overrides remain supported for uniquely resolved physical LAN
+ports, but may not claim a WAN underlay or duplicate another physical source. Any nonempty top-level `ports` list selects the original explicit
+mapping semantics; SNMP/IPFIX and synthetic mode require explicit mappings.
+
+Discovery happens before informs start; the offline `-check` still only
+validates configuration and local mounts. The startup WAN and bridge
+are held in memory during the run. If current evidence is missing or no
+longer agrees, port observations are withdrawn (including client/SLA
+measurements); they resume only when the same mapping is confirmed.
+After an intentional topology change, restart to discover the new mapping,
+or use explicit ports. StatFerry never modifies RouterOS.
+
+Fresh auto adoption uses the conventional virtual WAN slot 5. The state
+volume retains proof of that virtual layout only, not RouterOS names or
+observations. An existing controller-confirmed WAN slot takes precedence;
+an older adopted identity that has neither proof nor a saved WAN slot must
+retain its explicit configuration. Explicit/manual mode invalidates the
+automatic default-layout proof. If rolling back to a version that predates
+automatic mapping, restore the corresponding protected state backup and
+explicit configuration. The existing identity record schema is unchanged.
+
+See [ADR 0019](adr/0019-discover-rb5009-wan-lan.md).
+
 ## WAN telemetry
 
 With one mapped WAN in measured mode, StatFerry automatically discovers
@@ -123,7 +185,7 @@ port identifier is passed through when safe, not converted into a port
 number. Unknown chassis may not appear as native topology links in UniFi.
 See [ADR 0015](adr/0015-report-observed-lldp.md).
 
-StatFerry also reads the current [bridge-port STP state](https://manual.mikrotik.com/docs/cli-reference/interface/bridge/port/monitor/)
+In main (not in v0.1.0-rc.2), StatFerry also reads the current [bridge-port STP state](https://manual.mikrotik.com/docs/cli-reference/interface/bridge/port/monitor/)
 of uniquely mapped, active physical LAN ports on STP, RSTP or MSTP bridges.
 For MSTP this is the common-tree observation, not per-VLAN or per-instance
 state. Network 11.1 can flag a confirmed discarding port in Port Manager
@@ -133,7 +195,7 @@ no STP state. Unsupported or rejected monitor reads leave regular telemetry
 available. No extra configuration or history is needed. See
 [ADR 0016](adr/0016-report-observed-stp.md).
 
-For the RB5009 Flex companion, a fresh RouterOS Loop Protect shutdown can
+In main (not in v0.1.0-rc.2), for the RB5009 Flex companion, a fresh RouterOS Loop Protect shutdown can
 appear as a **Network Loop Detected** event in UniFi System Log. The evidence
 must belong to one physical bridged LAN slot, not WAN, a routed port, or the
 logical uplink. StatFerry neither enables Loop Protect nor offers to recover
@@ -144,7 +206,7 @@ With the rb5009upr-48v profile, a confirmed active-input PoE-Out budget can
 be reported in watts. If the active power input or its limit is ambiguous,
 the budget is omitted.
 
-The adopted Flex can show the physical router's temperature when RouterOS
+In main (not in v0.1.0-rc.2), the adopted Flex can show the physical router's temperature when RouterOS
 exports it through the read-only [system health
 menu](https://manual.mikrotik.com/docs/cli-reference/system/health/).
 A single Celsius board sensor is preferred; if there is no board sensor row,

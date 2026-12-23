@@ -75,13 +75,17 @@ func (c Companion) validate(gatewayDir string, gatewayPorts []Port) error {
 		}
 	}
 	if c.WiredClients != nil {
-		return c.WiredClients.Validate()
+		return c.WiredClients.validate(len(gatewayPorts) == 0)
 	}
 	return nil
 }
 
 func (c WiredClients) Validate() error {
-	if !validCounterSource(c.Bridge) {
+	return c.validate(false)
+}
+
+func (c WiredClients) validate(autoBridge bool) error {
+	if !(autoBridge && c.Bridge == "") && !validCounterSource(c.Bridge) {
 		return errors.New("companion.wired_clients.bridge must be a valid bridge name")
 	}
 	if c.UntaggedVLAN < 0 || c.UntaggedVLAN > 4094 {

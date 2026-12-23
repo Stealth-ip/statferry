@@ -41,6 +41,10 @@ func (s session) login(username, password string) error {
 }
 
 func (s session) resources(includeBoard bool) (*telemetry.Resources, string, error) {
+	return s.readResources(includeBoard, false)
+}
+
+func (s session) readResources(includeBoard, rejectMalformed bool) (*telemetry.Resources, string, error) {
 	projection := "=.proplist=cpu-load,total-memory,free-memory,uptime"
 	if includeBoard {
 		projection += ",board-name"
@@ -51,13 +55,13 @@ func (s session) resources(includeBoard bool) (*telemetry.Resources, string, err
 	var result *telemetry.Resources
 	var board string
 	var rows int
-	err := s.readRows(func(fields map[string]string) {
+	err := s.readTelemetryRows(func(fields map[string]string) {
 		rows++
 		if rows == 1 {
 			result = parseResources(fields)
 			board = fields["board-name"]
 		}
-	})
+	}, rejectMalformed)
 	if err != nil || rows != 1 {
 		return nil, "", err
 	}
@@ -65,15 +69,19 @@ func (s session) resources(includeBoard bool) (*telemetry.Resources, string, err
 }
 
 func (s session) interfaces() ([]telemetry.Interface, map[string]int, error) {
+	return s.readInterfaces(false)
+}
+
+func (s session) readInterfaces(rejectMalformed bool) ([]telemetry.Interface, map[string]int, error) {
 	var result []telemetry.Interface
 	// An incomplete row still identifies its source for ambiguity checks.
 	counts := make(map[string]int)
-	err := s.readInterfaceRows(func(fields map[string]string) {
+	err := s.readInterfaceRowsStrict(func(fields map[string]string) {
 		counts[fields["name"]]++
 		if row, ok := parseInterface(fields); ok {
 			result = append(result, row)
 		}
-	})
+	}, rejectMalformed)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -83,10 +91,14 @@ func (s session) interfaces() ([]telemetry.Interface, map[string]int, error) {
 }
 
 func (s session) readInterfaceRows(accept func(map[string]string)) error {
+	return s.readInterfaceRowsStrict(accept, false)
+}
+
+func (s session) readInterfaceRowsStrict(accept func(map[string]string), rejectMalformed bool) error {
 	if err := writeSentence(s.conn, "/interface/print", "=stats=", "=.proplist=name,running,disabled,rx-byte,tx-byte,rx-packet,tx-packet,rx-error,tx-error,rx-drop,tx-drop"); err != nil {
 		return err
 	}
-	return s.readRows(accept)
+	return s.readTelemetryRows(accept, rejectMalformed)
 }
 
 func (s session) readRows(accept func(map[string]string)) error {
