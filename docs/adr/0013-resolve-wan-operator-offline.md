@@ -21,9 +21,11 @@ Store the discovered ASN and AS description together in the current sample.
 Pass the AS description verbatim as the display-name fallback through
 `geo_info.<WAN group>.isp_name`. A configured `isp_name` takes
 precedence and can supply a familiar brand. UniFi receives the name using the
-same field as for a manual name. The inform has no dedicated ASN or logo
-field, and controller branding or clearing of a previous display label
-requires its own verification. A fresh measurement without eligible evidence
+same field as for a manual name. For a fresh automatic observation, also
+publish the numeric ASN in `geo_info.<WAN group>.asn`. The native Network
+UI prefers this numeric ASN for its logo lookup, then tries the name; the
+logo catalog may not contain every ASN. Manual names remain name-only, and
+controller clearing of a previous label requires its own verification. A fresh measurement without eligible evidence
 omits the automatic name from the inform.
 
 Run the automatic DHCP read after counter and routed-client collection, or

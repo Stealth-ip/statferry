@@ -140,8 +140,12 @@ works with `report_wan_lease` disabled.
 Set `isp_name` on a mapped WAN port to give UniFi a manual name or a
 subscriber-facing brand. This value takes precedence over the technical AS
 description from the snapshot. The inform carries the name through the
-existing `geo_info.<WAN group>.isp_name` field. ASN stays local and logo
-selection is controller-dependent.
+existing `geo_info.<WAN group>.isp_name` field. With automatic lookup, the
+inform also carries the current numeric `geo_info.<WAN group>.asn`. A manual
+name remains name-only; no origin AS is guessed from a brand. UniFi Network
+uses the numeric ASN for its logo lookup and may fall back to the provider
+name or a generic icon. Logo availability depends on the controller and its
+catalog.
 See the [snapshot and inform details](adr/0013-resolve-wan-operator-offline.md).
 
 ## Optional Flex companion
