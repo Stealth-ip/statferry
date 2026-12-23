@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -27,20 +28,22 @@ func TestMeasuredWANOperatorLifecycle(t *testing.T) {
 	const key = "0123456789abcdef0123456789abcdef"
 	type fixture struct {
 		name, address, provider  string
+		asn                      uint32
 		wan2                     bool
 		secondRoute, secondLease bool
 		trap                     bool
 	}
 	stages := []fixture{
-		{name: "Partner", address: "2.52.0.42/24", provider: "PARTNER-AS Partner Communications Ltd."},
-		{name: "changed address", address: "1.1.1.15/24", provider: "CLOUDFLARENET - Cloudflare, Inc."},
-		{name: "active route moved to WAN2", address: "2.52.0.42/24", provider: "PARTNER-AS Partner Communications Ltd.", wan2: true},
+		{name: "Partner", address: "2.52.0.42/24", provider: "PARTNER-AS Partner Communications Ltd.", asn: 12400},
+		{name: "changed address", address: "1.1.1.15/24", provider: "CLOUDFLARENET - Cloudflare, Inc.", asn: 13335},
+		{name: "active route moved to WAN2", address: "2.52.0.42/24", provider: "PARTNER-AS Partner Communications Ltd.", asn: 12400, wan2: true},
 		{name: "CGNAT", address: "100.64.0.42/24"},
+		{name: "private address", address: "10.0.0.42/24"},
 		{name: "unrouted public address", address: "1.0.1.42/24"},
 		{name: "ambiguous default", address: "2.52.0.42/24", secondRoute: true},
 		{name: "ambiguous lease", address: "2.52.0.42/24", secondLease: true},
 		{name: "rejected lease read", trap: true},
-		{name: "recovered", address: "2.52.0.42/24", provider: "PARTNER-AS Partner Communications Ltd."},
+		{name: "recovered", address: "2.52.0.42/24", provider: "PARTNER-AS Partner Communications Ltd.", asn: 12400},
 	}
 	dir, cfg := configFixture(t)
 	var phase atomic.Int32
@@ -81,8 +84,8 @@ func TestMeasuredWANOperatorLifecycle(t *testing.T) {
 	})
 
 	type inform struct {
-		GeoInfo map[string]map[string]string `json:"geo_info"`
-		WAN     []map[string]json.RawMessage `json:"if_table"`
+		GeoInfo map[string]map[string]json.RawMessage `json:"geo_info"`
+		WAN     []map[string]json.RawMessage          `json:"if_table"`
 		Ports   []struct {
 			TX uint64 `json:"tx_bytes"`
 		} `json:"port_table"`
@@ -166,13 +169,14 @@ func TestMeasuredWANOperatorLifecycle(t *testing.T) {
 				if stage.wan2 {
 					group, otherGroup = otherGroup, group
 				}
-				want := map[string]string(nil)
+				want := map[string]json.RawMessage(nil)
 				wantGroups := 0
 				if stage.provider != "" {
-					want = map[string]string{"isp_name": stage.provider}
+					name, _ := json.Marshal(stage.provider)
+					want = map[string]json.RawMessage{"isp_name": name, "asn": json.RawMessage(strconv.FormatUint(uint64(stage.asn), 10))}
 					wantGroups = 1
 				}
-				if !maps.Equal(message.GeoInfo[group], want) || len(message.GeoInfo) != wantGroups ||
+				if !maps.EqualFunc(message.GeoInfo[group], want, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) }) || len(message.GeoInfo) != wantGroups ||
 					message.GeoInfo[otherGroup] != nil {
 					t.Errorf("%s: geo_info = %v, want %s %v", stage.name, message.GeoInfo, group, want)
 				}

@@ -165,7 +165,11 @@ func populatePorts(fields map[string]any, ports []config.Port, synthetic bool, m
 	wan := make([]map[string]any, 0, len(ports))
 	portTable := make([]map[string]any, 0, len(ports))
 	var portConfig []map[string]string
-	var providerInfo map[string]map[string]string
+	type provider struct {
+		ISPName string `json:"isp_name"`
+		ASN     uint32 `json:"asn,omitempty"`
+	}
+	var providerInfo map[string]provider
 	lan := map[string]any{"name": "br0"}
 	if synthetic {
 		lan["up"], lan["addresses"] = true, []string{}
@@ -189,15 +193,16 @@ func populatePorts(fields map[string]any, ports []config.Port, synthetic bool, m
 				entry["networkgroup"] = "WAN2"
 			}
 			if group := entry["networkgroup"]; isWAN && group != "" {
-				name := port.ISPName
-				if name == "" && measured && stats.LinkState == telemetry.LinkUp {
-					name = stats.WANOperator.ASDescription
+				info := provider{ISPName: port.ISPName}
+				if info.ISPName == "" && measured && stats.LinkState == telemetry.LinkUp {
+					info.ISPName = stats.WANOperator.ASDescription
+					info.ASN = stats.WANOperator.ASN
 				}
-				if name != "" {
+				if info.ISPName != "" {
 					if providerInfo == nil {
-						providerInfo = make(map[string]map[string]string)
+						providerInfo = make(map[string]provider)
 					}
-					providerInfo[group] = map[string]string{"isp_name": name}
+					providerInfo[group] = info
 				}
 			}
 			portConfig = append(portConfig, entry)

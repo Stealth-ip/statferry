@@ -450,3 +450,50 @@ func TestWANMediaDoesNotChangeWANHistory(t *testing.T) {
 		t.Fatalf("media changed other inform fields: %v", sfpPlus)
 	}
 }
+
+func TestWANOperatorASNRequiresFreshAutomaticEvidence(t *testing.T) {
+	now := time.Unix(6000, 0)
+	port := config.Port{Slot: 5, Role: "wan", CounterSource: "wan"}
+	operator := telemetry.WANOperator{ASN: 24940, ASDescription: "HETZNER-AS Hetzner Online GmbH"}
+	for _, test := range []struct {
+		name     string
+		operator telemetry.WANOperator
+		link     telemetry.LinkState
+		manual   string
+		age      time.Duration
+		want     map[string]any
+	}{
+		{"fresh", operator, telemetry.LinkUp, "", 0, map[string]any{"isp_name": operator.ASDescription, "asn": json.Number("24940")}},
+		{"stale", operator, telemetry.LinkUp, "", 2 * time.Minute, nil},
+		{"down", operator, telemetry.LinkDown, "", 0, nil},
+		{"unknown", telemetry.WANOperator{}, telemetry.LinkUp, "", 0, nil},
+		{"no ASN", telemetry.WANOperator{ASDescription: "Unknown network"}, telemetry.LinkUp, "", 0, map[string]any{"isp_name": "Unknown network"}},
+		{"manual overrides", operator, telemetry.LinkUp, "My provider", 0, map[string]any{"isp_name": "My provider"}},
+		{"manual survives stale", operator, telemetry.LinkUp, "My provider", 2 * time.Minute, map[string]any{"isp_name": "My provider"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			tracker, err := telemetry.NewTracker(time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tracker.Observe(telemetry.Sample{ObservedAt: now, Interfaces: []telemetry.Interface{
+				{Name: "wan", LinkState: test.link, WANOperator: test.operator},
+			}})
+			configured := port
+			configured.ISPName = test.manual
+			record := identity.Record{Session: identity.Session{Adopted: true}}
+			body, err := buildPayload(record, "", []config.Port{configured}, now.Add(-time.Minute), now.Add(test.age), tracker.Snapshot, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			fields := decodePayload(t, body)
+			var want any
+			if test.want != nil {
+				want = map[string]any{"WAN": test.want}
+			}
+			if !reflect.DeepEqual(fields["geo_info"], want) {
+				t.Fatalf("geo_info: got %v, want %v", fields["geo_info"], want)
+			}
+		})
+	}
+}
