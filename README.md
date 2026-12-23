@@ -12,10 +12,9 @@ RouterOS account and keep adoption state private.
 
 ## Quick start
 
-The published version is [v0.1.0-rc.2](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.2).
-The instructions below use that pinned image with explicit WAN mapping.
-Features documented as **main-only** require a source build; they are not
-available in RC2. See the [unreleased changes](docs/RELEASE_NOTES.md#unreleased-main).
+The published version is [v0.1.0-rc.3](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.3).
+The instructions below use its pinned image. See the
+[release notes](docs/RELEASE_NOTES.md#v010-rc3) for verified scope and limitations.
 
 ### 1. Prepare RouterOS and UniFi
 
@@ -44,11 +43,16 @@ If you plan to build from source, use the repository root.
 mkdir -p config.local.d secrets
 ```
 
-Save this example as `config.local.d/config.yaml`. Replace the example
-addresses and `counter_source` names with the values for your deployment.
-This example is gateway-only. For **RB5009 + Flex**, use the
-[automatic LAN setup](docs/CONFIGURATION.md#optional-flex-companion): keep
-only the WAN mapping here and omit `companion.ports`.
+Save this example as `config.local.d/config.yaml` for a fresh gateway-only
+installation on an eligible RB5009. Replace the documentation addresses with
+the lab endpoints. StatFerry discovers one unambiguous active main-table
+IPv4 default route and eligible LAN bridge; omit the `ports` list.
+For **RB5009 + Flex**, use the
+[Compose quick start](docs/COMPOSE.md) or
+[automatic mapping configuration](docs/CONFIGURATION.md#automatic-rb5009-mapping).
+For other boards, ambiguous topology, or an older adopted identity with
+insufficient virtual WAN layout evidence, keep an
+[explicit map](docs/CONFIGURATION.md#explicit-port-mapping).
 
 ```yaml
 routeros:
@@ -59,9 +63,6 @@ routeros:
 unifi:
   inform_url: http://192.0.2.10:8080/inform
   state_dir: /var/lib/statferry
-ports:
-  - {slot: 5, role: wan, counter_source: wan-test}
-  - {slot: 1, role: lan, counter_source: lan-test}
 polling:
   interval: 15s
   timeout: 5s
@@ -72,8 +73,8 @@ username and password in `secrets/routeros_user` and
 `secrets/routeros_password`, respectively, one value per file. Limit access
 on the host and give container UID `10001` read access to the mounted files
 and traversal access to their directories. Both directories are Git-ignored.
-Use non-overlapping accounting sources so that a LAN bridge and its member
-ports do not count the same bytes twice.
+When using an explicit map, choose non-overlapping accounting sources so
+that a LAN bridge and its member ports do not count the same bytes twice.
 
 ### 3. Validate, start, and adopt
 
@@ -84,10 +85,10 @@ alternative.
 
 Pull the public, pinned Linux amd64/arm64 image from GitHub Container Registry
 (GHCR). No registry login is required. See the
-[`v0.1.0-rc.2` release](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.2).
+[`v0.1.0-rc.3` release](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.3).
 
 ```sh
-IMAGE=ghcr.io/stealth-ip/statferry@sha256:d1765e08c1f8133ab51fa6e506d0cd4bc6850e9bcfef4e7c8a8374d9652ce20e
+IMAGE=ghcr.io/stealth-ip/statferry@sha256:d4ca6a651f60ed5256edf8fb8f8ccdaa0e9c414887d096891cdcf335fdee2601
 docker pull "$IMAGE"
 ```
 
@@ -99,12 +100,8 @@ docker buildx build --load -t statferry:local .
 IMAGE=statferry:local
 ```
 
-For a fresh RB5009 lab running main, see the
-[automatic WAN and LAN configuration](docs/CONFIGURATION.md#automatic-rb5009-mapping-main-not-in-v010-rc2):
-omit the entire `ports` list, and optionally add the Flex companion with its
-separate state volume. Use this only with a source build. Existing explicit
-maps remain valid; older adopted identities without virtual-layout evidence
-must retain their explicit map.
+Use fresh test state when experimenting with a separate source build;
+do not replace a running deployment or its adoption volumes.
 
 Validate the configuration and mounts before starting. The validation command
 does not contact the router or controller.
@@ -118,6 +115,11 @@ docker run --rm --network none --read-only --cap-drop ALL \
   --mount type=volume,src=statferry-state,dst=/var/lib/statferry \
   "$IMAGE" -config /run/config/config.yaml -check
 ```
+
+Before adoption, run the optional networked
+[read-only preflight (`-doctor`)](docs/DOCTOR.md) to confirm discovery,
+API-SSL and basic controller reachability. Unlike `-check`, it needs the
+restricted lab network. It does not send informs or adopt devices.
 
 After validation succeeds, start the service on a Docker host with independently
 verified network restrictions. The default Docker bridge alone does not
@@ -151,15 +153,16 @@ volume at a time.
 - **Optional Flex companion:** physical ports, available PoE readings and wired
   clients when the current RouterOS evidence is sufficient. Missing fields are
   not guessed; wired-client discovery does not provide per-client throughput.
+- **Automatic RB5009 mapping:** single-WAN and eligible LAN-bridge discovery;
+  explicit port maps remain supported. Ambiguous evidence is not guessed.
+- **Port and device diagnostics:** observed STP states, Flex device temperature,
+  confirmed RB5009 Loop Protect shutdowns, and read-only preflight with
+  `-doctor`. Controller controls are not emulated.
 - **Not included:** Matter and Thread integration.
 
-**On main, not in RC2:** automatic single-WAN and LAN-bridge discovery for
-eligible RB5009 devices, read-only STP observations, Flex device temperature,
-and observed Loop Protect shutdowns on mapped RB5009 Flex LAN ports. These
-are covered by fixtures or isolated synthetic controller tests, not a general
-hardware compatibility claim. See [compatibility](docs/COMPATIBILITY.md). The
-[Compose quick start](docs/COMPOSE.md) is an installation example for the
-published RC2 image; an optional source-build override is separate.
+Current hardware preflight and synthetic controller evidence are not a
+general hardware/UI compatibility claim. See [compatibility](docs/COMPATIBILITY.md)
+and the [RC3 release record](docs/RELEASE_NOTES.md#v010-rc3).
 
 See [optional configuration](docs/CONFIGURATION.md) for WAN, Flex and wired
 clients. See [compatibility](docs/COMPATIBILITY.md) and
@@ -169,7 +172,8 @@ from the published public release candidate.
 ## Documentation
 
 - [Lab setup](docs/LAB_SETUP.md), [Docker Compose](docs/COMPOSE.md),
-  [development and Docker](docs/DEVELOPMENT.md), and [testing](docs/TESTING.md)
+  [preflight diagnostics](docs/DOCTOR.md), [development and Docker](docs/DEVELOPMENT.md),
+  and [testing](docs/TESTING.md)
 - [Architecture](docs/ARCHITECTURE.md) and [roadmap](ROADMAP.md)
 - [Public release checklist](docs/PUBLIC_RELEASE.md) and
   [GitHub CI and Container Registry](docs/GITHUB_CI.md)

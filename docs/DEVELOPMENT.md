@@ -52,9 +52,9 @@ For explicit maps, each slot is unique within 1–7 and each counter source
 maps to one slot; a gateway-only configuration needs both WAN and LAN
 mappings. With a Flex companion, at least one WAN mapping is required in
 this mode; LAN mapping is handled by the companion. This is the configuration
-path for the published RC2 image. A main source build can omit `ports` for
-eligible RB5009 automatic mapping; see the
-[complete minimal configuration and limits](CONFIGURATION.md#automatic-rb5009-mapping-main-not-in-v010-rc2).
+path for older releases such as RC2 and continues to be supported. RC3 can
+omit `ports` for eligible RB5009 automatic mapping; see the
+[complete minimal configuration and limits](CONFIGURATION.md#automatic-rb5009-mapping).
 Synthetic mode, SNMP and IPFIX still require explicit mappings. The polling
 interval ranges from 1s to 1h. The timeout ranges from 100ms to the configured
 interval. The UniFi inform interval ranges from 5s to 1m and applies to both
@@ -73,9 +73,11 @@ directory, and protect the backup
 as a credential. Restore a valid backup to recover invalid state. A fresh
 directory creates a new identity and requires separate adoption.
 
-Omit `-check` to start measured mode. On main, a configuration without
+Omit `-check` to start measured mode. A configuration without
 `ports` must first resolve its mapping from RouterOS before informs start.
-Polls and informs then run independently until SIGINT or SIGTERM. Use `-synthetic` explicitly for an
+Polls and informs then run independently until SIGINT or SIGTERM.
+See [read-only preflight diagnostics](DOCTOR.md) for the networked
+`-doctor` diagnostic before measured startup. Use `-synthetic` explicitly for an
 adoption pilot that sends synthetic telemetry without connecting to RouterOS.
 For the lab, configure the controller's advertised IP-literal inform URL
 exactly as published. The adapter rejects redirects and replies that request

@@ -2,7 +2,7 @@
 name: statferry
 
 x-statferry: &statferry
-  image: ghcr.io/stealth-ip/statferry@sha256:d1765e08c1f8133ab51fa6e506d0cd4bc6850e9bcfef4e7c8a8374d9652ce20e
+  image: ghcr.io/stealth-ip/statferry@sha256:d4ca6a651f60ed5256edf8fb8f8ccdaa0e9c414887d096891cdcf335fdee2601
   user: "10001:10001"
   read_only: true
   cap_drop:

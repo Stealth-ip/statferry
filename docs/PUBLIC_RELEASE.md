@@ -39,7 +39,7 @@ as approval to publish or deploy.
 4. Exercise upgrade and rollback with protected lab state. Retain the previous
    image and state backup. Do not use a production state volume or claim a
    version or architecture works unless it was tested.
-5. For the next candidate, exercise the [main-only discovery path](TESTING.md#automatic-rb5009-mapping-main)
+5. For the next candidate, exercise the [automatic discovery path](TESTING.md#automatic-rb5009-mapping)
    with a fresh identity and explicit-map upgrade/rollback as appropriate.
    Check Compose resolution, offline validation, actual container mounts and
    retained state. Keep a known-good RC2 explicit configuration for rollback.

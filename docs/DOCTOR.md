@@ -1,9 +1,9 @@
-# Read-only preflight diagnostics (main)
+# Read-only preflight diagnostics
 
 Use `-doctor` before adoption to check the configured RouterOS API-SSL
 transport, current accounting mappings, available sensor readings, and
-basic reachability of the UniFi controller. This development feature is
-not included in the pinned v0.1.0-rc.2 image.
+basic reachability of the UniFi controller. It is available from RC3;
+older images such as RC2 do not include it.
 
 With a configured container deployment on the intended restricted lab
 network, use the same image and configuration as the service. For a
@@ -13,6 +13,10 @@ Compose example with a service named `statferry`, before starting it:
 docker compose run --rm --no-deps statferry -config /run/config/config.yaml -doctor
 ```
 
+For the Docker CLI quick start, use the same read-only mounts, writable
+state volumes, image, and independently restricted lab network as the
+service, replacing its command with `-config /run/config/config.yaml -doctor`.
+Unlike the offline check, do not set `--network none` for this diagnostic.
 For a local development build:
 
 ```sh

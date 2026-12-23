@@ -12,8 +12,8 @@ For Compose, verify the default and `check` profile configurations
 `docker compose --profile check config --quiet`), and run the isolated
 offline `check` service with dummy local configuration, file secrets and
 both named volumes. Test the actual image UID, mount permissions and
-state retention separately. The published example pins RC2; a local main
-build uses the [separate override](COMPOSE.md#source-build-alternative-main-only).
+state retention separately. The published example pins RC3; a local
+source build uses the [separate override](COMPOSE.md#source-build-alternative).
 
 ## Isolated lab acceptance
 
@@ -46,7 +46,7 @@ Historical chart data is a separate test from live Throughput. Do not
 claim historical WAN coverage unless time-aligned chart buckets agree with
 independent router counters.
 
-## Automatic RB5009 mapping (main)
+## Automatic RB5009 mapping
 
 Use the new automatic configuration on an isolated RB5009 before claiming
 hardware validation. Verify startup from a fresh identity, restart with
@@ -62,7 +62,7 @@ Do not change an active production route or induce a network loop to test
 these cases. A legacy adopted identity lacking layout evidence should
 reject conversion to auto mode without any inform exchange.
 
-## STP, temperature and observed loop faults (main)
+## STP, temperature and observed loop faults
 
 Use fixtures to exercise current, negative and stale evidence. A synthetic
 controller inform can verify the visible Port Manager discarding warning,

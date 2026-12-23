@@ -3,7 +3,7 @@
 Start with the [gateway quick start](../README.md#quick-start). Enable or
 validate one optional feature at a time in the test site.
 
-## Automatic RB5009 mapping (main, not in v0.1.0-rc.2)
+## Automatic RB5009 mapping
 
 On an identified RB5009 UG/UPr, a measured configuration can omit the
 top-level `ports` list. At startup StatFerry reads the active IPv4 main
@@ -18,8 +18,8 @@ can identify the WAN accounting interface without counting its physical
 underlay again; this does not fabricate physical optical readings for
 logical WAN interfaces.
 
-For a fresh test identity running a build of main (not the pinned RC2
-image), this is the complete minimal gateway + Flex configuration. Replace
+For a fresh test identity using RC3 or newer compatible source, this is the
+complete minimal gateway + Flex configuration. Replace
 the documentation addresses and supply the same CA, credential files and
 writable state volumes as in the [Compose guide](COMPOSE.md#1-prepare-local-files).
 There is deliberately no top-level `ports` or `companion.ports` list.
@@ -77,6 +77,30 @@ automatic mapping, restore the corresponding protected state backup and
 explicit configuration. The existing identity record schema is unchanged.
 
 See [ADR 0019](adr/0019-discover-rb5009-wan-lan.md).
+Run [read-only preflight](DOCTOR.md) to check current mapping evidence,
+before starting on the restricted lab network.
+
+## Explicit port mapping
+
+A nonempty `ports` list retains explicit mapping behavior. Use it for
+other boards, ambiguous or unsupported automatic topology, and existing
+adopted identities that lack virtual-layout evidence. This is also the
+configuration path required when rolling back to RC2.
+
+For a gateway-only installation, merge these entries into the top level of
+the configuration above and remove the companion block. Replace both
+counter sources with your actual, non-overlapping RouterOS interfaces:
+
+```yaml
+ports:
+  - {slot: 5, role: wan, counter_source: wan-test}
+  - {slot: 1, role: lan, counter_source: lan-test}
+```
+
+For RB5009 with a Flex companion, keep just the explicit gateway WAN entry
+and use the [optional Flex configuration](#optional-flex-companion). On
+other boards, explicitly configure the companion port mappings. Do not
+invent port telemetry or duplicate counters.
 
 ## WAN telemetry
 
@@ -151,7 +175,7 @@ See the [snapshot and inform details](adr/0013-resolve-wan-operator-offline.md).
 ## Optional Flex companion
 
 The optional Flex 2.5G 8 PoE companion represents Ethernet LAN ports alongside
-the UXG-Fiber. With RC2 or an explicit gateway mapping on main, keep the
+the UXG-Fiber. With an explicit gateway mapping, keep the
 gateway's WAN mapping and use a separate companion state volume. On an
 identified RB5009, start without any explicit LAN slots:
 
@@ -203,7 +227,7 @@ port identifier is passed through when safe, not converted into a port
 number. Unknown chassis may not appear as native topology links in UniFi.
 See [ADR 0015](adr/0015-report-observed-lldp.md).
 
-In main (not in v0.1.0-rc.2), StatFerry also reads the current [bridge-port STP state](https://manual.mikrotik.com/docs/cli-reference/interface/bridge/port/monitor/)
+StatFerry also reads the current [bridge-port STP state](https://manual.mikrotik.com/docs/cli-reference/interface/bridge/port/monitor/)
 of uniquely mapped, active physical LAN ports on STP, RSTP or MSTP bridges.
 For MSTP this is the common-tree observation, not per-VLAN or per-instance
 state. Network 11.1 can flag a confirmed discarding port in Port Manager
@@ -213,7 +237,7 @@ no STP state. Unsupported or rejected monitor reads leave regular telemetry
 available. No extra configuration or history is needed. See
 [ADR 0016](adr/0016-report-observed-stp.md).
 
-In main (not in v0.1.0-rc.2), for the RB5009 Flex companion, a fresh RouterOS Loop Protect shutdown can
+For the RB5009 Flex companion, a fresh RouterOS Loop Protect shutdown can
 appear as a **Network Loop Detected** event in UniFi System Log. The evidence
 must belong to one physical bridged LAN slot, not WAN, a routed port, or the
 logical uplink. StatFerry neither enables Loop Protect nor offers to recover
@@ -224,7 +248,7 @@ With the rb5009upr-48v profile, a confirmed active-input PoE-Out budget can
 be reported in watts. If the active power input or its limit is ambiguous,
 the budget is omitted.
 
-In main (not in v0.1.0-rc.2), the adopted Flex can show the physical router's temperature when
+The adopted Flex can show the physical router's temperature when
 RouterOS
 exports it through the read-only [system health
 menu](https://manual.mikrotik.com/docs/cli-reference/system/health/).
@@ -265,8 +289,8 @@ add the following optional section under `companion` in measured mode.
     untagged_vlan: 1
 ```
 
-For RC2 or explicit gateway maps, use the name of the bridge that owns the
-mapped physical LAN ports. In main's automatic mapping mode only, omit the
+For explicit gateway maps, use the name of the bridge that owns the
+mapped physical LAN ports. In automatic mapping mode only, omit the
 `bridge` field to use the discovered eligible bridge. Set
 `untagged_vlan` only when entries without a VLAN ID belong to that VLAN in
 the test site. Without a fallback, StatFerry skips such entries. A learned
