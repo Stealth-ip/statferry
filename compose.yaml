@@ -1,0 +1,43 @@
+# Published release candidate. Keep the image and installation docs aligned.
+name: statferry
+
+x-statferry: &statferry
+  image: ghcr.io/stealth-ip/statferry@sha256:d1765e08c1f8133ab51fa6e506d0cd4bc6850e9bcfef4e7c8a8374d9652ce20e
+  user: "10001:10001"
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  volumes:
+    - type: bind
+      source: ./config.local.d
+      target: /run/config
+      read_only: true
+      bind:
+        create_host_path: false
+    - gateway-state:/var/lib/statferry
+    - lan-state:/var/lib/statferry-lan
+  secrets:
+    - routeros_user
+    - routeros_password
+
+services:
+  statferry:
+    <<: *statferry
+    restart: unless-stopped
+  check:
+    <<: *statferry
+    profiles: [check]
+    network_mode: none
+    command: ["-config", "/run/config/config.yaml", "-check"]
+
+volumes:
+  gateway-state:
+  lan-state:
+
+secrets:
+  routeros_user:
+    file: ./secrets/routeros_user
+  routeros_password:
+    file: ./secrets/routeros_password
