@@ -2,7 +2,7 @@
 
 The [Compose example](../compose.yaml) is for a fresh installation with a
 separate gateway and Flex companion. It pins the same published multiarch
-GHCR image as the [quick start](../README.md#3-validate-start-and-adopt).
+GHCR v0.1.0-rc.2 image as the [quick start](../README.md#3-validate-start-and-adopt).
 A Docker Engine with the Compose v2 plugin is required. No Docker registry
 login is required.
 
@@ -100,6 +100,47 @@ measurements in Port Manager. See the
 [optional configuration](CONFIGURATION.md#optional-flex-companion) for other
 features and the [release notes](RELEASE_NOTES.md) for version-specific support.
 
+## Source-build alternative (main only)
+
+The published RC2 service above still requires the explicit WAN example.
+To try automatic discovery on main, build the main checkout locally and
+use the [complete no-ports configuration](CONFIGURATION.md#automatic-rb5009-mapping-main-not-in-v010-rc2).
+Use a separate test directory/checkout, test site and fresh project state,
+not a running RC2 instance or its adoption volumes. Prepare the same
+local secret and CA paths with the permissions above.
+
+From that checkout, build the image:
+
+```sh
+docker buildx build --load -t statferry:local .
+```
+
+Save the following as the ignored local file
+`config.local.d/compose.source.yaml` to override the image for both services
+without changing the release pin:
+
+```yaml
+services:
+  statferry:
+    image: statferry:local
+  check:
+    image: statferry:local
+```
+
+Use the same project name and override on every command. This example
+uses a separate fresh project `statferry-source`.
+
+```sh
+docker compose -p statferry-source -f compose.yaml -f config.local.d/compose.source.yaml config --quiet
+docker compose -p statferry-source -f compose.yaml -f config.local.d/compose.source.yaml run --rm --no-deps --pull never check
+docker compose -p statferry-source -f compose.yaml -f config.local.d/compose.source.yaml up -d --pull never statferry
+```
+
+The last command starts measured discovery. Verify the independent network
+restrictions first. The offline check alone does not establish that a
+router's topology is eligible. Use explicit mapping when discovery is
+ambiguous, or when an older adopted identity lacks virtual-layout evidence.
+
 ## 4. Preserve identity and roll back
 
 The two Compose named volumes, `gateway-state` and `lan-state`, are created
@@ -118,7 +159,9 @@ Keep both backups private, because they contain adoption credentials.
 For an upgrade, save the previous Compose image digest and configuration as
 well. To roll back, stop the instance, restore the prior image reference,
 and, if needed for compatibility, both matching saved volumes and the
-previous configuration. Validate before restarting. Do not run
+previous configuration. Automatic maps from main require their corresponding
+explicit configuration and compatible state backup when rolling back to RC2.
+Validate before restarting. Do not run
 `docker compose down -v`: it deletes the named volumes, and new volumes
 create new device identities.
 

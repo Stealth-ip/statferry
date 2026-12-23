@@ -18,15 +18,28 @@ can identify the WAN accounting interface without counting its physical
 underlay again; this does not fabricate physical optical readings for
 logical WAN interfaces.
 
-For gateway-only mode, omit `ports` and keep the other gateway quick-start
-settings. The automatic layout uses the active route interface for WAN
-and the LAN bridge for the single aggregate LAN source. With a companion,
-add the following to the same minimal configuration:
+For a fresh test identity running a build of main (not the pinned RC2
+image), this is the complete minimal gateway + Flex configuration. Replace
+the documentation addresses and supply the same CA, credential files and
+writable state volumes as in the [Compose guide](COMPOSE.md#1-prepare-local-files).
+There is deliberately no top-level `ports` or `companion.ports` list.
 
 ```yaml
+routeros:
+  endpoint: 192.0.2.20:8729
+  ca_file: /run/config/router-ca.pem
+  username_file: /run/secrets/routeros_user
+  password_file: /run/secrets/routeros_password
+unifi:
+  inform_url: http://192.0.2.10:8080/inform
+  state_dir: /var/lib/statferry
 companion:
   state_dir: /var/lib/statferry-lan
 ```
+
+For gateway-only mode, remove the `companion` block and use the gateway
+volume. The automatic layout uses the active route interface for WAN
+and the LAN bridge for the single aggregate LAN source.
 
 The companion maps eligible physical LAN ports to their factory-numbered
 slots and the gateway does not account for the LAN bridge a second time.
@@ -134,8 +147,9 @@ See the [snapshot and inform details](adr/0013-resolve-wan-operator-offline.md).
 ## Optional Flex companion
 
 The optional Flex 2.5G 8 PoE companion represents Ethernet LAN ports alongside
-the UXG-Fiber. Keep the gateway's WAN mapping and use a separate companion
-state volume. On an identified RB5009, start without any explicit LAN slots:
+the UXG-Fiber. With RC2 or an explicit gateway mapping on main, keep the
+gateway's WAN mapping and use a separate companion state volume. On an
+identified RB5009, start without any explicit LAN slots:
 
 ```yaml
 ports:
@@ -206,7 +220,8 @@ With the rb5009upr-48v profile, a confirmed active-input PoE-Out budget can
 be reported in watts. If the active power input or its limit is ambiguous,
 the budget is omitted.
 
-In main (not in v0.1.0-rc.2), the adopted Flex can show the physical router's temperature when RouterOS
+In main (not in v0.1.0-rc.2), the adopted Flex can show the physical router's temperature when
+RouterOS
 exports it through the read-only [system health
 menu](https://manual.mikrotik.com/docs/cli-reference/system/health/).
 A single Celsius board sensor is preferred; if there is no board sensor row,
@@ -246,7 +261,9 @@ add the following optional section under `companion` in measured mode.
     untagged_vlan: 1
 ```
 
-Use the name of the bridge that owns the mapped physical LAN ports. Set
+For RC2 or explicit gateway maps, use the name of the bridge that owns the
+mapped physical LAN ports. In main's automatic mapping mode only, omit the
+`bridge` field to use the discovered eligible bridge. Set
 `untagged_vlan` only when entries without a VLAN ID belong to that VLAN in
 the test site. Without a fallback, StatFerry skips such entries. A learned
 forwarding path can pass through another switch. RouterOS applies its own

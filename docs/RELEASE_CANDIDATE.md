@@ -1,4 +1,9 @@
-# Release candidate
+# RC1 release candidate record
+
+This is the historical isolated acceptance record for RC1, not the current
+installation pin. The published RC2 artifact identity and additional evidence
+are in the [release notes](RELEASE_NOTES.md#v010-rc2). The [quick start](../README.md#quick-start)
+pins RC2.
 
 The first experimental prerelease, [`v0.1.0-rc.1`](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.1), is published. Its Git tag points to the exact source revision below.
 
@@ -11,7 +16,7 @@ The first experimental prerelease, [`v0.1.0-rc.1`](https://github.com/Stealth-ip
 | Linux amd64 manifest | `sha256:a36247cbc5ed3ae85ac845988627405db0bd7b34b525214beadbd2cc10e15466` |
 | Linux arm64 manifest | `sha256:0e70896bd627444cf68e21f91b7e5f13794d5d438909f728f37063c7b21df7dd` |
 
-The pinned image is `ghcr.io/stealth-ip/statferry@sha256:636c1c6c186afcba65039fc9bae2237d1484abb02fe979eaf0ebee4eef27574c`.
+The RC1 image was `ghcr.io/stealth-ip/statferry@sha256:636c1c6c186afcba65039fc9bae2237d1484abb02fe979eaf0ebee4eef27574c`.
 The CI pipeline verified tests, both registry pulls, OCI metadata, minimal
 provenance and bundled notices. Native runtime testing was on amd64; the arm64
 image was built and retrieved, not exercised on a native arm64 controller lab.
