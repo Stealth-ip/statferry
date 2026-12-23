@@ -7,6 +7,13 @@ with the race detector. Keep synthetic RouterOS and loopback controller
 fixtures separate from lab and production credentials. See the
 [sanitized RB5009 samples](RB5009_SAMPLES.md) for fixture conventions.
 Build both Linux architectures; a cross-build is not a runtime test.
+For Compose, verify the default and `check` profile configurations
+(`docker compose config --quiet` and
+`docker compose --profile check config --quiet`), and run the isolated
+offline `check` service with dummy local configuration, file secrets and
+both named volumes. Test the actual image UID, mount permissions and
+state retention separately. The published example pins RC2; a local main
+build uses the [separate override](COMPOSE.md#source-build-alternative-main-only).
 
 ## Isolated lab acceptance
 
@@ -54,6 +61,16 @@ measurements without silently switching WAN or retaining client state.
 Do not change an active production route or induce a network loop to test
 these cases. A legacy adopted identity lacking layout evidence should
 reject conversion to auto mode without any inform exchange.
+
+## STP, temperature and observed loop faults (main)
+
+Use fixtures to exercise current, negative and stale evidence. A synthetic
+controller inform can verify the visible Port Manager discarding warning,
+Flex device temperature and Loop Protect System Log event. Keep UI checks
+separate from physical RouterOS collector evidence. A down link or an
+enabled Loop Protect setting is not a shutdown; do not deliberately create
+a loop or disable connectivity on a running network. Loop Protect's current
+scope is eight mapped RB5009 Flex LAN slots.
 
 ## Optional collector tests
 

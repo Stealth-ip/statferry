@@ -1,5 +1,34 @@
 # Release notes
 
+## Unreleased (main)
+
+The following changes are in the development source, not the published RC2
+image:
+
+- Current, read-only STP observations for confirmed mapped physical LAN
+  bridge ports ([ADR 0016](adr/0016-report-observed-stp.md)).
+- Device temperature on the adopted Flex from a verified RouterOS board or
+  CPU Celsius sensor ([ADR 0017](adr/0017-report-observed-device-temperature.md)).
+- Observed Loop Protect shutdowns for specifically mapped RB5009 Flex LAN
+  slots; no recovery controls or inferred link health score
+  ([ADR 0018](adr/0018-report-observed-loop-protection.md)).
+- Optional automatic discovery for eligible RB5009 measured configurations
+  without a gateway port list: one unambiguous main-table IPv4 default route
+  and eligible LAN bridge, with existing explicit mappings retained
+  ([ADR 0019](adr/0019-discover-rb5009-wan-lan.md)).
+
+The [Compose example](COMPOSE.md) pins RC2 and introduces a separate
+source-build example. Go fixtures cover the new telemetry and discovery
+paths. Synthetic controller tests on Network 11.1.61 observed a discarding
+port warning, Flex temperature display and a Loop Protect **System Log**
+event. They do not prove physical topology, hardware thermal/Loop Protect
+readings, or automatic discovery on a populated RB5009. Native arm64
+runtime and the next exact candidate's isolated upgrade/rollback are
+separate verification steps.
+
+No RC3 image or release is declared here. The RC2 image reference below
+remains the published installation pin.
+
 ## [v0.1.0-rc.2](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.2)
 
 - Report observed LLDP neighbors on unambiguously mapped LAN ports, preserving

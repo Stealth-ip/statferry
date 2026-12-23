@@ -11,10 +11,10 @@ from main. No Docker Hub account, secret, or repository variable is needed.
 
 1. In GitHub Settings → Environments, configure the `ghcr` environment.
    Restrict it to main and enable a reviewer if available and appropriate.
-2. Keep the GitHub repository and GHCR package private until separately
-   approved for public release. On first publication GHCR creates a private
-   package. If a package already exists, independently confirm its visibility
+2. For this public project, independently confirm GHCR package visibility
    and that this repository is allowed to publish to it before dispatch.
+   Visibility is a separate setting from repository visibility; new private
+   test packages must not be made public without approval.
 3. In GitHub Actions, run **CI and Docker image** from main and enable
    **publish**. The workflow retests that commit and signs in with the short-lived
    `GITHUB_TOKEN`, scoped to package writes only in the publish job. It pushes
@@ -29,6 +29,8 @@ GitHub personal access token (classic) that has `read:packages` and package
 access. A public GHCR package can be pulled anonymously. See
 [GitHub's Container Registry documentation](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry).
 
-No latest tag, release tag, Homelab PR or deployment is produced by this
-workflow. Run the separate [release checklist](PUBLIC_RELEASE.md) before
-opening the repository or advertising a supported release.
+No latest tag, release tag or deployment is produced by this workflow.
+Run the separate [release checklist](PUBLIC_RELEASE.md) before promoting
+an exact digest to a version tag or advertising release compatibility.
+The [release notes](RELEASE_NOTES.md) identify the published candidates;
+a green main CI run does not itself publish a new image.

@@ -1,7 +1,9 @@
 # Compatibility
 
-StatFerry is experimental. This is the target for the first public candidate,
-not a claim that any version matching a major version will work.
+StatFerry is experimental. The current published prerelease is
+[v0.1.0-rc.2](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.2).
+The following targets and observed combinations are not a claim that any
+version matching a major version will work.
 
 | Component | Target | Validation boundary |
 | --- | --- | --- |
@@ -13,7 +15,7 @@ not a claim that any version matching a major version will work.
 
 ## Evidence and limits
 
-- The selected first candidate passed clean adoption, upgrade and reconnect on
+- The published RC1 candidate passed clean adoption, upgrade and reconnect on
   Linux amd64 with RouterOS CHR 7.24.7, UniFi OS Server 6.0.24 and UniFi Network
   11.1.61 (build 38169). Both gateway and companion kept their identities and
   counters after restart. Rollback and return to the candidate passed on copied lab state.
@@ -22,9 +24,24 @@ not a claim that any version matching a major version will work.
 - Earlier lab work observed live CHR counters and reconnect on both
   architectures using Network 10 and an older build of StatFerry. That is
   historical evidence, not validation of the current Network 11 candidate.
-- RB5009 automapping, routed clients, PoE and WAN operator lookup have fixture
-  coverage. Treat controller UI display as a separate check; neither a fixture
-  nor a successful build proves it.
+- RC2 adds cumulative port counters and observed LLDP. An isolated Network
+  11.1.61 test retained/withdrew synthetic LLDP and retained port counters;
+  real AP topology rendering was not verified. See [RC2 release notes](RELEASE_NOTES.md#v010-rc2).
+- The RB5009 factory LAN slot mapper, routed clients, PoE and WAN operator
+  lookup have fixture coverage. Treat controller UI display as a separate
+  check; neither a fixture nor a successful build proves it.
+- Main-only automatic WAN/LAN mapping is RB5009-specific; fixtures cover
+  unique, ambiguous and changing route/bridge evidence. A populated
+  physical RB5009 and controller acceptance are still required. Other
+  models need explicit maps.
+- Main-only STP, Flex temperature and observed Loop Protect have fixture
+  coverage and synthetic Network 11.1.61 UI observations; the Loop Protect
+  result is a System Log event on a synthetic port, not a verified anomaly
+  score or physical shutdown. The implementation is scoped to the eight
+  mapped RB5009 Flex LAN slots. See the
+  [unreleased notes](RELEASE_NOTES.md#unreleased-main) for exact limits.
+- The Compose example targets RC2; configuration-model validation is not a
+  substitute for container runtime, real mount permissions or adoption tests.
 - UniFi's WAN history, logo selection and exact client/topology display depend
   on the controller. Historical charts and Matter are not release guarantees.
 - FastTrack can bypass Traffic Flow. Hardware offload can forward traffic

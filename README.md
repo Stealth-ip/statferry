@@ -12,6 +12,11 @@ RouterOS account and keep adoption state private.
 
 ## Quick start
 
+The published version is [v0.1.0-rc.2](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.2).
+The instructions below use that pinned image with explicit WAN mapping.
+Features documented as **main-only** require a source build; they are not
+available in RC2. See the [unreleased changes](docs/RELEASE_NOTES.md#unreleased-main).
+
 ### 1. Prepare RouterOS and UniFi
 
 - Use a Docker host that can reach RouterOS API-SSL and the UniFi inform
@@ -86,12 +91,20 @@ IMAGE=ghcr.io/stealth-ip/statferry@sha256:d1765e08c1f8133ab51fa6e506d0cd4bc6850e
 docker pull "$IMAGE"
 ```
 
-Alternatively, build from the repository root instead of pulling:
+Alternatively, build from the repository root instead of pulling (this uses
+the checked-out source, not the published release):
 
 ```sh
 docker buildx build --load -t statferry:local .
 IMAGE=statferry:local
 ```
+
+For a fresh RB5009 lab running main, see the
+[automatic WAN and LAN configuration](docs/CONFIGURATION.md#automatic-rb5009-mapping-main-not-in-v010-rc2):
+omit the entire `ports` list, and optionally add the Flex companion with its
+separate state volume. Use this only with a source build. Existing explicit
+maps remain valid; older adopted identities without virtual-layout evidence
+must retain their explicit map.
 
 Validate the configuration and mounts before starting. The validation command
 does not contact the router or controller.
@@ -140,9 +153,13 @@ volume at a time.
   not guessed; wired-client discovery does not provide per-client throughput.
 - **Not included:** Matter and Thread integration.
 
-The development branch also documents STP observations, Flex device temperature
-and Loop Protect events. Those three features are not included in the pinned
-RC2 image.
+**On main, not in RC2:** automatic single-WAN and LAN-bridge discovery for
+eligible RB5009 devices, read-only STP observations, Flex device temperature,
+and observed Loop Protect shutdowns on mapped RB5009 Flex LAN ports. These
+are covered by fixtures or isolated synthetic controller tests, not a general
+hardware compatibility claim. See [compatibility](docs/COMPATIBILITY.md). The
+[Compose quick start](docs/COMPOSE.md) is an installation example for the
+published RC2 image; an optional source-build override is separate.
 
 See [optional configuration](docs/CONFIGURATION.md) for WAN, Flex and wired
 clients. See [compatibility](docs/COMPATIBILITY.md) and

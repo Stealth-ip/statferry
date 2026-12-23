@@ -48,10 +48,14 @@ polling:
   timeout: 5s
 ```
 
-Each slot is unique within 1–7, each counter source maps to one slot, and
-a gateway-only configuration needs both WAN and LAN mappings. With a Flex
-companion, at least one WAN mapping is required; LAN mapping is handled by the
-companion. The polling
+For explicit maps, each slot is unique within 1–7 and each counter source
+maps to one slot; a gateway-only configuration needs both WAN and LAN
+mappings. With a Flex companion, at least one WAN mapping is required in
+this mode; LAN mapping is handled by the companion. This is the configuration
+path for the published RC2 image. A main source build can omit `ports` for
+eligible RB5009 automatic mapping; see the
+[complete minimal configuration and limits](CONFIGURATION.md#automatic-rb5009-mapping-main-not-in-v010-rc2).
+Synthetic mode, SNMP and IPFIX still require explicit mappings. The polling
 interval ranges from 1s to 1h. The timeout ranges from 100ms to the configured
 interval. The UniFi inform interval ranges from 5s to 1m and applies to both
 the gateway and the companion. Failed informs back off up to 1m. The example
@@ -60,15 +64,18 @@ shows the defaults when those settings are omitted.
 Run `go run ./cmd/statferry -config /absolute/path/to/config.yaml -check`
 to validate the YAML and local mounts. The check reads the configured CA and
 secret files and briefly creates and removes a temporary file in the state
-directory to verify access. Normal startup creates or opens `identity.json`
-under an exclusive directory lock. Reuse the same directory and exact inform
+directory to verify access (both directories when a companion is configured).
+It does not connect to RouterOS or resolve automatic mappings. Normal
+startup creates or opens `identity.json` for each emulated device under
+its exclusive directory lock. Reuse the same directory and exact inform
 URL across restarts. Stop the service before backing up or restoring this
 directory, and protect the backup
 as a credential. Restore a valid backup to recover invalid state. A fresh
 directory creates a new identity and requires separate adoption.
 
-Omit `-check` to start RouterOS polling and the inform loop. Polls and informs
-run independently until SIGINT or SIGTERM. Use `-synthetic` explicitly for an
+Omit `-check` to start measured mode. On main, a configuration without
+`ports` must first resolve its mapping from RouterOS before informs start.
+Polls and informs then run independently until SIGINT or SIGTERM. Use `-synthetic` explicitly for an
 adoption pilot that sends synthetic telemetry without connecting to RouterOS.
 For the lab, configure the controller's advertised IP-literal inform URL
 exactly as published. The adapter rejects redirects and replies that request

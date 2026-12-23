@@ -18,7 +18,8 @@ Lab UniFi Network <---- inform --- | UXG-Fiber inform adapter                 |
                                      Adoption state volume
 ```
 
-The container keeps adoption state on a mounted volume. Each deployment requires
+The container keeps gateway adoption state on a mounted volume and optional
+Flex adoption state on a separate volume. Each deployment requires
 one bridge container and uses the existing RouterOS device and UniFi Network
 controller. The bridge requires no separate database.
 
@@ -68,7 +69,7 @@ RouterOS export's packet and IP-octet deltas into log aggregates by ingress
 and egress slot. It has no interface to the adoption store, UniFi inform or
 API-SSL baselines. See [ADR 0005](adr/0005-evaluate-ipfix-reception.md).
 
-A measured Flex companion can report current device temperature from the
+On main (not RC2), a measured Flex companion can report current device temperature from the
 RouterOS system health table. The same fixed projection is reused when the
 PoE budget also needs health values. No SFP sensor, historical value, or
 synthetic reading is substituted. See
@@ -120,14 +121,25 @@ own retention and rendering are separate. See
 
 ## Interface and port mapping
 
-Map RouterOS interface names to stable emulated port slots with an explicit
-WAN or LAN role. The physical port that provides link state may differ from
+With explicit mapping, map RouterOS interface names to stable emulated
+port slots with a WAN or LAN role. The physical port that provides link state may differ from
 the logical interface that provides counters, for example with a VLAN, bridge,
 or PPPoE connection. Choose an accounting source for each reported role.
 Avoid summing a bridge with its member ports or counting a logical interface
 and its underlying link in the same total. Validate duplicate slot assignments,
 missing sources, RX/TX orientation, and controller port labels. Unmapped slots
 carry no measured statistics.
+
+On main (not RC2), an empty gateway map selects measured RB5009 automatic
+discovery. It resolves one active main-table IPv4 default route with a unique
+Ethernet underlay and one eligible LAN bridge, scoped explicitly by a
+wired-client bridge selector when supplied. The route interface is the
+WAN accounting source. The LAN bridge is the gateway-only aggregate source
+or the companion's factory-slot membership scope, never both. Ambiguous or
+unavailable discovery cannot start informs. During a run the mapping stays
+fixed: loss or change of evidence withdraws dependent telemetry and resets
+rate baselines until the same mapping is confirmed. Manual maps retain the
+original semantics. See [ADR 0019](adr/0019-discover-rb5009-wan-lan.md).
 
 The standalone physical-port diagnostic reads an Ethernet-specific identity
 and link projection and joins it to the same standard interface counters
@@ -147,24 +159,26 @@ adopted informs still carry device identity and the configured port layout
 when measurements are unavailable. The `-synthetic` pilot uses separate
 fixture measurements and leaves the collector idle.
 
-Active, mapped physical LAN bridge ports can also supply transient STP
+On main (not RC2), active, mapped physical LAN bridge ports can also supply transient STP
 observations. The mapper sends only the current reported state; it does
 not present a UniFi capability for controlling STP. See
 [ADR 0016](adr/0016-report-observed-stp.md).
 
-An identified RB5009's Flex companion can also report a currently confirmed
+On main (not RC2), an identified RB5009's Flex companion can report a currently confirmed
 Loop Protect shutdown on a mapped, bridged physical port. This is independent
 of STP and does not advertise recovery controls. See
 [ADR 0018](adr/0018-report-observed-loop-protection.md).
 
 ## UniFi adapter and identity
 
-Use one synthetic identity per deployment and bind adopted state to the
-configured lab controller. Persist the MAC, serial, device model, and session
+Use a separate emulated identity for the gateway and optional Flex companion;
+bind their adopted state to the same configured lab controller. Persist the MAC, serial, device model, and session
 state needed to resume informing, including the adopted key and negotiated
 mode. Store state atomically and allow one writer per state directory. Fail
 safely on invalid or mismatched state and require an explicit operator action
-to reset or move the identity. Use a persistent container mount.
+to reset or move the identity. Use separate persistent mounts for the devices.
+Main's automatic mapper can retain only virtual WAN layout proof alongside
+adoption state; physical source names and telemetry stay in memory.
 
 Keep controller response handling within the adapter. Apply supported protocol
 state transitions locally and handle other actions as unsupported. Never

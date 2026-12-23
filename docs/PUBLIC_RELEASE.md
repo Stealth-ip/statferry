@@ -39,6 +39,15 @@ as approval to publish or deploy.
 4. Exercise upgrade and rollback with protected lab state. Retain the previous
    image and state backup. Do not use a production state volume or claim a
    version or architecture works unless it was tested.
-5. Record scope and known gaps in [release notes](RELEASE_NOTES.md). Keep
+5. For the next candidate, exercise the [main-only discovery path](TESTING.md#automatic-rb5009-mapping-main)
+   with a fresh identity and explicit-map upgrade/rollback as appropriate.
+   Check Compose resolution, offline validation, actual container mounts and
+   retained state. Keep a known-good RC2 explicit configuration for rollback.
+   Distinguish fixtures, synthetic controller UI and real router readings for
+   STP, temperature and Loop Protect.
+6. Record scope and known gaps in [release notes](RELEASE_NOTES.md). Keep
    Matter, historical WAN charts, and unverified UI behavior out of the
-   release claims. Only tag or publish after explicit approval.
+   release claims. Only tag or publish after explicit approval. When the
+   verified image is public, align the README and Compose digest pins,
+   the installation examples, version-specific notes and roadmap. Do not
+   advertise main-only configuration against an older published image.
