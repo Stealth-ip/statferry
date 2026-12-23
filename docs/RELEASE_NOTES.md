@@ -1,33 +1,64 @@
 # Release notes
 
-## Unreleased (main)
-
-The following changes are in the development source, not the published RC2
-image:
+## [v0.1.0-rc.3](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.3)
 
 - Current, read-only STP observations for confirmed mapped physical LAN
   bridge ports ([ADR 0016](adr/0016-report-observed-stp.md)).
-- Device temperature on the adopted Flex from a verified RouterOS board or
-  CPU Celsius sensor ([ADR 0017](adr/0017-report-observed-device-temperature.md)).
+- Device temperature on the adopted Flex from an explicit RouterOS board
+  sensor, or CPU sensor if no board sensor is present
+  ([ADR 0017](adr/0017-report-observed-device-temperature.md)).
 - Observed Loop Protect shutdowns for specifically mapped RB5009 Flex LAN
   slots; no recovery controls or inferred link health score
   ([ADR 0018](adr/0018-report-observed-loop-protection.md)).
-- Optional automatic discovery for eligible RB5009 measured configurations
-  without a gateway port list: one unambiguous main-table IPv4 default route
-  and eligible LAN bridge, with existing explicit mappings retained
+- Automatic discovery for eligible RB5009 measured configurations without
+  a gateway port list: one unambiguous main-table IPv4 default route and
+  eligible LAN bridge, with existing explicit mappings retained
   ([ADR 0019](adr/0019-discover-rb5009-wan-lan.md)).
+- [Read-only preflight (`-doctor`)](DOCTOR.md) for actual API-SSL,
+  accounting mappings, sensor availability and basic controller reachability.
+- [Docker Compose](COMPOSE.md) installation example with file-backed secrets,
+  two state volumes and a networkless offline check.
 
-The [Compose example](COMPOSE.md) pins RC2 and introduces a separate
-source-build example. Go fixtures cover the new telemetry and discovery
-paths. Synthetic controller tests on Network 11.1.61 observed a discarding
-port warning, Flex temperature display and a Loop Protect **System Log**
-event. They do not prove physical topology, hardware thermal/Loop Protect
-readings, or automatic discovery on a populated RB5009. Native arm64
-runtime and the next exact candidate's isolated upgrade/rollback are
-separate verification steps.
+The public multiarch image is
+`ghcr.io/stealth-ip/statferry@sha256:d4ca6a651f60ed5256edf8fb8f8ccdaa0e9c414887d096891cdcf335fdee2601`
+(source commit `01ef4e78e2fa4e6b455db21801c6aab70c229e5b`).
+The Linux platform manifests are:
 
-No RC3 image or release is declared here. The RC2 image reference below
-remains the published installation pin.
+| Platform | Digest |
+| --- | --- |
+| amd64 | `sha256:5a071577576323217f138dfb0dc63303a73f3d306dcffa898133995d4a30086d` |
+| arm64 | `sha256:746b999945f5143d97a1a875e38f6498de801de3050ad27b950678d7934a1918` |
+
+Standard and race Go tests and both architecture builds passed. The exact
+index, platform manifests and image configurations were verified anonymously.
+The public version tag refers to the same OCI index without rebuilding.
+
+### Validation and limitations
+
+- An amd64 Docker Compose test on the exact published image verified real
+  networkless configuration/mount validation, two fresh UID/GID 10001 state
+  volumes and runtime isolation flags. Using a host-network override only
+  on the disposable test runner for loopback TLS RouterOS and UniFi protocol
+  fixtures, the virtual gateway and companion adopted, reported
+  measured fixture counters through automatic WAN/LAN mapping, and preserved
+  both identities and counters when the container was replaced. This is
+  synthetic adoption evidence, not fresh adoption on a real UniFi controller.
+- A read-only `-doctor` run on an actual RB5009 confirmed successful
+  API-SSL reads, an unambiguous WAN and its eligible Flex LAN mapping,
+  negotiated link speed, SFP optics and module temperature, PoE inventory,
+  power and budget, device temperature, and controller TCP reachability.
+  No inform or configuration change was involved. This verifies preflight
+  readings, not every port's rendered telemetry, actual link utilization or
+  controller adoption.
+- Isolated synthetic informs on Network 11.1.61 showed a discarding-port
+  warning, Flex temperature and a Loop Protect **System Log** event.
+  A physical loop-induced shutdown, other models' fault behavior, and
+  anomaly scores were not validated.
+- Native arm64 runtime, current real-controller fresh adoption and full
+  hardware telemetry rendering, including LLDP topology and wired-client
+  display, remain separate tests. Upgrade/rollback of this exact image
+  on a real controller is not claimed. Prior RC1 laboratory evidence is
+  retained below.
 
 ## [v0.1.0-rc.2](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.2)
 

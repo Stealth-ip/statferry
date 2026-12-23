@@ -1,6 +1,6 @@
 # ADR 0019 — Discover the RB5009 WAN and LAN bridge
 
-**Status** — Accepted for development on main; not part of v0.1.0-rc.2.
+**Status** — Accepted; released in v0.1.0-rc.3.
 
 ## Decision
 

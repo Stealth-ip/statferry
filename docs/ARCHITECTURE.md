@@ -69,7 +69,7 @@ RouterOS export's packet and IP-octet deltas into log aggregates by ingress
 and egress slot. It has no interface to the adoption store, UniFi inform or
 API-SSL baselines. See [ADR 0005](adr/0005-evaluate-ipfix-reception.md).
 
-On main (not RC2), a measured Flex companion can report current device temperature from the
+A measured Flex companion can report current device temperature from the
 RouterOS system health table. The same fixed projection is reused when the
 PoE budget also needs health values. No SFP sensor, historical value, or
 synthetic reading is substituted. See
@@ -130,7 +130,7 @@ and its underlying link in the same total. Validate duplicate slot assignments,
 missing sources, RX/TX orientation, and controller port labels. Unmapped slots
 carry no measured statistics.
 
-On main (not RC2), an empty gateway map selects measured RB5009 automatic
+An empty gateway map selects measured RB5009 automatic
 discovery. It resolves one active main-table IPv4 default route with a unique
 Ethernet underlay and one eligible LAN bridge, scoped explicitly by a
 wired-client bridge selector when supplied. The route interface is the
@@ -159,12 +159,12 @@ adopted informs still carry device identity and the configured port layout
 when measurements are unavailable. The `-synthetic` pilot uses separate
 fixture measurements and leaves the collector idle.
 
-On main (not RC2), active, mapped physical LAN bridge ports can also supply transient STP
+Active, mapped physical LAN bridge ports can also supply transient STP
 observations. The mapper sends only the current reported state; it does
 not present a UniFi capability for controlling STP. See
 [ADR 0016](adr/0016-report-observed-stp.md).
 
-On main (not RC2), an identified RB5009's Flex companion can report a currently confirmed
+An identified RB5009's Flex companion can report a currently confirmed
 Loop Protect shutdown on a mapped, bridged physical port. This is independent
 of STP and does not advertise recovery controls. See
 [ADR 0018](adr/0018-report-observed-loop-protection.md).
@@ -177,7 +177,7 @@ state needed to resume informing, including the adopted key and negotiated
 mode. Store state atomically and allow one writer per state directory. Fail
 safely on invalid or mismatched state and require an explicit operator action
 to reset or move the identity. Use separate persistent mounts for the devices.
-Main's automatic mapper can retain only virtual WAN layout proof alongside
+The automatic mapper can retain only virtual WAN layout proof alongside
 adoption state; physical source names and telemetry stay in memory.
 
 Keep controller response handling within the adapter. Apply supported protocol

@@ -1,7 +1,7 @@
 # Compatibility
 
 StatFerry is experimental. The current published prerelease is
-[v0.1.0-rc.2](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.2).
+[v0.1.0-rc.3](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.3).
 The following targets and observed combinations are not a claim that any
 version matching a major version will work.
 
@@ -30,18 +30,24 @@ version matching a major version will work.
 - The RB5009 factory LAN slot mapper, routed clients, PoE and WAN operator
   lookup have fixture coverage. Treat controller UI display as a separate
   check; neither a fixture nor a successful build proves it.
-- Main-only automatic WAN/LAN mapping is RB5009-specific; fixtures cover
-  unique, ambiguous and changing route/bridge evidence. A populated
-  physical RB5009 and controller acceptance are still required. Other
-  models need explicit maps.
-- Main-only STP, Flex temperature and observed Loop Protect have fixture
-  coverage and synthetic Network 11.1.61 UI observations; the Loop Protect
-  result is a System Log event on a synthetic port, not a verified anomaly
-  score or physical shutdown. The implementation is scoped to the eight
-  mapped RB5009 Flex LAN slots. See the
-  [unreleased notes](RELEASE_NOTES.md#unreleased-main) for exact limits.
-- The Compose example targets RC2; configuration-model validation is not a
-  substitute for container runtime, real mount permissions or adoption tests.
+- RC3 automatic WAN/LAN discovery is RB5009-specific. Fixtures cover unique,
+  ambiguous and changing route/bridge evidence. An actual RB5009
+  `-doctor` run confirmed a single WAN, eligible Flex LAN mapping,
+  negotiated speed, SFP optics/module temperature, PoE and device temperature.
+  Doctor sent no informs; controller TCP reachability is not adoption.
+  Other models need explicit maps.
+- RC3 STP, Flex temperature and observed Loop Protect have fixture
+  coverage and synthetic Network 11.1.61 UI observations. Loop Protect
+  produced a System Log event on a synthetic port, not an anomaly score
+  or proven physical shutdown. This implementation is scoped to the eight
+  mapped RB5009 Flex LAN slots.
+- The exact RC3 image passed real amd64 Docker Compose offline validation,
+  mount and runtime checks, and fresh synthetic gateway/companion adoption
+  with preserved identities and measured fixture counters on container
+  replacement. This confirms the packaging and protocol fixture, not
+  fresh adoption or upgrade/rollback against a real UniFi controller.
+  Native arm64 runtime remains unverified for RC3. See the
+  [RC3 release notes](RELEASE_NOTES.md#v010-rc3).
 - UniFi's WAN history, logo selection and exact client/topology display depend
   on the controller. Historical charts and Matter are not release guarantees.
 - FastTrack can bypass Traffic Flow. Hardware offload can forward traffic

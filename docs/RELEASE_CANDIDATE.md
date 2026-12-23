@@ -1,9 +1,9 @@
 # RC1 release candidate record
 
 This is the historical isolated acceptance record for RC1, not the current
-installation pin. The published RC2 artifact identity and additional evidence
-are in the [release notes](RELEASE_NOTES.md#v010-rc2). The [quick start](../README.md#quick-start)
-pins RC2.
+installation pin. Published RC2 and RC3 artifact identities and additional
+evidence are in the [release notes](RELEASE_NOTES.md). The
+[quick start](../README.md#quick-start) pins RC3.
 
 The first experimental prerelease, [`v0.1.0-rc.1`](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.1), is published. Its Git tag points to the exact source revision below.
 

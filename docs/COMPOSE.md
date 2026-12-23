@@ -2,7 +2,7 @@
 
 The [Compose example](../compose.yaml) is for a fresh installation with a
 separate gateway and Flex companion. It pins the same published multiarch
-GHCR v0.1.0-rc.2 image as the [quick start](../README.md#3-validate-start-and-adopt).
+GHCR v0.1.0-rc.3 image as the [quick start](../README.md#3-validate-start-and-adopt).
 A Docker Engine with the Compose v2 plugin is required. No Docker registry
 login is required.
 
@@ -23,10 +23,11 @@ mkdir -m 0700 secrets
 ```
 
 Save the following as `config.local.d/config.yaml`. Replace the documentation
-addresses and the WAN counter source with the actual test endpoints and
-RouterOS interface name. The manual WAN mapping is required by the pinned
-release candidate. On an identified RB5009 the Flex LAN ports are mapped
-automatically; no `companion.ports` list is needed.
+addresses with the actual test endpoints. A fresh eligible RB5009 discovers
+one main-table IPv4 WAN and eligible LAN bridge automatically; there is no
+`ports` or `companion.ports` list. Use the
+[explicit map](CONFIGURATION.md#explicit-port-mapping) for other models,
+ambiguous discovery or older adopted identities without layout evidence.
 
 ```yaml
 routeros:
@@ -37,8 +38,6 @@ routeros:
 unifi:
   inform_url: http://192.0.2.10:8080/inform
   state_dir: /var/lib/statferry
-ports:
-  - {slot: 5, role: wan, counter_source: wan-test}
 companion:
   state_dir: /var/lib/statferry-lan
 ```
@@ -85,6 +84,17 @@ without adopting devices or contacting endpoints. The profile keeps it out
 of normal `docker compose up`. Stop any running instance before reusing its
 state volumes for validation.
 
+To check actual discovery and peer reachability before adoption, use the
+same restricted network as the service:
+
+```sh
+docker compose run --rm --no-deps statferry -config /run/config/config.yaml -doctor
+```
+
+See [preflight diagnostics](DOCTOR.md) for what PASS/WARN/FAIL establish.
+Doctor sends no inform and does not write adoption state. It does not
+replace the isolated offline check.
+
 ## 3. Start and adopt
 
 Once validation succeeds and network restrictions are independently verified:
@@ -100,13 +110,12 @@ measurements in Port Manager. See the
 [optional configuration](CONFIGURATION.md#optional-flex-companion) for other
 features and the [release notes](RELEASE_NOTES.md) for version-specific support.
 
-## Source-build alternative (main only)
+## Source-build alternative
 
-The published RC2 service above still requires the explicit WAN example.
-To try automatic discovery on main, build the main checkout locally and
-use the [complete no-ports configuration](CONFIGURATION.md#automatic-rb5009-mapping-main-not-in-v010-rc2).
-Use a separate test directory/checkout, test site and fresh project state,
-not a running RC2 instance or its adoption volumes. Prepare the same
+To test a local source build instead of the published image, use the same
+[automatic configuration](CONFIGURATION.md#automatic-rb5009-mapping) where
+supported. Use a separate test directory/checkout, test site and fresh
+project state, not a running instance or its adoption volumes. Prepare the same
 local secret and CA paths with the permissions above.
 
 From that checkout, build the image:
@@ -159,8 +168,8 @@ Keep both backups private, because they contain adoption credentials.
 For an upgrade, save the previous Compose image digest and configuration as
 well. To roll back, stop the instance, restore the prior image reference,
 and, if needed for compatibility, both matching saved volumes and the
-previous configuration. Automatic maps from main require their corresponding
-explicit configuration and compatible state backup when rolling back to RC2.
+previous configuration. When rolling back from automatic maps in RC3 to RC2,
+restore the corresponding explicit configuration and compatible state backup.
 Validate before restarting. Do not run
 `docker compose down -v`: it deletes the named volumes, and new volumes
 create new device identities.

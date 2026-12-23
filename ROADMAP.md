@@ -2,32 +2,31 @@
 
 ## Published
 
-- The first experimental prerelease, v0.1.0-rc.1, and the subsequent
-  v0.1.0-rc.2 are published with immutable Linux amd64 and arm64 GHCR images.
-  RC2 adds observed LLDP and cumulative packet, error and drop counters.
-  See [release notes](docs/RELEASE_NOTES.md) for version-specific evidence.
-- Main now includes read-only STP observations, Flex device temperature,
-  observed RB5009 Loop Protect shutdowns, and automatic WAN/LAN mapping for
-  eligible RB5009 devices. These are not in RC2. A Compose example targets
-  the published image.
+- Experimental prereleases RC1, RC2 and RC3 are published with immutable
+  Linux amd64 and arm64 GHCR images. RC2 introduced observed LLDP and
+  cumulative packet, error and drop counters.
+- RC3 adds read-only STP observations, Flex device temperature, observed
+  RB5009 Loop Protect shutdowns, automatic WAN/LAN mapping for eligible
+  RB5009 devices, preflight diagnostics, and the Compose quick start.
+  RC3 has an actual RB5009 preflight and real amd64 Compose validation
+  using loopback protocol fixtures. See [release notes](docs/RELEASE_NOTES.md)
+  for version-specific evidence and limits.
 
-## Next: evaluate RC3
+## Next: validate before a stable release
 
-- Run the [release checklist](docs/PUBLIC_RELEASE.md) against the exact
-  proposed source and both platform image manifests. Confirm anonymous
-  retrieval and preserve the previous digest for rollback.
-- In an isolated test site, verify gateway/companion fresh adoption, restart,
-  and upgrade/rollback with protected state. Validate the Compose runtime,
-  including the offline check, file secrets and both volumes.
-- Validate automatic WAN/LAN discovery on a populated RB5009 and compare
-  independent readings for WAN, LAN, PoE, SFP and clients. Confirm missing or
-  ambiguous discovery evidence never selects a different WAN silently.
-- Distinguish fixture and synthetic controller observations of STP,
-  temperature and Loop Protect from physical hardware evidence. Do not
-  induce a loop on live equipment. Confirm native arm64 runtime separately.
-- Only after verification and publication approval, tag the reviewed image,
-  update the README and Compose pin together, and record exact release
-  evidence and remaining limits. RC3 is not yet published.
+- Exercise the exact candidate on an isolated real UniFi test site:
+  gateway/companion fresh adoption, restart, and upgrade/rollback with
+  protected state and preserved identities. Confirm native arm64 runtime
+  separately.
+- Compare independent readings for physical WAN, LAN, PoE, SFP and wired
+  clients against the UniFi UI. Confirm missing or ambiguous discovery
+  evidence never selects a different WAN silently.
+- Verify actual LLDP and STP behavior where safe, and continue to distinguish
+  physical observations from synthetic controller evidence. Do not induce a
+  loop or disable connectivity on live equipment.
+- Follow the [release checklist](docs/PUBLIC_RELEASE.md) for the exact
+  verified source, OCI index and both platform artifacts. Any stable release
+  remains a separate decision.
 
 ## Later
 
