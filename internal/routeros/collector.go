@@ -25,6 +25,7 @@ var (
 )
 
 type Collector struct {
+	autoMapping        *AutoMapping
 	companion          *companionLAN
 	lldp               *lldpMapping
 	stpGateway         []config.Port
@@ -116,7 +117,7 @@ func (c *Collector) Run(ctx context.Context, observe func(telemetry.Sample, erro
 			return
 		}
 		observe(sample, err)
-		if err == nil || errors.Is(err, errResourcesUnavailable) {
+		if err == nil || errors.Is(err, errResourcesUnavailable) || errors.Is(err, ErrAutoMappingChanged) {
 			delay = interval
 		} else {
 			delay = min(delay*2, max(time.Minute, interval))
@@ -207,11 +208,11 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 	}
 
 	poeProfile := c.router.PoECapabilityProfile == config.PoEProfileRB5009UPr48V
-	resources, board, resourceErr := s.resources(poeProfile || c.companion != nil)
+	resources, board, resourceErr := s.readResources(poeProfile || c.companion != nil || c.autoMapping != nil, c.autoMapping != nil)
 	if resourceErr != nil && !errors.Is(resourceErr, errReject) {
 		return telemetry.Sample{}, pollError(ctx, resourceErr, errReply)
 	}
-	interfaces, names, interfaceErr := s.interfaces()
+	interfaces, names, interfaceErr := s.readInterfaces(c.autoMapping != nil)
 	sample := telemetry.Sample{Resources: resources, Interfaces: interfaces}
 	if resources != nil || len(interfaces) > 0 {
 		sample.ObservedAt = time.Now()
@@ -245,19 +246,53 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 	if standardPoE {
 		poeSources = c.poeExtendedSources
 	}
-	if c.companion != nil && rb5009(board) {
-		inventory, err = s.ethernetInventory(companionPortProjection)
-		if errors.Is(err, errReject) {
+	if (c.companion != nil || c.autoMapping != nil) && rb5009(board) {
+		projection := ethernetInventoryProjection
+		if c.companion != nil {
+			projection = companionPortProjection
+		}
+		readInventory := s.ethernetInventory
+		if c.autoMapping != nil {
+			readInventory = s.discoveryEthernetInventory
+		}
+		inventory, err = readInventory(projection)
+		if projection == companionPortProjection && errors.Is(err, errReject) {
 			// A device rejecting the optional property must still provide
 			// the usual inventory for slot mapping, link speed, and PoE.
-			inventory, _ = s.ethernetInventory(ethernetInventoryProjection)
+			inventory, _ = readInventory(ethernetInventoryProjection)
 		}
 		// An attempted read is shared even when RouterOS rejects it.
 		if inventory == nil {
 			inventory = []PhysicalPort{}
 		}
-		routes = s.activeRoutes()
-		companion = c.companion.resolve(s, inventory, names, routes, c.wiredClients.Bridge)
+	}
+	bridge := c.wiredClients.Bridge
+	var members map[string]int
+	var autoWAN map[string]bool
+	if c.autoMapping != nil {
+		routes = s.discoveryRoutes()
+		current, observed, ok := s.resolveAutoMapping(board, names, inventory, routes, c.autoMapping.bridgeOverride)
+		if !ok || !c.autoMapping.same(current) || ctx.Err() != nil ||
+			c.companion != nil && current.ValidateCompanion(c.companion.ports) != nil {
+			// Keep the existing identities and independent resource data,
+			// but withdraw all automatic port measurements. Do not switch
+			// sources or carry forward rates from the prior mapping.
+			sample.Interfaces = nil
+			if c.companion != nil {
+				sample.CompanionLAN = &[8]string{}
+			}
+			if conn.failed || ctx.Err() != nil {
+				return sample, pollError(ctx, errReply, errReply)
+			}
+			return sample, ErrAutoMappingChanged
+		}
+		bridge, members, autoWAN = current.bridge, observed, current.wanPath
+	}
+	if c.companion != nil && rb5009(board) {
+		if c.autoMapping == nil {
+			routes = s.activeRoutes()
+		}
+		companion = c.companion.resolveWithMembers(s, inventory, names, routes, bridge, members, autoWAN)
 		sample.CompanionLAN = &companion.slots
 		speedSources = nil
 		if c.router.PortSpeed {
@@ -372,7 +407,7 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 	// The fault read is optional and last. A denied or interrupted
 	// membership query has no effect on earlier telemetry.
 	if !conn.failed && ctx.Err() == nil && companion.wanResolved {
-		s.observeLoopProtection(ctx, sample.Interfaces, inventory, names, companion, c.wiredClients.Bridge)
+		s.observeLoopProtection(ctx, sample.Interfaces, inventory, names, companion, bridge)
 		finalOptionalFailed = conn.failed
 	}
 	if wiredIPv4Poll || len(c.wanSources) != 0 || c.wanMonitor != nil || finalOptionalFailed {

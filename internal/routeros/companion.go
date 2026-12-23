@@ -33,6 +33,10 @@ type companionResolution struct {
 }
 
 func (c companionLAN) resolve(s session, ports []PhysicalPort, names map[string]int, routes []activeRoute, bridge string) companionResolution {
+	return c.resolveWithMembers(s, ports, names, routes, bridge, nil, nil)
+}
+
+func (c companionLAN) resolveWithMembers(s session, ports []PhysicalPort, names map[string]int, routes []activeRoute, bridge string, members map[string]int, autoWAN map[string]bool) companionResolution {
 	var result companionResolution
 	slots := &result.slots
 	var reserved [8]bool
@@ -84,7 +88,10 @@ func (c companionLAN) resolve(s session, ports []PhysicalPort, names map[string]
 			wanCandidates = append(wanCandidates, routeInterface(route.immediateGateway))
 		}
 	}
-	wan, resolved := s.wanUnderlays(wanCandidates, byName, names)
+	wan, resolved := autoWAN, autoWAN != nil
+	if autoWAN == nil {
+		wan, resolved = s.wanUnderlays(wanCandidates, byName, names)
+	}
 	for i, source := range slots {
 		if wan[source] {
 			slots[i] = ""
@@ -107,7 +114,10 @@ func (c companionLAN) resolve(s session, ports []PhysicalPort, names map[string]
 	if candidates == ([8]string{}) {
 		return result
 	}
-	result.members = s.bridgeMembers(bridge)
+	result.members = members
+	if result.members == nil {
+		result.members = s.bridgeMembers(bridge)
+	}
 	if result.members == nil {
 		// Distinguish an attempted read from an unnecessary one.
 		result.members = map[string]int{}
@@ -136,6 +146,10 @@ func routeInterface(gateway string) string {
 }
 
 func (s session) wanUnderlays(candidates []string, physical map[string]PhysicalPort, names map[string]int) (map[string]bool, bool) {
+	return s.wanUnderlaysWithParents(candidates, physical, names, s.wanParents)
+}
+
+func (s session) wanUnderlaysWithParents(candidates []string, physical map[string]PhysicalPort, names map[string]int, readParents func() map[string]string) (map[string]bool, bool) {
 	wan := make(map[string]bool)
 	resolved := true
 	var parents map[string]string
@@ -152,7 +166,7 @@ func (s session) wanUnderlays(candidates []string, physical map[string]PhysicalP
 				break
 			}
 			if parents == nil {
-				parents = s.wanParents()
+				parents = readParents()
 			}
 			source = parents[source]
 		}

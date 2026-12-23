@@ -81,6 +81,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		return status
 	}
+	if *synthetic && len(settings.Ports) == 0 {
+		logger.Error("synthetic mode requires explicit ports")
+		return 1
+	}
 	if *synthetic && settings.Companion != nil {
 		logger.Error("companion requires measured mode")
 		return 1
@@ -90,12 +94,48 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	settings.ReportWANMedia = settings.ReportWANMedia || *reportWANMedia
+	var autoMapping *routeros.AutoMapping
+	if len(settings.Ports) == 0 && !*initCompanion {
+		discovery, err := routeros.New(settings.RouterOS, settings.Polling)
+		if err != nil {
+			logger.Error("automatic mapping failed", "reason", err.Error())
+			return 1
+		}
+		bridge := ""
+		if settings.Companion != nil && settings.Companion.WiredClients != nil {
+			bridge = settings.Companion.WiredClients.Bridge
+		}
+		mapping, err := discovery.DiscoverAutoMapping(ctx, bridge)
+		if err == nil && settings.Companion != nil {
+			err = mapping.ValidateCompanion(settings.Companion.Ports)
+		}
+		if err != nil {
+			logger.Error("automatic mapping failed", "reason", err.Error())
+			return 1
+		}
+		settings.Ports = mapping.Ports(settings.Companion != nil)
+		if settings.Companion != nil && settings.Companion.WiredClients != nil {
+			settings.Companion.WiredClients.Bridge = mapping.Bridge()
+		}
+		autoMapping = &mapping
+		logger.Info("automatic WAN and LAN mapping resolved")
+	}
 	state, err := identity.Open(settings.UniFi.StateDir, settings.UniFi.InformURL)
 	if err != nil {
 		logger.Error("identity state rejected", "reason", err.Error())
 		return 1
 	}
 	var runErr error
+	if autoMapping != nil {
+		runErr = selectAutomaticWANSlot(state, &settings)
+	} else if !*initCompanion {
+		runErr = state.ClearAutomaticWANLayout()
+	}
+	if runErr != nil {
+		_ = state.Close()
+		logger.Error("gateway layout rejected", "reason", runErr.Error())
+		return 1
+	}
 	if *initCompanion {
 		var companion *identity.Store
 		companion, runErr = openCompanion(*settings.Companion, state.Current())
@@ -106,7 +146,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		logger.Info("service started", "telemetry", "synthetic")
 		runErr = unifi.New(state, settings.Ports).Run(ctx, logger, settings.UniFi.InformInterval)
 	} else {
-		runErr = runMeasured(ctx, settings, state, logger, *tracePortSpeed)
+		runErr = runMeasured(ctx, settings, state, logger, *tracePortSpeed, autoMapping)
 	}
 	closeErr := state.Close()
 	if runErr != nil {
@@ -121,7 +161,24 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func runMeasured(ctx context.Context, settings config.Config, state *identity.Store, logger *slog.Logger, tracePortSpeed bool) error {
+// For an existing adopted layout the saved controller slot wins. The
+// gateway-only aggregate moves to an unclaimed LAN slot if necessary.
+func selectAutomaticWANSlot(state *identity.Store, settings *config.Config) error {
+	slot, err := state.AutomaticWANSlot(settings.Ports[0].Slot)
+	if err != nil {
+		return err
+	}
+	if slot == 6 && settings.Companion != nil && settings.Companion.LogicalUplink != nil {
+		return errors.New("saved WAN slot overlaps reserved logical uplink; retain explicit ports")
+	}
+	settings.Ports[0].Slot = slot
+	if len(settings.Ports) > 1 && settings.Ports[1].Slot == slot {
+		settings.Ports[1].Slot = 2
+	}
+	return nil
+}
+
+func runMeasured(ctx context.Context, settings config.Config, state *identity.Store, logger *slog.Logger, tracePortSpeed bool, autoMapping *routeros.AutoMapping) error {
 	var companionState *identity.Store
 	if settings.Companion != nil {
 		var err error
@@ -153,6 +210,9 @@ func runMeasured(ctx context.Context, settings config.Config, state *identity.St
 	collector, err := routeros.NewWithPortTelemetry(settings.RouterOS, settings.Polling, wiredClients, speedSources)
 	if err != nil {
 		return err
+	}
+	if autoMapping != nil {
+		collector.ObserveAutoMapping(*autoMapping)
 	}
 	identities := []string{state.Current().MAC}
 	if companionState != nil {
@@ -215,7 +275,14 @@ func runMeasured(ctx context.Context, settings config.Config, state *identity.St
 	snapshot := func(now time.Time) telemetry.Snapshot {
 		mu.Lock()
 		defer mu.Unlock()
-		return tracker.Snapshot(now)
+		current := tracker.Snapshot(now)
+		if autoMapping != nil && settings.Companion != nil && current.CompanionLAN == nil {
+			// On an outage, automatic slots must not fall back to explicit
+			// override names. Preserve the empty layout so the companion
+			// sends empty client tables even when the last poll is stale.
+			current.CompanionLAN = &[8]string{}
+		}
+		return current
 	}
 	client := unifi.NewWithTelemetry(state, settings.Ports, snapshot)
 	client.ConfigureVirtualWAN(settings.Companion != nil && settings.Companion.LogicalUplink != nil)
@@ -238,7 +305,11 @@ func runMeasured(ctx context.Context, settings config.Config, state *identity.St
 			unavailable := err != nil || sample.ObservedAt.IsZero()
 			switch {
 			case unavailable && !failed:
-				logger.Warn("RouterOS poll incomplete")
+				if errors.Is(err, routeros.ErrAutoMappingChanged) {
+					logger.Warn("automatic WAN or LAN mapping unavailable; port measurements withdrawn")
+				} else {
+					logger.Warn("RouterOS poll incomplete")
+				}
 			case !unavailable && failed:
 				logger.Info("RouterOS polling resumed")
 			}

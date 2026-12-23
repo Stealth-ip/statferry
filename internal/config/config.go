@@ -125,10 +125,14 @@ func (c Config) validate() error {
 	if c.Polling.Timeout < 100*time.Millisecond || c.Polling.Timeout > c.Polling.Interval {
 		return errors.New("polling.timeout must be at least 100ms and no longer than polling.interval")
 	}
-	if err := validatePorts(c.Ports, c.Companion != nil); err != nil {
+	if len(c.Ports) == 0 {
+		if c.SNMP != nil || c.IPFIX != nil {
+			return errors.New("snmp and ipfix require explicit ports")
+		}
+	} else if err := validatePorts(c.Ports, c.Companion != nil); err != nil {
 		return err
 	}
-	if c.ReportWANLease {
+	if c.ReportWANLease && len(c.Ports) != 0 {
 		wanCount := 0
 		for _, port := range c.Ports {
 			if port.Role == "wan" {
