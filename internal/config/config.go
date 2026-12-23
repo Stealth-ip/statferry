@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -67,11 +68,21 @@ type Polling struct {
 // Load validates the configuration and checks local mounts without opening
 // network connections. Error messages contain only static field names.
 func Load(path string) (Config, error) {
+	return loadWithDirectoryCheck(path, writableDirectory)
+}
+
+// LoadDoctor validates configuration and local read/access permissions without
+// a write probe. It never creates even a temporary file in a state directory.
+func LoadDoctor(path string) (Config, error) {
+	return loadWithDirectoryCheck(path, accessibleStateDirectory)
+}
+
+func loadWithDirectoryCheck(path string, directoryCheck func(string) bool) (Config, error) {
 	parsed, err := readConfig(path)
 	if err != nil {
 		return Config{}, err
 	}
-	if err := parsed.validate(); err != nil {
+	if err := parsed.validateWithDirectoryCheck(directoryCheck); err != nil {
 		return Config{}, err
 	}
 	return parsed, nil
@@ -106,6 +117,10 @@ func readConfig(path string) (Config, error) {
 }
 
 func (c Config) validate() error {
+	return c.validateWithDirectoryCheck(writableDirectory)
+}
+
+func (c Config) validateWithDirectoryCheck(directoryCheck func(string) bool) error {
 	if profile := c.RouterOS.PoECapabilityProfile; profile != "" &&
 		(profile != PoEProfileRB5009UPr48V || !c.RouterOS.PoEInventory || c.Companion == nil) {
 		return errors.New("routeros.poe_capability_profile requires rb5009upr-48v, poe_inventory, and a companion")
@@ -149,7 +164,7 @@ func (c Config) validate() error {
 		}
 	}
 	if c.Companion != nil {
-		if err := c.Companion.validate(c.UniFi.StateDir, c.Ports); err != nil {
+		if err := c.Companion.validateWithDirectoryCheck(c.UniFi.StateDir, c.Ports, directoryCheck); err != nil {
 			return err
 		}
 	}
@@ -172,7 +187,7 @@ func (c Config) validate() error {
 	if !filepath.IsAbs(c.UniFi.StateDir) || filepath.Clean(c.UniFi.StateDir) == string(filepath.Separator) {
 		return errors.New("unifi.state_dir must be an absolute path to a dedicated directory")
 	}
-	if !writableDirectory(c.UniFi.StateDir) {
+	if !directoryCheck(c.UniFi.StateDir) {
 		return errors.New("unifi.state_dir must be an existing writable directory")
 	}
 	return nil
@@ -332,4 +347,16 @@ func writableDirectory(path string) bool {
 	closeErr := file.Close()
 	removeErr := os.Remove(file.Name())
 	return closeErr == nil && removeErr == nil
+}
+
+// accessibleStateDirectory checks permission without testing an actual write.
+// Access checks cannot prove an identity lock or complete future adoption.
+func accessibleStateDirectory(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && stat.Uid == uint32(os.Geteuid()) && info.Mode().Perm()&0o022 == 0 &&
+		syscall.Access(path, 7) == nil // read, write, search access on Linux
 }

@@ -31,11 +31,12 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	const usage = "Usage: statferry -config FILE [-check | -init-companion | -synthetic | -compare-snmp | -inspect-ports | -trace-port-speed] [-report-wan-media]"
+	const usage = "Usage: statferry -config FILE [-check | -doctor | -init-companion | -synthetic | -compare-snmp | -inspect-ports | -trace-port-speed] [-report-wan-media]"
 	flags := flag.NewFlagSet("statferry", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	path := flags.String("config", "", "")
 	check := flags.Bool("check", false, "")
+	doctor := flags.Bool("doctor", false, "")
 	initCompanion := flags.Bool("init-companion", false, "")
 	synthetic := flags.Bool("synthetic", false, "")
 	compareSNMP := flags.Bool("compare-snmp", false, "")
@@ -48,7 +49,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	modes := 0
-	for _, enabled := range []bool{*initCompanion, *check, *synthetic, *compareSNMP, *inspect} {
+	for _, enabled := range []bool{*initCompanion, *check, *doctor, *synthetic, *compareSNMP, *inspect} {
 		if enabled {
 			modes++
 		}
@@ -56,6 +57,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if parseErr != nil || *path == "" || flags.NArg() != 0 || modes > 1 || ((*tracePortSpeed || *reportWANMedia) && modes != 0) {
 		fmt.Fprintln(stderr, usage)
 		return 2
+	}
+	if *doctor {
+		return runDoctor(ctx, *path, stdout)
 	}
 	logger := slog.New(slog.NewJSONHandler(stderr, nil))
 	if *inspect {

@@ -37,13 +37,17 @@ type WiredClients struct {
 }
 
 func (c Companion) validate(gatewayDir string, gatewayPorts []Port) error {
+	return c.validateWithDirectoryCheck(gatewayDir, gatewayPorts, writableDirectory)
+}
+
+func (c Companion) validateWithDirectoryCheck(gatewayDir string, gatewayPorts []Port, directoryCheck func(string) bool) error {
 	if !filepath.IsAbs(c.StateDir) || filepath.Clean(c.StateDir) == string(filepath.Separator) {
 		return errors.New("companion.state_dir must be an absolute path to a dedicated directory")
 	}
 	if !separateStateDirectories(gatewayDir, c.StateDir) {
 		return errors.New("unifi.state_dir and companion.state_dir must be separate existing directories")
 	}
-	if !writableDirectory(c.StateDir) {
+	if !directoryCheck(c.StateDir) {
 		return errors.New("companion.state_dir must be an existing writable directory")
 	}
 	sources := make(map[string]bool, len(gatewayPorts)+len(c.Ports))
