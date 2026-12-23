@@ -8,8 +8,17 @@ COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 ARG TARGETOS
 ARG TARGETARCH
-RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
-    go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/statferry ./cmd/statferry
+ARG STATFERRY_REVISION=""
+# The build context excludes Git metadata. Accept only an exact lowercase
+# commit SHA supplied by the caller; otherwise the image reports "dev".
+RUN case "$STATFERRY_REVISION" in \
+      "") ;; \
+      *[!0-9a-f]*) echo "Invalid STATFERRY_REVISION" >&2; exit 1 ;; \
+      *) [ "${#STATFERRY_REVISION}" -eq 40 ] || { echo "Invalid STATFERRY_REVISION" >&2; exit 1; } ;; \
+    esac && \
+    CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
+    go build -mod=readonly -trimpath -buildvcs=false \
+    -ldflags="-s -w -X main.buildRevision=$STATFERRY_REVISION" -o /out/statferry ./cmd/statferry
 
 RUN install -d -m 0700 -o 10001 -g 10001 /out/state \
     && yaml_dir="$(go list -m -f '{{.Dir}}' go.yaml.in/yaml/v3)" \

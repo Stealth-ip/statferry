@@ -48,6 +48,7 @@ func TestStartupAndConfigCheck(t *testing.T) {
 		t.Fatalf("service exit %d, stderr %q", code, stderr.String())
 	}
 	log := stderr.String()
+	assertLifecycleVersion(t, log, "measured")
 	for _, entry := range []string{"service started", `"telemetry":"measured"`, "service stopped"} {
 		if !strings.Contains(log, entry) {
 			t.Errorf("missing lifecycle log %q in %q", entry, log)
@@ -65,6 +66,7 @@ func TestStartupAndConfigCheck(t *testing.T) {
 	if code := run(ctx, []string{"-config", path, "-synthetic"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("restart exit %d, stderr %q", code, stderr.String())
 	}
+	assertLifecycleVersion(t, stderr.String(), "synthetic")
 	if !strings.Contains(stderr.String(), `"telemetry":"synthetic"`) {
 		t.Fatal("synthetic mode was not selected explicitly")
 	}

@@ -31,7 +31,12 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	const usage = "Usage: statferry -config FILE [-check | -doctor | -init-companion | -synthetic | -compare-snmp | -inspect-ports | -trace-port-speed] [-report-wan-media]"
+	const usage = "Usage: statferry -version | statferry -config FILE [-check | -doctor | -init-companion | -synthetic | -compare-snmp | -inspect-ports | -trace-port-speed] [-report-wan-media]"
+	version := runningVersion()
+	if len(args) == 1 && args[0] == "-version" {
+		fmt.Fprintln(stdout, version)
+		return 0
+	}
 	flags := flag.NewFlagSet("statferry", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	path := flags.String("config", "", "")
@@ -147,21 +152,21 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			runErr = companion.Close()
 		}
 	} else if *synthetic {
-		logger.Info("service started", "telemetry", "synthetic")
+		logger.Info("service started", "telemetry", "synthetic", "version", version)
 		runErr = unifi.New(state, settings.Ports).Run(ctx, logger, settings.UniFi.InformInterval)
 	} else {
-		runErr = runMeasured(ctx, settings, state, logger, *tracePortSpeed, autoMapping)
+		runErr = runMeasured(ctx, settings, state, logger, *tracePortSpeed, autoMapping, version)
 	}
 	closeErr := state.Close()
 	if runErr != nil {
-		logger.Error("bridge stopped", "reason", runErr.Error())
+		logger.Error("bridge stopped", "reason", runErr.Error(), "version", version)
 		return 1
 	}
 	if closeErr != nil {
-		logger.Error("could not close identity state", "reason", closeErr.Error())
+		logger.Error("could not close identity state", "reason", closeErr.Error(), "version", version)
 		return 1
 	}
-	logger.Info("service stopped")
+	logger.Info("service stopped", "version", version)
 	return 0
 }
 
@@ -182,7 +187,7 @@ func selectAutomaticWANSlot(state *identity.Store, settings *config.Config) erro
 	return nil
 }
 
-func runMeasured(ctx context.Context, settings config.Config, state *identity.Store, logger *slog.Logger, tracePortSpeed bool, autoMapping *routeros.AutoMapping) error {
+func runMeasured(ctx context.Context, settings config.Config, state *identity.Store, logger *slog.Logger, tracePortSpeed bool, autoMapping *routeros.AutoMapping, version string) error {
 	var companionState *identity.Store
 	if settings.Companion != nil {
 		var err error
@@ -292,7 +297,7 @@ func runMeasured(ctx context.Context, settings config.Config, state *identity.St
 	client.ConfigureVirtualWAN(settings.Companion != nil && settings.Companion.LogicalUplink != nil)
 	pollCtx, stopPolling := context.WithCancel(ctx)
 	var workers sync.WaitGroup
-	logger.Info("service started", "telemetry", "measured")
+	logger.Info("service started", "telemetry", "measured", "version", version)
 	if receiver != nil {
 		workers.Go(func() {
 			if err := receiver.Run(pollCtx, logger); err != nil {
