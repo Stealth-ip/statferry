@@ -6,6 +6,20 @@ pushes to main. CI smoke-tests the amd64 container without network access;
 cross-building or pulling arm64 does not establish native runtime or lab
 compatibility.
 
+On main after RC3, the Docker build receives the exact checked-out source
+SHA via `STATFERRY_REVISION`, validated and embedded in the binary. Both existing
+`service started` and normal `service stopped` JSON log messages include
+the same `version: "sha-<commit>"`. Run the image with `-version` to check it
+offline without configuration or secrets; CI verifies the built and pulled
+amd64 executable. Release aliases do not change the binary version. The
+already published RC3 image predates this diagnostic.
+
+A native Go build uses its VCS revision (with `-dirty` for a modified tree).
+An unstamped local container reports `dev`. Only supply the Docker build
+argument for a build context verified to match that exact clean source;
+otherwise leave it unset. A normal stop log requires orderly shutdown;
+an externally killed process cannot emit one.
+
 Publishing to the GitHub Container Registry (GHCR) is manual and only allowed
 from main. No Docker Hub account, secret, or repository variable is needed.
 
