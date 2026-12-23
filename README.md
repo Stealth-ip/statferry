@@ -72,6 +72,11 @@ ports do not count the same bytes twice.
 
 ### 3. Validate, start, and adopt
 
+For an RB5009 with the Flex companion, the [Compose quick start](docs/COMPOSE.md)
+provides both persistent state volumes, file-backed secrets and an offline
+validation service. The following commands show the gateway-only Docker CLI
+alternative.
+
 Pull the public, pinned Linux amd64/arm64 image from GitHub Container Registry
 (GHCR). No registry login is required. See the
 [`v0.1.0-rc.2` release](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.2).
@@ -101,7 +106,9 @@ docker run --rm --network none --read-only --cap-drop ALL \
   "$IMAGE" -config /run/config/config.yaml -check
 ```
 
-After validation succeeds, start the service on the restricted lab network.
+After validation succeeds, start the service on a Docker host with independently
+verified network restrictions. The default Docker bridge alone does not
+restrict outbound access.
 
 ```sh
 docker run -d --name statferry --restart unless-stopped \
@@ -133,6 +140,10 @@ volume at a time.
   not guessed; wired-client discovery does not provide per-client throughput.
 - **Not included:** Matter and Thread integration.
 
+The development branch also documents STP observations, Flex device temperature
+and Loop Protect events. Those three features are not included in the pinned
+RC2 image.
+
 See [optional configuration](docs/CONFIGURATION.md) for WAN, Flex and wired
 clients. See [compatibility](docs/COMPATIBILITY.md) and
 [release notes](docs/RELEASE_NOTES.md) to distinguish historical lab results
@@ -140,8 +151,8 @@ from the published public release candidate.
 
 ## Documentation
 
-- [Lab setup](docs/LAB_SETUP.md), [development and Docker](docs/DEVELOPMENT.md),
-  and [testing](docs/TESTING.md)
+- [Lab setup](docs/LAB_SETUP.md), [Docker Compose](docs/COMPOSE.md),
+  [development and Docker](docs/DEVELOPMENT.md), and [testing](docs/TESTING.md)
 - [Architecture](docs/ARCHITECTURE.md) and [roadmap](ROADMAP.md)
 - [Public release checklist](docs/PUBLIC_RELEASE.md) and
   [GitHub CI and Container Registry](docs/GITHUB_CI.md)
