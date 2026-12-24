@@ -109,7 +109,7 @@ jobs:
           [[ "$TESTS" == success && "$BUILD" == success ]]
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
     needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -118,7 +118,7 @@ jobs:
       packages: write
     environment: ghcr
     concurrency:
-      group: ghcr-publish
+      group: ghcr-publish-${{ github.sha }}
       cancel-in-progress: false
     steps:
       - name: Check out the verified commit
