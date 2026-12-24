@@ -20,17 +20,21 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+const ModeSwitchOnly = "switch-only"
+
 type Config struct {
-	RouterOS       RouterOS    `yaml:"routeros"`
-	UniFi          UniFi       `yaml:"unifi"`
-	ReportWANMedia bool        `yaml:"report_wan_media"`
-	ReportWANLease bool        `yaml:"report_wan_lease"`
-	Ports          []Port      `yaml:"ports"`
-	Companion      *Companion  `yaml:"companion"`
-	Polling        Polling     `yaml:"polling"`
-	SNMP           *SNMP       `yaml:"snmp"`
-	IPFIX          *IPFIX      `yaml:"ipfix"`
-	WANMonitor     *WANMonitor `yaml:"wan_monitor"`
+	Mode           string          `yaml:"mode"`
+	Switch         *SwitchSettings `yaml:"switch"`
+	RouterOS       RouterOS        `yaml:"routeros"`
+	UniFi          UniFi           `yaml:"unifi"`
+	ReportWANMedia bool            `yaml:"report_wan_media"`
+	ReportWANLease bool            `yaml:"report_wan_lease"`
+	Ports          []Port          `yaml:"ports"`
+	Companion      *Companion      `yaml:"companion"`
+	Polling        Polling         `yaml:"polling"`
+	SNMP           *SNMP           `yaml:"snmp"`
+	IPFIX          *IPFIX          `yaml:"ipfix"`
+	WANMonitor     *WANMonitor     `yaml:"wan_monitor"`
 }
 
 const PoEProfileRB5009UPr48V = "rb5009upr-48v"
@@ -121,9 +125,25 @@ func (c Config) validate() error {
 }
 
 func (c Config) validateWithDirectoryCheck(directoryCheck func(string) bool) error {
+	if c.Mode != "" && c.Mode != "gateway" && c.Mode != ModeSwitchOnly {
+		return errors.New("mode must be gateway or switch-only")
+	}
+	if c.Mode == ModeSwitchOnly {
+		if len(c.Ports) != 0 || c.Companion != nil || c.ReportWANMedia || c.ReportWANLease || c.WANMonitor != nil || c.SNMP != nil || c.IPFIX != nil || c.UniFi.VirtualWANReassignment {
+			return errors.New("switch-only excludes gateway, companion, WAN, SNMP and IPFIX settings")
+		}
+		if c.Switch != nil {
+			if err := c.Switch.validate(); err != nil {
+				return err
+			}
+		}
+	} else if c.Switch != nil {
+		return errors.New("switch settings require mode switch-only")
+	}
+
 	if profile := c.RouterOS.PoECapabilityProfile; profile != "" &&
-		(profile != PoEProfileRB5009UPr48V || !c.RouterOS.PoEInventory || c.Companion == nil) {
-		return errors.New("routeros.poe_capability_profile requires rb5009upr-48v, poe_inventory, and a companion")
+		(profile != PoEProfileRB5009UPr48V || !c.RouterOS.PoEInventory || (c.Companion == nil && c.Mode != ModeSwitchOnly)) {
+		return errors.New("routeros.poe_capability_profile requires rb5009upr-48v, poe_inventory, and a Flex device")
 	}
 	if _, err := c.RouterOS.ServerName(); err != nil {
 		return err

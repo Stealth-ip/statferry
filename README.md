@@ -10,6 +10,10 @@ with a real gateway. StatFerry does not configure RouterOS, forward user
 traffic, or replace UniFi device management. Use a dedicated, read-only
 RouterOS account and keep adoption state private.
 
+For installations prioritizing native Wi-Fi client activity, see the
+[optional switch-only mode](docs/CONFIGURATION.md#switch-only-mode-rb5009)
+(newer source; not part of RC3). It omits virtual gateway features.
+
 ## Quick start
 
 The published version is [v0.1.0-rc.3](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.3).

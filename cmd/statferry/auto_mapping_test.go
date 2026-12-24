@@ -245,6 +245,11 @@ func TestMeasuredAutomaticMappingToInform(t *testing.T) {
 // Changing the route table invalidates the running auto mapping.
 func automaticRouterFixture(t *testing.T, missing *atomic.Bool) (string, []byte) {
 	t.Helper()
+	return automaticRouterFixtureWithInventory(t, missing, false)
+}
+
+func automaticRouterFixtureWithInventory(t *testing.T, missing *atomic.Bool, full bool) (string, []byte) {
+	t.Helper()
 	return routerTLSFixture(t, func(conn net.Conn) {
 		reader := bufio.NewReader(conn)
 		if !serveRouterSteps(t, conn, reader, measuredPollSteps("")[:1]) {
@@ -280,6 +285,19 @@ func automaticRouterFixture(t *testing.T, missing *atomic.Bool) (string, []byte)
 				{[]string{"/ip/dhcp-client/print", "=.proplist=interface,status,disabled,address", "?interface=wan-test"}, [][]string{{"!done"}}},
 				emptyLLDPStep(), emptySTPStep(),
 				{[]string{"/system/health/print", "=.proplist=name,value,type"}, [][]string{{"!done"}}},
+			}
+			if full {
+				steps[2].replies[0][3] = "=default-name=sfp-sfpplus1"
+				rows := steps[1].replies[:len(steps[1].replies)-1]
+				inventory := steps[2].replies[:len(steps[2].replies)-1]
+				for _, n := range []int{1, 3, 4, 5, 6, 7, 8} {
+					name := fmt.Sprintf("ether%d", n)
+					rows = append(rows, []string{"!re", "=name=" + name, "=running=true", "=rx-byte=20", fmt.Sprintf("=tx-byte=%d", 100+n)})
+					inventory = append(inventory, []string{"!re", fmt.Sprintf("=.id=*%X", n+10), "=name=" + name, "=default-name=" + name, "=running=true"})
+				}
+				steps[1].replies = append(rows, []string{"!done"})
+				steps[2].replies = append(inventory, []string{"!done"})
+				steps = append(steps, routerStep{[]string{"/interface/ethernet/monitor", "=numbers=*1", "=once=", "=.proplist=name,status,rate,full-duplex,sfp-module-present,sfp-rx-power,sfp-tx-power,sfp-temperature,sfp-vendor-name"}, [][]string{{"!re", "=name=wan-test", "=status=link-ok", "=rate=1Gbps", "=full-duplex=true", "=sfp-module-present=true", "=sfp-rx-power=-21", "=sfp-tx-power=-6", "=sfp-temperature=42", "=sfp-vendor-name=Fixture"}, {"!done"}}})
 			}
 			extended := steps[2]
 			extended.request = []string{"/interface/ethernet/print", "=.proplist=.id,name,default-name,running,disabled,loop-protect-status"}

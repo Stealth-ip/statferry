@@ -94,10 +94,14 @@ func (c *Collector) Diagnose(parent context.Context, settings config.Config) []D
 
 	gateway := settings.Ports
 	companionSlots := [8]string{}
+	var switchSlots []config.LANPort
+	var switchSFP string
 	if len(gateway) == 0 {
 		bridge := ""
 		if settings.Companion != nil && settings.Companion.WiredClients != nil {
 			bridge = settings.Companion.WiredClients.Bridge
+		} else if settings.Mode == config.ModeSwitchOnly && settings.Switch != nil && settings.Switch.WiredClients != nil {
+			bridge = settings.Switch.WiredClients.Bridge
 		}
 		mapping, members, ok := s.resolveAutoMapping(board, names, inventory, routes, bridge)
 		if ok && settings.Companion != nil {
@@ -108,7 +112,21 @@ func (c *Collector) Diagnose(parent context.Context, settings config.Config) []D
 		if !ok {
 			return checks
 		}
-		gateway = mapping.Ports(settings.Companion != nil)
+		if settings.Mode == config.ModeSwitchOnly {
+			var layoutErr error
+			switchSlots, _, layoutErr = mapping.SwitchLayout()
+			add(layoutErr == nil, true, "Standalone Flex physical layout resolved (8 copper, 1 SFP)", "Standalone Flex physical inventory incomplete or ambiguous")
+			if layoutErr != nil {
+				return checks
+			}
+			for _, port := range switchSlots {
+				if port.Slot == 10 {
+					switchSFP = port.CounterSource
+				}
+			}
+		} else {
+			gateway = mapping.Ports(settings.Companion != nil)
+		}
 		if settings.Companion != nil {
 			mapper := companionLAN{ports: settings.Companion.Ports, gateway: gateway}
 			companionSlots = mapper.resolveWithMembers(s, inventory, names, routes, mapping.bridge, members, mapping.wanPath).slots
@@ -139,6 +157,9 @@ func (c *Collector) Diagnose(parent context.Context, settings config.Config) []D
 		byName[iface.Name] = iface
 	}
 	claims := make(map[string]int)
+	for _, port := range switchSlots {
+		claims[port.CounterSource]++
+	}
 	for _, port := range gateway {
 		claims[port.CounterSource]++
 	}
@@ -154,6 +175,18 @@ func (c *Collector) Diagnose(parent context.Context, settings config.Config) []D
 	counts := map[string]int{}
 	expected := map[string]int{}
 	var mappedSources []string
+	if len(switchSlots) > 0 {
+		for _, port := range switchSlots {
+			if hasCounter(port.CounterSource) {
+				mappedSources = append(mappedSources, port.CounterSource)
+			} else {
+				checks = append(checks, DoctorCheck{"FAIL", fmt.Sprintf("Standalone Flex slot %d counter source unavailable or ambiguous", port.Slot)})
+			}
+		}
+		msg := fmt.Sprintf("Standalone Flex counters: %d/%d mapped sources available", len(mappedSources), len(switchSlots))
+		add(len(mappedSources) == len(switchSlots), true, msg, msg+" (missing or ambiguous source)")
+	}
+
 	for _, port := range gateway {
 		expected[port.Role]++
 		if hasCounter(port.CounterSource) {
@@ -200,6 +233,9 @@ func (c *Collector) Diagnose(parent context.Context, settings config.Config) []D
 		if !slices.ContainsFunc(gateway, func(port config.Port) bool { return port.Role == "wan" && port.CounterSource == source }) {
 			source = ""
 		}
+		if switchSFP != "" {
+			source = switchSFP
+		}
 		s.observePhysicalLinks(interfaces, mappedSources, source, settings.ReportWANMedia, inventory)
 		speeds, optics := 0, 0
 		if available() {
@@ -213,7 +249,7 @@ func (c *Collector) Diagnose(parent context.Context, settings config.Config) []D
 			}
 		}
 		add(speeds > 0, false, fmt.Sprintf("Negotiated link speed observed on %d mapped ports", speeds), "No negotiated link speeds observed (unsupported, unavailable, or links down)")
-		add(optics > 0, false, fmt.Sprintf("SFP optical or module-temperature reading observed on %d WAN sources", optics), "No SFP optical or module-temperature reading observed")
+		add(optics > 0, false, fmt.Sprintf("SFP optical or module-temperature reading observed on %d mapped sources", optics), "No SFP optical or module-temperature reading observed")
 		if available() {
 			s.observePoE(inventory)
 			poePorts, power := 0, 0

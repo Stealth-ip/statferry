@@ -14,6 +14,10 @@
 
 ## Next: validate before a stable release
 
+- Validate the opt-in standalone switch mode on physical RB5009 hardware;
+  the isolated controller and protocol fixtures show native Wi-Fi rates
+  without a virtual UXG. See [ADR 0020](docs/adr/0020-standalone-switch.md).
+
 - Exercise the exact candidate on an isolated real UniFi test site:
   gateway/companion fresh adoption, restart, and upgrade/rollback with
   protected state and preserved identities. Confirm native arm64 runtime

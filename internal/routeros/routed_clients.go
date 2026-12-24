@@ -10,12 +10,14 @@ import (
 )
 
 func (c *Collector) routedLAN(resolved *[8]string, physical map[string]bool, names map[string]int, routes []activeRoute) map[string]bool {
-	if c.companion == nil || len(physical) == 0 {
+	if (c.companion == nil && !c.switchOnly) || len(physical) == 0 {
 		return nil
 	}
-	var slots [8]string
-	if resolved != nil {
-		slots = *resolved
+	var slots [10]string
+	if c.switchOnly {
+		slots = c.autoMapping.switchSlots
+	} else if resolved != nil {
+		copy(slots[:8], resolved[:])
 	} else {
 		for _, port := range c.companion.ports {
 			slots[port.Slot-1] = port.CounterSource
@@ -31,8 +33,14 @@ func (c *Collector) routedLAN(resolved *[8]string, physical map[string]bool, nam
 			lan[port] = true
 		}
 	}
-	for _, port := range c.companion.gateway {
-		delete(lan, port.CounterSource)
+	if c.switchOnly {
+		for name := range c.autoMapping.wanPath {
+			delete(lan, name)
+		}
+	} else {
+		for _, port := range c.companion.gateway {
+			delete(lan, port.CounterSource)
+		}
 	}
 	for _, route := range routes {
 		if route.prefix.Bits() == 0 {
