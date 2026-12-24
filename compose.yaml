@@ -1,8 +1,8 @@
-# Published release candidate. Keep the image and installation docs aligned.
+# Published stable release. Keep the image and installation docs aligned.
 name: statferry
 
 x-statferry: &statferry
-  image: ghcr.io/stealth-ip/statferry@sha256:d4ca6a651f60ed5256edf8fb8f8ccdaa0e9c414887d096891cdcf335fdee2601
+  image: ghcr.io/stealth-ip/statferry:v0.1.0@sha256:2a9d7def804c98ba8166032831a4ca61d713752739bd5e343705eb8c6e67f8db
   user: "10001:10001"
   read_only: true
   cap_drop:

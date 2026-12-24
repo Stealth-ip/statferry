@@ -12,7 +12,7 @@ For Compose, verify the default and `check` profile configurations
 `docker compose --profile check config --quiet`), and run the isolated
 offline `check` service with dummy local configuration, file secrets and
 both named volumes. Test the actual image UID, mount permissions and
-state retention separately. The published example pins RC3; a local
+state retention separately. The published example pins v0.1.0; a local
 source build uses the [separate override](COMPOSE.md#source-build-alternative).
 
 ## Isolated lab acceptance

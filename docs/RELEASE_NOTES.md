@@ -1,5 +1,35 @@
 # Release notes
 
+## [v0.1.0](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0)
+
+First stable release of the experimental, unofficial project.
+
+- Standalone [switch-only RB5009 mode](CONFIGURATION.md#switch-only-mode-rb5009)
+  preserves native Wi-Fi activity on the tested controller, without native WAN
+  telemetry. Gateway and companion remain available.
+- Automatic ISP ASN metadata, version logs and `-version`, updated Flex
+  firmware presentation metadata (not actual UniFi firmware).
+- Includes the read-only telemetry, auto-mapping and doctor features of RC3.
+
+The image is `ghcr.io/stealth-ip/statferry:v0.1.0@sha256:2a9d7def804c98ba8166032831a4ca61d713752739bd5e343705eb8c6e67f8db`
+(source commit `4528d5cc33f25d082040824176503680a0f6b01a`).
+Both `v0.1.0` and `latest` initially reference the same verified OCI index;
+no rebuild was performed.
+
+| Platform | Digest |
+| --- | --- |
+| amd64 | `sha256:304eaa3bfaf623ddd1a7738fc8373922ae84019d0e15577cb1ddc873e09ddd60` |
+| arm64 | `sha256:93787c5565f51055ccab2de3171e114eda020adda0b3c6342bf4d19f2f01f6d8` |
+
+Standard and race tests, both architecture builds, and public index/manifest
+and config checks passed. A physical RB5009 switch-only deployment showed
+ports, PoE and recovered native Wi-Fi rates; isolated controller fixtures
+verified switch-only presentation and Flex firmware metadata.
+Native arm64 runtime and all hardware/topology combinations remain unverified.
+Gateway mode can suppress standalone AP client rates while the virtual
+gateway remains adopted, even offline. Native WAN Speed Test and virtual
+firmware updates are unsupported. See [compatibility](COMPATIBILITY.md).
+
 ## [v0.1.0-rc.3](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.3)
 
 - Current, read-only STP observations for confirmed mapped physical LAN

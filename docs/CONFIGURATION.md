@@ -129,7 +129,9 @@ published. Restart after confirming a changed mapping.
 Do not configure gateway `ports`, `companion`, WAN-specific settings,
 SNMP or IPFIX with this mode. `-doctor` checks required physical mapping;
 the binary remains read-only. A test-only TLS API-to-inform fixture
-demonstrates the mapping; real RB5009 hardware acceptance remains separate.
+demonstrates the mapping. A physical RB5009 switch-only deployment also
+reported the mapped ports and PoE; other hardware and topologies remain
+separate validation targets.
 
 For migration from an existing pair, back up both state directories and the
 controller configuration first. Stop the old service. Set `unifi.state_dir`
