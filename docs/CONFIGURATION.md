@@ -87,6 +87,9 @@ important than displaying the router as a UniFi gateway. It creates only a
 USW Flex 2.5G 8 PoE identity. The physical Internet link is shown as an
 ordinary switch uplink, not as a UniFi WAN. No ISP, WAN SLA, WAN history or
 gateway controls are published. RouterOS remains the router.
+The virtual Flex reports model-compatible UniFi firmware version metadata for
+controller presentation only. It does not contain UniFi firmware and cannot
+install firmware updates; upgrade StatFerry itself instead.
 
 Start with the usual RouterOS API-SSL credentials and UniFi inform URL, but
 use a dedicated Flex state volume and the following selection:

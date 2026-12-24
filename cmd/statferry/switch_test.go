@@ -110,6 +110,9 @@ func TestSwitchOnlyMeasuredSingleIdentity(t *testing.T) {
 				if m["model"] != identity.CompanionModel || m["mac"] != mac {
 					t.Fatalf("unexpected identity: %v %v", m["model"], m["mac"])
 				}
+				if m["version"] != "7.4.12.1073" {
+					t.Fatalf("unexpected virtual Flex firmware metadata: %v", m["version"])
+				}
 				for _, k := range []string{"wan_table", "wan_stat", "wan_config", "reported_networks"} {
 					if _, ok := m[k]; ok {
 						t.Fatalf("unexpected gateway field %s", k)

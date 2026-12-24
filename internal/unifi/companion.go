@@ -13,7 +13,10 @@ import (
 const companionPortCount = 10
 const companionUplinkSlot = 10
 const gatewayUplinkSlot = 6
-const companionFirmwareVersion = "2.1.8.971"
+
+// Virtual model USWED37 release metadata (not a flashed firmware):
+// https://fw-update.ui.com/api/firmware/2f8a0581-b036-4197-8b2e-8673a57ee54b
+const companionFirmwareVersion = "7.4.12.1073"
 
 type wiredMAC struct {
 	MAC    string `json:"mac"`
