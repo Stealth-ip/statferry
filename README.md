@@ -5,6 +5,18 @@ your router. It runs in a separate Docker container, reads RouterOS over
 API-SSL, and presents the measurements as a virtual UXG-Fiber gateway.
 An optional Flex 2.5G 8 PoE companion shows individual LAN ports.
 
+> [!WARNING]
+> **Known WAN / Wi-Fi activity limitation:** On self-hosted UniFi OS Server
+> 6.0.24 with Network 11.1.61, adopting StatFerry's virtual UXG-Fiber to
+> display WAN telemetry can cause native UniFi Wi-Fi client download/upload
+> activity to show zero or no rate, even while the AP reports increasing byte
+> counters. Stopping StatFerry alone did not restore these rates in testing.
+> We have not yet verified a fix that preserves both the native WAN dashboard
+> and Wi-Fi client activity. Test in a separate site before adoption.
+>
+> The controller's native WAN Speed Test is also unsupported by StatFerry;
+> opening it may make the Network UI unresponsive until the page is reloaded.
+
 **Experimental and unofficial.** Start in a separate test site, not in a site
 with a real gateway. StatFerry does not configure RouterOS, forward user
 traffic, or replace UniFi device management. Use a dedicated, read-only
