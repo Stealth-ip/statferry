@@ -26,6 +26,7 @@ var (
 
 type Collector struct {
 	autoMapping        *AutoMapping
+	switchOnly         bool
 	companion          *companionLAN
 	lldp               *lldpMapping
 	stpGateway         []config.Port
@@ -192,7 +193,7 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 	usedPoEHealth := false
 	// For a Flex companion, read temperature as optional telemetry after the
 	// other commands unless the existing PoE budget query already read health.
-	if c.companion != nil {
+	if c.companion != nil || c.switchOnly {
 		defer func() {
 			if resultErr != nil && !errors.Is(resultErr, errResourcesUnavailable) {
 				result.DeviceTemperatureC = nil
@@ -216,6 +217,9 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 	sample := telemetry.Sample{Resources: resources, Interfaces: interfaces}
 	if resources != nil || len(interfaces) > 0 {
 		sample.ObservedAt = time.Now()
+	}
+	if c.switchOnly && interfaceErr != nil {
+		sample.Interfaces = nil
 	}
 	if errors.Is(interfaceErr, errReject) {
 		return sample, errReject
@@ -248,7 +252,7 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 	}
 	if (c.companion != nil || c.autoMapping != nil) && rb5009(board) {
 		projection := ethernetInventoryProjection
-		if c.companion != nil {
+		if c.companion != nil || c.switchOnly {
 			projection = companionPortProjection
 		}
 		readInventory := s.ethernetInventory
@@ -272,7 +276,7 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 	if c.autoMapping != nil {
 		routes = s.discoveryRoutes()
 		current, observed, ok := s.resolveAutoMapping(board, names, inventory, routes, c.autoMapping.bridgeOverride)
-		if !ok || !c.autoMapping.same(current) || ctx.Err() != nil ||
+		if !ok || !c.autoMapping.same(current) || c.switchOnly && c.autoMapping.switchSlots != current.switchSlots || ctx.Err() != nil ||
 			c.companion != nil && current.ValidateCompanion(c.companion.ports) != nil {
 			// Keep the existing identities and independent resource data,
 			// but withdraw all automatic port measurements. Do not switch
@@ -356,6 +360,9 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 	if !slices.Contains(c.wanSources, source) {
 		source = ""
 	}
+	if c.switchOnly {
+		source = c.autoMapping.switchSlots[9]
+	}
 	if !conn.failed && ctx.Err() == nil {
 		s.observePhysicalLinks(interfaces, speedSources, source, c.reportWANMedia, inventory)
 	}
@@ -377,7 +384,7 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 		watts := s.poeBudgetWatts(health.voltages)
 		if ctx.Err() == nil {
 			sample.PoEBudgetWatts = watts
-			if c.companion != nil {
+			if c.companion != nil || c.switchOnly {
 				sample.DeviceTemperatureC = health.temperatureC
 			}
 		}
@@ -406,6 +413,16 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 	}
 	// The fault read is optional and last. A denied or interrupted
 	// membership query has no effect on earlier telemetry.
+	if c.switchOnly {
+		companion.wanResolved = true
+		companion.members = members
+		for i := range companion.slots {
+			name := c.autoMapping.switchSlots[i]
+			if !autoWAN[name] {
+				companion.slots[i] = name
+			}
+		}
+	}
 	if !conn.failed && ctx.Err() == nil && companion.wanResolved {
 		s.observeLoopProtection(ctx, sample.Interfaces, inventory, names, companion, bridge)
 		finalOptionalFailed = conn.failed

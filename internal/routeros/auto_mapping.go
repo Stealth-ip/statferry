@@ -23,6 +23,7 @@ type AutoMapping struct {
 	bridgeOverride          string
 	wanPath                 map[string]bool
 	physicalClaims          map[string]string
+	switchSlots             [10]string
 }
 
 // Ports returns the conventional gateway slots, not a controller port change.
@@ -36,6 +37,71 @@ func (m AutoMapping) Ports(companion bool) []config.Port {
 }
 
 func (m AutoMapping) Bridge() string { return m.bridge }
+
+// SwitchLayout requires the complete, unique RB5009 physical inventory.
+// Flex positions 9 (copper combo) and 10 (SFP) are alternatives, not two links.
+func (m AutoMapping) SwitchLayout() ([]config.LANPort, int, error) {
+	var ports []config.LANPort
+	uplink := physicalSwitchSlot(m.wanFactory)
+	for i, source := range m.switchSlots {
+		if i == 8 {
+			continue
+		}
+		if source == "" || uplink == 0 {
+			return nil, 0, errSwitchMapping
+		}
+		ports = append(ports, config.LANPort{Slot: i + 1, CounterSource: source})
+	}
+	return ports, uplink, nil
+}
+
+var errSwitchMapping = errors.New("switch-only requires all nine unambiguous RB5009 physical ports and a supported WAN underlay")
+
+func physicalSwitchSlot(factory string) int {
+	if rb5009CopperPort(factory) {
+		return int(factory[5] - '0')
+	}
+	if factory == "sfp-sfpplus1" {
+		return 10
+	}
+	return 0
+}
+
+func switchPhysicalSlots(ports []PhysicalPort, names map[string]int) [10]string {
+	var slots [10]string
+	counts := make(map[int]int)
+	for _, port := range ports {
+		slot := physicalSwitchSlot(port.DefaultName)
+		if slot == 0 {
+			continue
+		}
+		counts[slot]++
+		if !port.IdentityAmbiguous && names[port.Name] == 1 && (port.DefaultName == port.Name || names[port.DefaultName] == 0) {
+			slots[slot-1] = port.Name
+		}
+	}
+	for slot, count := range counts {
+		if count != 1 {
+			slots[slot-1] = ""
+		}
+	}
+	return slots
+}
+
+func (c *Collector) DiscoverSwitchMapping(ctx context.Context, bridge string) (AutoMapping, error) {
+	m, err := c.DiscoverAutoMapping(ctx, bridge)
+	if err != nil {
+		return AutoMapping{}, err
+	}
+	if _, _, err := m.SwitchLayout(); err != nil {
+		return AutoMapping{}, err
+	}
+	return m, nil
+}
+func (c *Collector) ObserveSwitchMapping(mapping AutoMapping) {
+	c.ObserveAutoMapping(mapping)
+	c.switchOnly = true
+}
 
 func (c *Collector) ObserveAutoMapping(mapping AutoMapping) {
 	c.autoMapping = &mapping
@@ -117,6 +183,7 @@ func (s session) resolveAutoMapping(board string, names map[string]int, ports []
 	}
 	physical := make(map[string]PhysicalPort, len(ports))
 	mapping.physicalClaims = make(map[string]string)
+	mapping.switchSlots = switchPhysicalSlots(ports, names)
 	for _, port := range ports {
 		physical[port.Name] = port
 		if !port.IdentityAmbiguous && names[port.Name] == 1 &&

@@ -80,6 +80,68 @@ See [ADR 0019](adr/0019-discover-rb5009-wan-lan.md).
 Run [read-only preflight](DOCTOR.md) to check current mapping evidence,
 before starting on the restricted lab network.
 
+## Switch-only mode (RB5009)
+
+Use this mode when keeping UniFi's native wireless-client activity is more
+important than displaying the router as a UniFi gateway. It creates only a
+USW Flex 2.5G 8 PoE identity. The physical Internet link is shown as an
+ordinary switch uplink, not as a UniFi WAN. No ISP, WAN SLA, WAN history or
+gateway controls are published. RouterOS remains the router.
+
+Start with the usual RouterOS API-SSL credentials and UniFi inform URL, but
+use a dedicated Flex state volume and the following selection:
+
+```yaml
+mode: switch-only
+routeros:
+  endpoint: 192.0.2.20:8729
+  ca_file: /run/config/router-ca.pem
+  username_file: /run/secrets/routeros_user
+  password_file: /run/secrets/routeros_password
+  port_speed: true
+unifi:
+  inform_url: http://192.0.2.10:8080/inform
+  state_dir: /var/lib/statferry
+switch:
+  wired_clients:
+    untagged_vlan: 1
+```
+
+The `switch` block is optional; it enables wired-client observations only
+when `wired_clients` is configured. An optional `switch.mac` selects the
+identity explicitly, using the same rules as `companion.mac`. A specific
+`switch.wired_clients.bridge` can disambiguate the LAN bridge; the native
+VLAN fallback must be explicitly chosen.
+
+All eight physical copper ports, including routed or unused ones, map by
+factory identity to slots 1–8. The physical SFP+ maps to inform slot 10
+(the controller may label the combined SFP/RJ45 position 9); the unused
+copper side of that combo reports no counters. The unique active main
+IPv4 default route's physical underlay is marked as uplink. Only fresh
+physical counters, link and optical observations are sent. Names and
+bridge membership are revalidated on every poll. If discovery is
+ambiguous, partial, or changes during a run, no port measurements are
+published. Restart after confirming a changed mapping.
+
+Do not configure gateway `ports`, `companion`, WAN-specific settings,
+SNMP or IPFIX with this mode. `-doctor` checks required physical mapping;
+the binary remains read-only. A test-only TLS API-to-inform fixture
+demonstrates the mapping; real RB5009 hardware acceptance remains separate.
+
+For migration from an existing pair, back up both state directories and the
+controller configuration first. Stop the old service. Set `unifi.state_dir`
+to the **existing Flex state directory** (not the UXG state), and transfer
+only its explicit MAC and optional wired-client settings to `switch`.
+Keep the former gateway identity stored for rollback. A stopped but still
+adopted virtual gateway may continue to suppress UniFi's wireless activity;
+do not assume a restart or stopping inform is sufficient. Remove the
+virtual gateway through the controller only after verifying the correct
+test identity and reviewing the impact to controller settings. StatFerry
+does not remove any controller device or change RouterOS configuration.
+Do not run both services with the same identity concurrently.
+
+See [ADR 0020](adr/0020-standalone-switch.md).
+
 ## Explicit port mapping
 
 A nonempty `ports` list retains explicit mapping behavior. Use it for

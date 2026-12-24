@@ -36,6 +36,7 @@ type Client struct {
 	wanReassignmentOffered bool
 	reserveUplink          bool
 	lanPorts               []config.LANPort
+	switchUplinkSlot       int
 	wiredClients           bool
 	logicalPeer            func(identity.Record) string
 	started                time.Time
@@ -61,6 +62,16 @@ func NewCompanion(state *identity.Store, settings config.Companion, snapshot fun
 	client := newClient(state, snapshot)
 	client.lanPorts = slices.Clone(settings.Ports)
 	client.wiredClients = settings.WiredClients != nil
+	return client
+}
+
+// NewSwitchOnly starts one Flex identity without any virtual gateway or logical peer.
+// The supplied physical layout has already been validated by RouterOS discovery.
+func NewSwitchOnly(state *identity.Store, ports []config.LANPort, uplinkSlot int, wiredClients bool, snapshot func(time.Time) telemetry.Snapshot) *Client {
+	client := newClient(state, snapshot)
+	client.lanPorts = slices.Clone(ports)
+	client.switchUplinkSlot = uplinkSlot
+	client.wiredClients = wiredClients
 	return client
 }
 
@@ -160,7 +171,9 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 	canReassign := c.canReassignWAN(record, measured)
 	wanSlot := c.virtualWANPort.Slot
 	storedSlot := record.Session.VirtualWANSlot
-	if record.Model == identity.CompanionModel {
+	if record.Model == identity.CompanionModel && c.switchUplinkSlot != 0 {
+		payload, err = buildSwitchOnlyPayload(record, key, c.lanPorts, c.wiredClients, c.switchUplinkSlot, c.started, now, snapshot)
+	} else if record.Model == identity.CompanionModel {
 		payload, err = buildCompanionPayload(record, key, c.lanPorts, c.wiredClients, c.started, now, snapshot, peerMAC)
 	} else {
 		ports := c.ports

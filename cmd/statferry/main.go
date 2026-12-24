@@ -83,6 +83,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "Configuration and local mounts are valid.")
 		return 0
 	}
+	if settings.Mode == config.ModeSwitchOnly {
+		if *synthetic || *initCompanion || *reportWANMedia || *compareSNMP {
+			logger.Error("switch-only requires measured mode without gateway diagnostics")
+			return 1
+		}
+		if err := runSwitchOnly(ctx, settings, logger, *tracePortSpeed, version); err != nil {
+			logger.Error("bridge stopped", "reason", err.Error(), "version", version)
+			return 1
+		}
+		logger.Info("service stopped", "version", version)
+		return 0
+	}
 	if *compareSNMP {
 		status, err := compareSNMPOnce(ctx, settings, stdout)
 		if err != nil {
