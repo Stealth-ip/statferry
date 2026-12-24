@@ -5,6 +5,30 @@ your router. It runs in a separate Docker container, reads RouterOS over
 API-SSL, and presents the measurements as a virtual UXG-Fiber gateway.
 An optional Flex 2.5G 8 PoE companion shows individual LAN ports.
 
+> [!WARNING]
+> **Known WAN / Wi-Fi activity limitation:** On self-hosted UniFi OS Server
+> 6.0.24 with Network 11.1.61, the presence of an adopted UbiOS gateway
+> (UXG or UDM) makes Network use gateway-based client-rate accounting instead
+> of deriving rates from ordinary standalone APs. This also happens with
+> StatFerry's virtual UXG-Fiber and persists while it is offline.
+>
+> In controlled tests, new Wi-Fi clients had increasing byte totals but
+> missing or zero download/upload activity; previously reported rates could
+> remain frozen. Stopping StatFerry alone did not restore them. A gateway
+> path for client counters exists, but duplicating AP counters through it
+> risks double-counting traffic; no correct native-WAN-plus-Wi-Fi fix has
+> been verified.
+>
+> A [switch-only alternative](https://github.com/Stealth-ip/statferry/pull/24)
+> is under development (not included in RC3). On the same test controller,
+> a standalone Flex with a third-party gateway preserved live Wi-Fi rates,
+> but cannot provide the native UniFi WAN dashboard. Test in a separate site
+> before adoption; do not assume that stopping an already adopted UXG
+> restores normal Wi-Fi activity.
+>
+> The controller's native WAN Speed Test is also unsupported by StatFerry;
+> opening it may make the Network UI unresponsive until the page is reloaded.
+
 **Experimental and unofficial.** Start in a separate test site, not in a site
 with a real gateway. StatFerry does not configure RouterOS, forward user
 traffic, or replace UniFi device management. Use a dedicated, read-only
