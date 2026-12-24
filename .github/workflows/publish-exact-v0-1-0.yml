@@ -1,0 +1,130 @@
+name: Publish the approved StatFerry v0.1.0 by digest
+on:
+  push:
+    branches: [ci/publish-exact-v0-1-0]
+    paths: [.github/workflows/publish-exact-v0-1-0.yml]
+permissions:
+  contents: write
+  packages: write
+concurrency: statferry-v0-1-0
+jobs:
+  release:
+    if: github.repository == 'Stealth-ip/statferry' && github.ref == 'refs/heads/ci/publish-exact-v0-1-0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Promote the verified index and publish the stable release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, hashlib, json, os, urllib.request, urllib.error
+          tag='v0.1.0'
+          source='4528d5cc33f25d082040824176503680a0f6b01a'
+          main='4528d5cc33f25d082040824176503680a0f6b01a'
+          digest='sha256:2a9d7def804c98ba8166032831a4ca61d713752739bd5e343705eb8c6e67f8db'
+          image='ghcr.io/stealth-ip/statferry'
+          repo='https://api.github.com/repos/Stealth-ip/statferry'
+          registry='https://ghcr.io/v2/stealth-ip/statferry/manifests/'
+          scope='https://ghcr.io/token?service=ghcr.io&scope=repository%3Astealth-ip%2Fstatferry%3A'
+          gh={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json'}
+          def req(url, headers, expected=200, method='GET', data=None):
+              request=urllib.request.Request(url,headers=headers,method=method,data=data)
+              try:
+                  with urllib.request.urlopen(request,timeout=25) as r:
+                      assert r.status==expected, f'Unexpected success status on {method}: {r.status}'
+                      return r.headers,r.read()
+              except urllib.error.HTTPError as e:
+                  if e.code==expected:
+                      return e.headers,b''
+                  raise SystemExit(f'Request to {request.host} failed: {method} HTTP {e.code}')
+          def api(path, expected=200, body=None):
+              return req(repo+path, gh, expected, 'POST' if body is not None else 'GET',
+                         json.dumps(body).encode() if body is not None else None)[1]
+          def ensure_main():
+              current=json.loads(api('/branches/main'))
+              assert current['commit']['sha']==main and current['protected'], 'Main or protection changed'
+          ensure_main()
+          assert json.loads(api('/commits/'+source))['sha']==source
+          api('/git/ref/tags/'+tag,404)
+          api('/releases/tags/'+tag,404)
+          media='application/vnd.oci.image.index.v1+json'
+          anon=json.loads(req(scope+'pull', {})[1])['token']
+          reader={'Authorization':'Bearer '+anon,'Accept':media}
+          for alias in (tag,'latest'):
+              req(registry+alias,reader,404)
+          h, raw=req(registry+digest,reader)
+          assert h['Docker-Content-Digest']==digest and h['Content-Type'].split(';')[0]==media
+          assert 'sha256:'+hashlib.sha256(raw).hexdigest()==digest
+          index=json.loads(raw)
+          expected={
+              'amd64':'sha256:304eaa3bfaf623ddd1a7738fc8373922ae84019d0e15577cb1ddc873e09ddd60',
+              'arm64':'sha256:93787c5565f51055ccab2de3171e114eda020adda0b3c6342bf4d19f2f01f6d8',
+          }
+          assert len(index['manifests'])==4
+          assert {m['platform']['architecture']:m['digest'] for m in index['manifests'] if m['platform']['os']=='linux'}==expected
+          assert {m.get('annotations',{}).get('vnd.docker.reference.digest') for m in index['manifests'] if m.get('annotations',{}).get('vnd.docker.reference.type')=='attestation-manifest'}==set(expected.values())
+          # Independently verify the public SHA alias and platform manifests/configs before writes.
+          sh, sr=req(registry+'sha-'+source,reader)
+          assert sh['Docker-Content-Digest']==digest and sr==raw
+          def blob(d):
+              _, data=req(registry.replace('/manifests/','/blobs/')+d,{'Authorization':'Bearer '+anon})
+              assert 'sha256:'+hashlib.sha256(data).hexdigest()==d
+              return data
+          for arch, d in expected.items():
+              _, data=req(registry+d,{'Authorization':'Bearer '+anon,'Accept':'application/vnd.oci.image.manifest.v1+json'})
+              assert 'sha256:'+hashlib.sha256(data).hexdigest()==d
+              manifest=json.loads(data)
+              conf=json.loads(blob(manifest['config']['digest']))
+              assert conf['architecture']==arch and conf['os']=='linux'
+              assert conf['config']['Labels'].get('org.opencontainers.image.revision')==source
+              assert conf['config']['Labels'].get('org.opencontainers.image.source')=='https://github.com/Stealth-ip/statferry'
+              print('Anonymous platform manifest and config verified: '+arch,flush=True)
+          creds=(os.environ['GITHUB_ACTOR']+':'+os.environ['GH_TOKEN']).encode()
+          writer=json.loads(req(scope+'pull,push',{'Authorization':'Basic '+base64.b64encode(creds).decode()})[1])['token']
+          ensure_main()
+          for alias in (tag,'latest'):
+              req(registry+alias,reader,404)
+          for alias in (tag,'latest'):
+              result,_=req(registry+alias,{'Authorization':'Bearer '+writer,'Content-Type':media},201,'PUT',raw)
+              assert result.get('Docker-Content-Digest')==digest
+              header, output=req(registry+alias,reader)
+              assert header['Docker-Content-Digest']==digest and output==raw
+              print('Public GHCR alias verified: '+alias+'; exact retained OCI index.',flush=True)
+          assert json.loads(api('/git/refs',201,{'ref':'refs/tags/'+tag,'sha':source}))['object']['sha']==source
+          body=f"""First stable release of StatFerry, an experimental, unofficial, self-hosted read-only bridge for MikroTik RouterOS telemetry in UniFi Network. It does not replace your router or configure RouterOS.
+
+          ### Container image
+
+          ```sh
+          docker pull {image}:{tag}
+          ```
+
+          Immutable reference: `{image}:{tag}@{digest}` (Linux amd64 and arm64). Both `{tag}` and `latest` point to the same previously published and verified OCI index; no rebuild was performed.
+
+          ### Features
+
+          - Gateway and optional virtual Flex companion, or standalone switch-only mode for RB5009.
+          - Automatic physical WAN/LAN mapping on eligible RouterOS configurations, port speeds and traffic counters, wired clients, PoE power/budget, optical diagnostics, device temperature, uptime, LLDP, STP and Loop Protect where observed.
+          - WAN counters, ISP/ASN metadata and latency in gateway mode, where supported.
+          - Pinned Docker Compose example, read-only preflight with `-doctor`, source version via `-version` and startup/shutdown logs.
+
+          ### Important limitations
+
+          - Recommended for preserving native Wi-Fi client rates: switch-only mode. It does not expose the native UniFi WAN dashboard. On tested self-hosted UniFi OS Server 6 / Network 11, an adopted virtual UbiOS gateway can suppress native Wi-Fi client DL/UL even when offline.
+          - Native UniFi WAN Speed Test and virtual device firmware upgrade controls are unsupported. Virtual firmware version is presentation metadata only.
+          - Read-only RouterOS telemetry is not a native management interface for DHCP, DNS, firewall, VLANs, VPN or Matter. Test in a separate site first; preserve identity state across upgrades.
+          - The source commit `4528d5c` passed standard/race Go tests, build and image publication checks. The isolated controller lab and RB5009 home switch-only deployment were exercised; native arm64 runtime and all model/topology combinations are not verified.
+
+          See [configuration](https://github.com/Stealth-ip/statferry/blob/main/docs/CONFIGURATION.md) and [compatibility](https://github.com/Stealth-ip/statferry/blob/main/docs/COMPATIBILITY.md). Use the version and digest above to select this release even if an older RC appears in installation examples."""
+          release=json.loads(api('/releases',201,{'tag_name':tag,'target_commitish':source,
+              'name':'StatFerry '+tag,'body':body,'draft':False,'prerelease':False,'make_latest':'true'}))
+          public=json.loads(api('/releases/tags/'+tag))
+          ref=json.loads(api('/git/ref/tags/'+tag))
+          assert release['id']==public['id'] and not public['prerelease'] and not public['draft']
+          assert ref['object']['sha']==source and public['tag_name']==tag
+          assert json.loads(api('/releases/latest'))['id']==release['id']
+          ensure_main()
+          print(public['html_url'])
+          PY
