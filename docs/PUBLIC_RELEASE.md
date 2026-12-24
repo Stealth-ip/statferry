@@ -3,7 +3,7 @@
 This is a checklist, not a publication decision. The public repository,
 CI workflow and GHCR package are separate from the development and
 private deployment automation. Do not treat a successful development build
-as approval to publish or deploy.
+as approval to promote a stable release or deploy.
 
 ## Review the exact source to publish
 
@@ -15,9 +15,10 @@ as approval to publish or deploy.
   attribution and record the source revision. Removing a file in a later
   commit does not remove it from published history.
 - Keep private Gitea workflows, Homelab promotion scripts and deploy credentials
-  out of the public source export. The separate [GitHub CI](GITHUB_CI.md) does not
-  publish unless manually requested. Review the Docker build context for local
-  files and verify bundled license and data notices in both image variants.
+  out of the public source export. The separate [GitHub CI](GITHUB_CI.md)
+  publishes SHA images on verified main pushes; review the source before merge.
+  Review the Docker build context for local files and verify bundled license
+  and data notices in both image variants.
 - Review retained Actions logs and artifacts and any attached image provenance
   before opening visibility. Confirm package visibility separately and test
   anonymous pulls of the approved digest after public publication.
@@ -47,7 +48,7 @@ as approval to publish or deploy.
    STP, temperature and Loop Protect.
 6. Record scope and known gaps in [release notes](RELEASE_NOTES.md). Keep
    Matter, historical WAN charts, and unverified UI behavior out of the
-   release claims. Only tag or publish after explicit approval. When the
-   verified image is public, align the README and Compose digest pins,
+   release claims. Only promote a version or `latest` tag after explicit approval.
+   When the verified image is public, align the README and Compose digest pins,
    the installation examples, version-specific notes and roadmap. Do not
    advertise main-only configuration against an older published image.

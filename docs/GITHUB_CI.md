@@ -20,17 +20,21 @@ argument for a build context verified to match that exact clean source;
 otherwise leave it unset. A normal stop log requires orderly shutdown;
 an externally killed process cannot emit one.
 
-Publishing to the GitHub Container Registry (GHCR) is manual and only allowed
-from main. No Docker Hub account, secret, or repository variable is needed.
+Every verified push to main publishes a GitHub Container Registry (GHCR)
+SHA-tagged development image. Pull requests never publish. A manual push to
+GHCR can still be requested from main for recovery. No Docker Hub account,
+secret, or repository variable is needed.
 
 1. In GitHub Settings → Environments, configure the `ghcr` environment.
    Restrict it to main and enable a reviewer if available and appropriate.
 2. For this public project, independently confirm GHCR package visibility
-   and that this repository is allowed to publish to it before dispatch.
+   and that this repository is allowed to publish to it before merging or
+   manually dispatching.
    Visibility is a separate setting from repository visibility; new private
    test packages must not be made public without approval.
-3. In GitHub Actions, run **CI and Docker image** from main and enable
-   **publish**. The workflow retests that commit and signs in with the short-lived
+3. After merging, **CI and Docker image** runs automatically. If manually
+   recovering a failed publication, run it on main with **publish** checked.
+   The workflow tests that commit before signing in with the short-lived
    `GITHUB_TOKEN`, scoped to package writes only in the publish job. It pushes
    `ghcr.io/stealth-ip/statferry:sha-<commit>`, verifies the amd64/arm64 registry
    index and pulls both variants by digest. It checks the attached minimal
@@ -47,4 +51,4 @@ No latest tag, release tag or deployment is produced by this workflow.
 Run the separate [release checklist](PUBLIC_RELEASE.md) before promoting
 an exact digest to a version tag or advertising release compatibility.
 The [release notes](RELEASE_NOTES.md) identify the published candidates;
-a green main CI run does not itself publish a new image.
+a SHA image on main is not a stable release or approval to deploy.
