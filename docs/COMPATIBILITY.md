@@ -1,7 +1,7 @@
 # Compatibility
 
-StatFerry is experimental. The current published prerelease is
-[v0.1.0-rc.3](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.3).
+StatFerry is experimental. The current stable release is
+[v0.1.0](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0).
 The following targets and observed combinations are not a claim that any
 version matching a major version will work.
 
@@ -10,10 +10,18 @@ version matching a major version will work.
 | MikroTik | RouterOS 7 over API-SSL | CHR is the repeatable baseline for counters, health and reconnect. Use physical RB5009 hardware for Ethernet/SFP, PoE and offload checks. |
 | UniFi controller | Self-hosted UniFi OS Server 6 and UniFi Network 11 | Use an isolated site eligible to adopt a gateway; record exact controller builds. |
 | Gateway | Virtual UXG-Fiber | Verify adoption, same-record reconnect, WAN/LAN counters and health separately. |
-| Optional switch | Virtual Flex 2.5G 8 PoE | Verify separate identity, port placement, PoE and any visible client or topology claim. |
+| Switch-only or companion | Virtual Flex 2.5G 8 PoE | Verify separate identity, port placement, PoE and any visible client or topology claim. |
 | Container | Linux amd64 and arm64 | Both images can be built from the Dockerfile. Build success is not native runtime validation. |
 
 ## Evidence and limits
+
+- v0.1.0 introduces standalone switch-only mode; a real RB5009 deployment
+  reported physical ports and PoE, with native Wi-Fi activity restored after
+  migration away from a virtual gateway. The isolated Network 11.1.61 lab
+  also preserved wireless activity and rendered updated virtual Flex firmware
+  metadata. Gateway mode retains the documented Wi-Fi activity limitation.
+  Native arm64 runtime is not verified for this release.
+  See [v0.1.0 release notes](RELEASE_NOTES.md#v010).
 
 - The published RC1 candidate passed clean adoption, upgrade and reconnect on
   Linux amd64 with RouterOS CHR 7.24.7, UniFi OS Server 6.0.24 and UniFi Network

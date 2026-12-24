@@ -12,13 +12,13 @@
   using loopback protocol fixtures. See [release notes](docs/RELEASE_NOTES.md)
   for version-specific evidence and limits.
 
-## Next: validate before a stable release
+- v0.1.0 is published with switch-only RB5009 mode, ISP ASN metadata,
+  virtual Flex firmware metadata and version logging. The physical RB5009
+  switch-only deployment restored Wi-Fi rates. See [release notes](docs/RELEASE_NOTES.md#v010).
 
-- Validate the opt-in standalone switch mode on physical RB5009 hardware;
-  the isolated controller and protocol fixtures show native Wi-Fi rates
-  without a virtual UXG. See [ADR 0020](docs/adr/0020-standalone-switch.md).
+## Next: expand validation
 
-- Exercise the exact candidate on an isolated real UniFi test site:
+- Exercise the exact stable image on an isolated real UniFi test site:
   gateway/companion fresh adoption, restart, and upgrade/rollback with
   protected state and preserved identities. Confirm native arm64 runtime
   separately.
@@ -29,8 +29,8 @@
   physical observations from synthetic controller evidence. Do not induce a
   loop or disable connectivity on live equipment.
 - Follow the [release checklist](docs/PUBLIC_RELEASE.md) for the exact
-  verified source, OCI index and both platform artifacts. Any stable release
-  remains a separate decision.
+  verified source, OCI index and both platform artifacts. Future stable releases
+  require separate approval.
 
 ## Later
 

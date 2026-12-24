@@ -2,8 +2,9 @@
 
 StatFerry shows MikroTik RouterOS telemetry in UniFi Network without replacing
 your router. It runs in a separate Docker container, reads RouterOS over
-API-SSL, and presents the measurements as a virtual UXG-Fiber gateway.
-An optional Flex 2.5G 8 PoE companion shows individual LAN ports.
+API-SSL, and presents measurements in UniFi as a standalone virtual Flex 2.5G 8 PoE
+switch (recommended for native Wi-Fi activity), or a virtual UXG-Fiber gateway
+with an optional Flex companion.
 
 > [!WARNING]
 > **Known WAN / Wi-Fi activity limitation:** On self-hosted UniFi OS Server
@@ -19,8 +20,8 @@ An optional Flex 2.5G 8 PoE companion shows individual LAN ports.
 > risks double-counting traffic; no correct native-WAN-plus-Wi-Fi fix has
 > been verified.
 >
-> A [switch-only alternative](https://github.com/Stealth-ip/statferry/pull/24)
-> is under development (not included in RC3). On the same test controller,
+> The [switch-only mode](docs/CONFIGURATION.md#switch-only-mode-rb5009)
+> is available in v0.1.0. On the same test controller,
 > a standalone Flex with a third-party gateway preserved live Wi-Fi rates,
 > but cannot provide the native UniFi WAN dashboard. Test in a separate site
 > before adoption; do not assume that stopping an already adopted UXG
@@ -29,20 +30,20 @@ An optional Flex 2.5G 8 PoE companion shows individual LAN ports.
 > The controller's native WAN Speed Test is also unsupported by StatFerry;
 > opening it may make the Network UI unresponsive until the page is reloaded.
 
-**Experimental and unofficial.** Start in a separate test site, not in a site
-with a real gateway. StatFerry does not configure RouterOS, forward user
+**Experimental and unofficial.** Start in a separate test site. Do not adopt
+a virtual gateway alongside a real UniFi gateway. StatFerry does not configure RouterOS, forward user
 traffic, or replace UniFi device management. Use a dedicated, read-only
 RouterOS account and keep adoption state private.
 
 For installations prioritizing native Wi-Fi client activity, see the
-[optional switch-only mode](docs/CONFIGURATION.md#switch-only-mode-rb5009)
-(newer source; not part of RC3). It omits virtual gateway features.
+[switch-only mode](docs/CONFIGURATION.md#switch-only-mode-rb5009).
+It omits virtual gateway features and does not change the physical router.
 
 ## Quick start
 
-The published version is [v0.1.0-rc.3](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.3).
+The first stable version is [v0.1.0](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0).
 The instructions below use its pinned image. See the
-[release notes](docs/RELEASE_NOTES.md#v010-rc3) for verified scope and limitations.
+[release notes](docs/RELEASE_NOTES.md#v010) for verified scope and limitations.
 
 ### 1. Prepare RouterOS and UniFi
 
@@ -55,8 +56,8 @@ The instructions below use its pinned image. See the
   Keep the public CA certificate for the StatFerry configuration.
 - The initial public release targets self-hosted UniFi OS Server 6 with
   UniFi Network 11. This is a release target, not a compatibility claim for
-  every build. Use a dedicated test site that can adopt a UXG-Fiber. Copy the exact
-  inform URL advertised for that site, including `/inform`.
+  every build. Use a dedicated test site that can adopt the selected virtual
+  device. Copy the exact inform URL advertised for that site, including `/inform`.
   See the [compatibility matrix](docs/COMPATIBILITY.md) for test evidence.
 
 See the [lab setup guide](docs/LAB_SETUP.md) for service access and test-site
@@ -71,30 +72,39 @@ If you plan to build from source, use the repository root.
 mkdir -p config.local.d secrets
 ```
 
-Save this example as `config.local.d/config.yaml` for a fresh gateway-only
-installation on an eligible RB5009. Replace the documentation addresses with
-the lab endpoints. StatFerry discovers one unambiguous active main-table
+Save this example as `config.local.d/config.yaml` for a fresh
+switch-only installation on an eligible RB5009. Replace the documentation
+addresses with the lab endpoints. StatFerry discovers one unambiguous active main-table
 IPv4 default route and eligible LAN bridge; omit the `ports` list.
-For **RB5009 + Flex**, use the
+For **gateway + Flex** instead, use the
 [Compose quick start](docs/COMPOSE.md) or
 [automatic mapping configuration](docs/CONFIGURATION.md#automatic-rb5009-mapping).
-For other boards, ambiguous topology, or an older adopted identity with
-insufficient virtual WAN layout evidence, keep an
+In gateway mode, other boards, ambiguous topology, or older adopted identities
+with insufficient virtual WAN layout evidence require an
 [explicit map](docs/CONFIGURATION.md#explicit-port-mapping).
 
 ```yaml
+mode: switch-only
 routeros:
   endpoint: 192.0.2.20:8729
   ca_file: /run/config/router-ca.pem
   username_file: /run/secrets/routeros_user
   password_file: /run/secrets/routeros_password
+  port_speed: true
 unifi:
   inform_url: http://192.0.2.10:8080/inform
   state_dir: /var/lib/statferry
+switch:
+  wired_clients:
+    untagged_vlan: 1
 polling:
   interval: 15s
   timeout: 5s
 ```
+
+Choose the actual native VLAN rather than assuming VLAN 1. Omit the `switch`
+block if wired-client reporting is not needed. For gateway-only mode, omit
+`mode` and `switch` and use the [gateway configuration guide](docs/CONFIGURATION.md#automatic-rb5009-mapping).
 
 Place the CA certificate in `config.local.d/router-ca.pem`. Put the RouterOS
 username and password in `secrets/routeros_user` and
@@ -106,17 +116,17 @@ that a LAN bridge and its member ports do not count the same bytes twice.
 
 ### 3. Validate, start, and adopt
 
-For an RB5009 with the Flex companion, the [Compose quick start](docs/COMPOSE.md)
+For gateway + Flex, the [Compose quick start](docs/COMPOSE.md)
 provides both persistent state volumes, file-backed secrets and an offline
-validation service. The following commands show the gateway-only Docker CLI
+validation service. The following commands show the switch-only Docker CLI
 alternative.
 
 Pull the public, pinned Linux amd64/arm64 image from GitHub Container Registry
 (GHCR). No registry login is required. See the
-[`v0.1.0-rc.3` release](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0-rc.3).
+[`v0.1.0` release](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0).
 
 ```sh
-IMAGE=ghcr.io/stealth-ip/statferry@sha256:d4ca6a651f60ed5256edf8fb8f8ccdaa0e9c414887d096891cdcf335fdee2601
+IMAGE=ghcr.io/stealth-ip/statferry:v0.1.0@sha256:2a9d7def804c98ba8166032831a4ca61d713752739bd5e343705eb8c6e67f8db
 docker pull "$IMAGE"
 ```
 
@@ -163,9 +173,10 @@ docker run -d --name statferry --restart unless-stopped \
 docker logs -f statferry
 ```
 
-In the test site, open **Devices**, adopt the pending UXG-Fiber, and check
-that it comes **Online**. In **Port Manager**, confirm that the mapped WAN
-and LAN slots show counters and that rates update while traffic flows.
+In the test site, open **Devices**, adopt the pending Flex, and check that it
+comes **Online**. In **Port Manager**, confirm mapped physical ports and rates.
+In gateway mode, adopt the pending UXG-Fiber instead and check WAN and LAN.
+The virtual devices cannot install UniFi firmware; upgrade StatFerry itself.
 Use `docker stop statferry` to stop the service and keep its adoption volume.
 Reuse `statferry-state` and the exact inform URL when replacing the container
 to preserve the adopted device. Keep one container attached to that state
@@ -173,6 +184,9 @@ volume at a time.
 
 ## Features and limits
 
+- **Switch-only:** eight copper ports and SFP uplink, without virtual gateway
+  or native WAN dashboard. Preserves ordinary Wi-Fi activity on the tested
+  controller when no virtual gateway is adopted.
 - **Gateway:** WAN and LAN link, counters and live rates; CPU, RAM and uptime
   when RouterOS supplies them. Historical WAN charts are not a release promise.
 - **Optional WAN details:** SFP measurements, Netwatch latency and availability,
@@ -190,12 +204,12 @@ volume at a time.
 
 Current hardware preflight and synthetic controller evidence are not a
 general hardware/UI compatibility claim. See [compatibility](docs/COMPATIBILITY.md)
-and the [RC3 release record](docs/RELEASE_NOTES.md#v010-rc3).
+and the [v0.1.0 release record](docs/RELEASE_NOTES.md#v010).
 
 See [optional configuration](docs/CONFIGURATION.md) for WAN, Flex and wired
 clients. See [compatibility](docs/COMPATIBILITY.md) and
 [release notes](docs/RELEASE_NOTES.md) to distinguish historical lab results
-from the published public release candidate.
+from the published stable release.
 
 ## Documentation
 
