@@ -177,7 +177,7 @@ func TestMeasuredCompanionUsesOnePollAndIndependentSessions(t *testing.T) {
 	}
 	expectedVersions := map[string]string{
 		identity.Model:          "6.0.19.36570",
-		identity.CompanionModel: "2.1.8.971",
+		identity.CompanionModel: "7.4.12.1073",
 	}
 	var restarted atomic.Bool
 	stderr := new(companionTestLog)
