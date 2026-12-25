@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"statferry/internal/config"
-	"statferry/internal/routeros"
 	"statferry/internal/snmp"
 	"statferry/internal/telemetry"
 )
@@ -34,7 +33,7 @@ func compareSNMPOnce(ctx context.Context, settings config.Config, output io.Writ
 	if settings.SNMP == nil {
 		return 1, errors.New("-compare-snmp requires an snmp configuration section")
 	}
-	api, err := routeros.New(settings.RouterOS, settings.Polling)
+	api, err := openRouterOS(settings.RouterOS, settings.Polling, nil, nil)
 	if err != nil {
 		return 1, err
 	}

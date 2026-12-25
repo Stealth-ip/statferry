@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"statferry/internal/config"
-	"statferry/internal/routeros"
 )
 
 func runDoctor(ctx context.Context, path string, stdout io.Writer) int {
@@ -23,7 +22,7 @@ func runDoctor(ctx context.Context, path string, stdout io.Writer) int {
 	}
 	fmt.Fprintln(stdout, "PASS Configuration and local file/access checks (no state write probe)")
 	failed := false
-	collector, err := routeros.New(settings.RouterOS, settings.Polling)
+	collector, err := openRouterOS(settings.RouterOS, settings.Polling, nil, nil)
 	if err != nil {
 		fmt.Fprintln(stdout, "FAIL RouterOS diagnostic initialization unavailable")
 		failed = true

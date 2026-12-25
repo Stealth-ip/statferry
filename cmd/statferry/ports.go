@@ -7,7 +7,6 @@ import (
 	"io"
 
 	"statferry/internal/config"
-	"statferry/internal/routeros"
 )
 
 func inspectPorts(ctx context.Context, path string, output io.Writer) error {
@@ -15,7 +14,7 @@ func inspectPorts(ctx context.Context, path string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	collector, err := routeros.New(router, polling)
+	collector, err := openRouterOS(router, polling, nil, nil)
 	if err != nil {
 		return err
 	}
