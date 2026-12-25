@@ -28,6 +28,23 @@ func withoutPortMappings(cfg string) string {
 	return before + "\n"
 }
 
+// Seed the pre-plugin wire format without using the current state writer.
+func writeLegacyAdoptedState(t *testing.T, dir, endpoint, model, mac, key string, wanSlot int) {
+	t.Helper()
+	wan := ""
+	if wanSlot != 0 {
+		wan = fmt.Sprintf(`,"virtual_wan_slot":%d`, wanSlot)
+	}
+	record := fmt.Sprintf(`{"version":1,"mac":%q,"serial":%q,"model":%q,"inform_url":%q,"session":{"adopted":true,"key":%q,"mode":"gcm","config_version":"fixture-v1"%s}}`,
+		mac, strings.ReplaceAll(mac, ":", ""), model, endpoint, key, wan)
+	path := writeFixture(t, dir, "identity.json", []byte(record))
+	t.Cleanup(func() {
+		if current, err := os.ReadFile(path); err != nil || string(current) != record {
+			t.Error("legacy adoption record was changed without provisioning")
+		}
+	})
+}
+
 func TestAutomaticConfigOfflineAndSynthetic(t *testing.T) {
 	dir, fixture := configFixture(t)
 	minimal := withoutPortMappings(fixture)
@@ -82,19 +99,24 @@ func TestMeasuredAutomaticMappingToInform(t *testing.T) {
 	for _, companion := range []bool{false, true} {
 		t.Run(fmt.Sprintf("companion_%t", companion), func(t *testing.T) {
 			const key = "0123456789abcdef0123456789abcdef"
+			const gatewayMAC, flexMAC = "02:00:00:00:48:01", "02:00:00:00:48:02"
 			dir, fixture := configFixture(t)
 			var missing atomic.Bool
 			router, ca := automaticRouterFixture(t, &missing)
 			writeFixture(t, dir, "ca.pem", ca)
 			type port struct {
-				Slot    int             `json:"port_idx"`
-				TX      *uint64         `json:"tx_bytes"`
-				Up      *bool           `json:"up"`
-				Clients json.RawMessage `json:"mac_table"`
+				Slot      int             `json:"port_idx"`
+				TX        *uint64         `json:"tx_bytes"`
+				RXPackets *uint64         `json:"rx_packets"`
+				Up        *bool           `json:"up"`
+				Clients   json.RawMessage `json:"mac_table"`
 			}
 			type inform struct {
-				MAC   string `json:"mac"`
-				Ports []port `json:"port_table"`
+				MAC           string `json:"mac"`
+				Model         string `json:"model"`
+				ConfigVersion string `json:"cfgversion"`
+				Default       *bool  `json:"default"`
+				Ports         []port `json:"port_table"`
 			}
 			msgs := make(chan inform, 64)
 			controller := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -128,35 +150,16 @@ func TestMeasuredAutomaticMappingToInform(t *testing.T) {
 			cfg = strings.Replace(cfg, "http://192.0.2.10:8080/inform", url, 1)
 			cfg = strings.Replace(cfg, "unifi:\n", "unifi:\n  inform_interval: 5s\n", 1)
 			cfg += "polling: {interval: 1s, timeout: 500ms}\n"
-			store, err := identity.Open(filepath.Join(dir, "state"), url)
-			if err != nil {
-				t.Fatal(err)
-			}
 			// The saved virtual WAN slot must win over the default 5.
-			if err := store.SaveSession(identity.Session{Adopted: true, Key: key, Mode: identity.GCM, ConfigVersion: "fixture", VirtualWANSlot: 7}); err != nil {
-				t.Fatal(err)
-			}
-			gatewayMAC := store.Current().MAC
-			if err := store.Close(); err != nil {
-				t.Fatal(err)
-			}
+			writeLegacyAdoptedState(t, filepath.Join(dir, "state"), url, "UXGA6AA", gatewayMAC, key, 7)
 			var companionMAC string
 			if companion {
 				lanDir := filepath.Join(dir, "lan")
 				if err := os.Mkdir(lanDir, 0700); err != nil {
 					t.Fatal(err)
 				}
-				store, err := identity.OpenCompanion(lanDir, url)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := store.SaveSession(identity.Session{Adopted: true, Key: key, Mode: identity.GCM}); err != nil {
-					t.Fatal(err)
-				}
-				companionMAC = store.Current().MAC
-				if err := store.Close(); err != nil {
-					t.Fatal(err)
-				}
+				companionMAC = flexMAC
+				writeLegacyAdoptedState(t, lanDir, url, "USWED37", companionMAC, key, 0)
 				cfg += fmt.Sprintf("companion:\n  state_dir: %q\n  wired_clients: {untagged_vlan: 1}\n", lanDir)
 			}
 			path := writeFixture(t, dir, "auto.yaml", []byte(cfg))
@@ -176,14 +179,23 @@ func TestMeasuredAutomaticMappingToInform(t *testing.T) {
 				for !gatewayOK || !companionOK {
 					select {
 					case msg := <-msgs:
+						if msg.ConfigVersion != "fixture-v1" || msg.Default == nil || *msg.Default {
+							t.Fatal("inform did not resume the legacy adopted session")
+						}
 						switch msg.MAC {
 						case gatewayMAC:
+							if msg.Model != "UXGA6AA" {
+								t.Fatal("gateway inform changed its model")
+							}
 							var mapped bool
 							for _, row := range msg.Ports {
 								if row.Slot == 7 {
 									mapped = row.TX != nil
-									if measured && mapped && *row.TX != 13 {
-										t.Fatal("unexpected WAN counter")
+									if mapped && (*row.TX != 13 || row.RXPackets == nil || *row.RXPackets != 0) {
+										t.Fatal("missing measured WAN bytes or zero packets")
+									}
+									if !mapped && row.RXPackets != nil {
+										t.Fatal("reported a packet counter without fresh WAN bytes")
 									}
 								}
 								if row.Slot == 5 && row.TX != nil {
@@ -208,6 +220,9 @@ func TestMeasuredAutomaticMappingToInform(t *testing.T) {
 							}
 							gatewayOK = true
 						case companionMAC:
+							if msg.Model != "USWED37" {
+								t.Fatal("companion inform changed its model")
+							}
 							if len(msg.Ports) != 10 {
 								continue
 							}
@@ -271,7 +286,7 @@ func mappingRouterFixture(t *testing.T, missing *atomic.Bool, full bool, bridged
 			steps := []routerStep{
 				{[]string{"/system/resource/print", "=.proplist=cpu-load,total-memory,free-memory,uptime,board-name"}, [][]string{{"!re", "=cpu-load=41", "=total-memory=2048", "=free-memory=512", "=uptime=2m53s", "=board-name=RB5009UPr+S+IN"}, {"!done"}}},
 				{[]string{"/interface/print", "=stats=", "=.proplist=name,running,disabled,rx-byte,tx-byte,rx-packet,tx-packet,rx-error,tx-error,rx-drop,tx-drop"}, [][]string{
-					{"!re", "=name=wan-test", "=running=true", "=rx-byte=23", "=tx-byte=13"},
+					{"!re", "=name=wan-test", "=running=true", "=rx-byte=23", "=tx-byte=13", "=rx-packet=0"},
 					{"!re", "=name=lan-test", "=running=true", "=rx-byte=15", "=tx-byte=17"},
 					{"!re", "=name=renamed-lan", "=running=true", "=rx-byte=10", "=tx-byte=27"},
 					{"!done"},

@@ -32,8 +32,42 @@
   verified source, OCI index and both platform artifacts. Future stable releases
   require separate approval.
 
+## Plugin architecture
+
+Design: [ADR 0022](docs/adr/0022-compiled-in-source-adapters.md). Each
+stage has a separate review and does not change a production deployment.
+
+1. **Legacy baseline.** Characterize the existing gateway with or without
+   Flex and switch-only behavior with unchanged config and v1 adoption
+   records. Pin the saved WAN slot, port/client layout, observed zero
+   versus withdrawn values, and offline check/read-only doctor.
+2. **Built-in source registry.** Extract RouterOS behind the normalized
+   adapter contract while preserving legacy defaults, startup, diagnostics,
+   API-SSL query allowlists, and SNMP/IPFIX behavior. Pass the baseline
+   on both source outages and controller outages without readoption.
+3. **UniFi model profiles.** Extract UXGA6AA and USWED37 port and firmware
+   metadata into profiles and introduce USL48 as opt-in. Test profile
+   layouts of different sizes, config rejection, and immutable state
+   bindings. Keep the legacy config path unchanged.
+4. **Proxmox read-only inventory.** Add scoped node and bridge selection,
+   VM/LXC config and status acquisition, and doctor diagnostics. Use TLS
+   verification and minimum audit privileges established in the lab. Test
+   fixture success, denied and incomplete queries, deadline and recovery.
+5. **Proxmox switch projection.** Assign 47 stable guest NIC slots plus
+   copper uplink 48 on a USL48 profile. Test stopped guests, multiple NICs,
+   MAC changes, conflicts, migration and overflow without renumbering.
+   Do not publish traffic, IP or link observations without evidence.
+6. **Isolated controller acceptance.** Verify adoption, restart, reordered
+   inventory, VLANs, start/stop, migration and outage recovery. Confirm
+   both parent and child port numbers and no duplicate clients. Then
+   repeat with a scoped real Proxmox API before claiming support.
+
 ## Later
 
+- **TP-Link:** evaluate one specific model and firmware using the
+  observations supported by SNMPv3 or Omada.
+- **Docker:** evaluate a restricted read API for selected networks,
+  without granting broad access to the Docker socket.
 - Improve topology and supported model mappings where observations are
   reliable; do not guess links, online state or unsupported port layouts.
 - Track historical WAN charts separately from live counters and rates.
