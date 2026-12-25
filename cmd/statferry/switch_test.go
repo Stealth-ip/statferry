@@ -107,17 +107,8 @@ func checkSwitchOnlyMeasured(t *testing.T, uplink, bridgedPort string, bridgedDe
 	if uplink != "" {
 		cfg = strings.Replace(cfg, "switch:\n", "switch:\n  uplink: "+uplink+"\n", 1)
 	}
-	state, err := identity.OpenCompanion(filepath.Join(dir, "state"), url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = state.SaveSession(identity.Session{Adopted: true, Key: key, Mode: identity.GCM}); err != nil {
-		t.Fatal(err)
-	}
-	mac := state.Current().MAC
-	if err = state.Close(); err != nil {
-		t.Fatal(err)
-	}
+	const mac = "02:00:00:00:48:03"
+	writeLegacyAdoptedState(t, filepath.Join(dir, "state"), url, "USWED37", mac, key, 0)
 	path := writeFixture(t, dir, "switch.yaml", []byte(cfg))
 	var stdout, stderr bytes.Buffer
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
@@ -134,8 +125,11 @@ func checkSwitchOnlyMeasured(t *testing.T, uplink, bridgedPort string, bridgedDe
 		for {
 			select {
 			case m := <-msgs:
-				if m["model"] != identity.CompanionModel || m["mac"] != mac {
+				if m["model"] != "USWED37" || m["mac"] != mac {
 					t.Fatalf("unexpected identity: %v %v", m["model"], m["mac"])
+				}
+				if m["default"] != false || m["cfgversion"] != "fixture-v1" {
+					t.Fatal("switch-only did not resume the legacy adopted session")
 				}
 				if m["version"] != "7.4.12.1073" {
 					t.Fatalf("unexpected virtual Flex firmware metadata: %v", m["version"])
@@ -153,6 +147,9 @@ func checkSwitchOnlyMeasured(t *testing.T, uplink, bridgedPort string, bridgedDe
 				_, has := sfp["tx_bytes"]
 				if has != measured {
 					continue
+				}
+				if packets, has := sfp["rx_packets"]; has != measured || measured && packets != float64(0) {
+					t.Fatal("switch-only did not preserve a measured zero or withdraw a stale counter")
 				}
 				if sfp["media"] != "SFP+" {
 					t.Fatal("unexpected SFP slot")
