@@ -86,11 +86,17 @@ func (c *Collector) Diagnose(parent context.Context, settings config.Config) []D
 		return append(checks, DoctorCheck{"FAIL", "RouterOS session ended before required automatic mapping validation"})
 	}
 
-	var routes []activeRoute
-	if available() {
-		routes = s.discoveryRoutes()
+	uplink := ""
+	if settings.Mode == config.ModeSwitchOnly && settings.Switch != nil {
+		uplink = settings.Switch.Uplink
 	}
-	add(routes != nil, len(settings.Ports) == 0, "Active IPv4 main route table read accepted", "Active IPv4 main routes unavailable or malformed")
+	var routes []activeRoute
+	if uplink == "" {
+		if available() {
+			routes = s.discoveryRoutes()
+		}
+		add(routes != nil, len(settings.Ports) == 0, "Active IPv4 main route table read accepted", "Active IPv4 main routes unavailable or malformed")
+	}
 
 	gateway := settings.Ports
 	companionSlots := [8]string{}
@@ -103,12 +109,16 @@ func (c *Collector) Diagnose(parent context.Context, settings config.Config) []D
 		} else if settings.Mode == config.ModeSwitchOnly && settings.Switch != nil && settings.Switch.WiredClients != nil {
 			bridge = settings.Switch.WiredClients.Bridge
 		}
-		mapping, members, ok := s.resolveAutoMapping(board, names, inventory, routes, bridge)
+		mapping, members, ok := s.resolveMapping(board, names, inventory, routes, bridge, uplink)
 		if ok && settings.Companion != nil {
 			ok = mapping.ValidateCompanion(settings.Companion.Ports) == nil
 		}
 		ok = ok && available()
-		add(ok, true, "Automatic RB5009 WAN and LAN bridge mapping resolved", "Automatic mapping unresolved: verify a single supported WAN path and LAN bridge, or use explicit ports")
+		if uplink != "" {
+			add(ok, true, "Explicit RB5009 switch uplink and LAN bridge resolved (no route discovery)", errExplicitSwitchMapping.Error())
+		} else {
+			add(ok, true, "Automatic RB5009 WAN and LAN bridge mapping resolved", "Automatic mapping unresolved: verify a single supported WAN path and LAN bridge, or use explicit ports")
+		}
 		if !ok {
 			return checks
 		}

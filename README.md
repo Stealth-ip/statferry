@@ -103,8 +103,13 @@ polling:
 ```
 
 Choose the actual native VLAN rather than assuming VLAN 1. Omit the `switch`
-block if wired-client reporting is not needed. For gateway-only mode, omit
-`mode` and `switch` and use the [gateway configuration guide](docs/CONFIGURATION.md#automatic-rb5009-mapping).
+block if wired-client reporting is not needed. This v0.1.0 quick start assumes
+the RB5009 still routes. For an RB5009 that instead acts as a Layer 2 switch
+behind another router, see [explicit switch uplink](docs/CONFIGURATION.md#explicit-uplink-for-a-layer-2-switch)
+(available in source builds that include the feature, not in v0.1.0).
+
+For gateway-only mode, omit `mode` and `switch` and use the
+[gateway configuration guide](docs/CONFIGURATION.md#automatic-rb5009-mapping).
 
 Place the CA certificate in `config.local.d/router-ca.pem`. Put the RouterOS
 username and password in `secrets/routeros_user` and

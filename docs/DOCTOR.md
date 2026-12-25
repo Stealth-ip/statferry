@@ -35,7 +35,9 @@ applies; the default Docker bridge does not enforce egress restrictions.
   commands. The port checks compare configured or discovered sources with
   current interface counters and report counts and virtual slots, not
   custom interface names or identifiers. Automatic mode uses the same
-  RB5009 route/bridge discovery as measured startup.
+  RB5009 route/bridge discovery as measured startup. In switch-only mode
+  with an explicit `switch.uplink`, doctor checks the physical port and
+  bridge without querying the IPv4 route table.
 - **FAIL**: a required preflight check failed. Correct the connection,
   credentials, TLS trust, mapping, or state-directory access before starting.
   Exit status is 1 if any required check fails. Invalid flags exit 2.

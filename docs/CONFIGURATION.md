@@ -110,8 +110,9 @@ switch:
     untagged_vlan: 1
 ```
 
-The `switch` block is optional; it enables wired-client observations only
-when `wired_clients` is configured. An optional `switch.mac` selects the
+The `switch` block is optional on a routed RB5009. It enables wired-client
+observations only when `wired_clients` is configured. An optional
+`switch.mac` selects the
 identity explicitly, using the same rules as `companion.mac`. A specific
 `switch.wired_clients.bridge` can disambiguate the LAN bridge; the native
 VLAN fallback must be explicitly chosen.
@@ -119,8 +120,8 @@ VLAN fallback must be explicitly chosen.
 All eight physical copper ports, including routed or unused ones, map by
 factory identity to slots 1–8. The physical SFP+ maps to inform slot 10
 (the controller may label the combined SFP/RJ45 position 9); the unused
-copper side of that combo reports no counters. The unique active main
-IPv4 default route's physical underlay is marked as uplink. Only fresh
+copper side of that combo reports no counters. By default, the unique active
+main IPv4 default route's physical underlay is marked as uplink. Only fresh
 physical counters, link and optical observations are sent. Names and
 bridge membership are revalidated on every poll. If discovery is
 ambiguous, partial, or changes during a run, no port measurements are
@@ -144,6 +145,44 @@ virtual gateway through the controller only after verifying the correct
 test identity and reviewing the impact to controller settings. StatFerry
 does not remove any controller device or change RouterOS configuration.
 Do not run both services with the same identity concurrently.
+
+### Explicit uplink for a Layer 2 switch
+
+This option is available in source builds that include it, not in v0.1.0.
+When the RB5009 is physically bridged behind a separate router, use
+`switch.uplink` instead of route-based uplink discovery. For example, with
+RouterOS and UniFi settings as above:
+
+```yaml
+mode: switch-only
+switch:
+  uplink: ether1
+  wired_clients:
+    untagged_vlan: 1
+```
+
+Use the real upstream-facing port's **factory** name (`ether1`–`ether8` or
+`sfp-sfpplus1`), even if it has been renamed. The physical port must be a
+direct, enabled member of a confirmed RouterOS bridge. That bridge scopes
+topology and wired-client evidence. If `switch.wired_clients.bridge` is
+set, it must match the uplink bridge. The optional `wired_clients` block
+can be left out without affecting uplink mapping.
+
+StatFerry still requires all nine unambiguous physical ports. A bridge with
+active bonded, VLAN, or other nonphysical members is not supported by this
+mapping. A management default route through the bridge or a VLAN on the
+bridge, or no IPv4 default route at all, does not affect the mapping.
+API-SSL reachability is still required. Statistics are measured on physical
+ports; client placement uses only evidence from downstream bridge members.
+StatFerry does not create a peer or assume which upstream device UniFi will
+render. A changed membership, renamed interface or incomplete snapshot
+withdraws port readings until the configured layout is verified again;
+restart StatFerry after intentionally changing the layout.
+
+Run `-doctor` with the candidate configuration before starting the service.
+Omit `switch.uplink` to retain route-based switch-only behavior. The setting
+does not change RouterOS, migrate adoption state, or establish compatibility
+with the controller built into a UniFi Cloud Gateway.
 
 See [ADR 0020](adr/0020-standalone-switch.md).
 

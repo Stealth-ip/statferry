@@ -250,6 +250,11 @@ func automaticRouterFixture(t *testing.T, missing *atomic.Bool) (string, []byte)
 
 func automaticRouterFixtureWithInventory(t *testing.T, missing *atomic.Bool, full bool) (string, []byte) {
 	t.Helper()
+	return mappingRouterFixture(t, missing, full, "", false, "")
+}
+
+func mappingRouterFixture(t *testing.T, missing *atomic.Bool, full bool, bridgedPort string, bridgedDefault bool, fault string) (string, []byte) {
+	t.Helper()
 	return routerTLSFixture(t, func(conn net.Conn) {
 		reader := bufio.NewReader(conn)
 		if !serveRouterSteps(t, conn, reader, measuredPollSteps("")[:1]) {
@@ -299,12 +304,46 @@ func automaticRouterFixtureWithInventory(t *testing.T, missing *atomic.Bool, ful
 				steps[2].replies = append(inventory, []string{"!done"})
 				steps = append(steps, routerStep{[]string{"/interface/ethernet/monitor", "=numbers=*1", "=once=", "=.proplist=name,status,rate,full-duplex,sfp-module-present,sfp-rx-power,sfp-tx-power,sfp-temperature,sfp-vendor-name"}, [][]string{{"!re", "=name=wan-test", "=status=link-ok", "=rate=1Gbps", "=full-duplex=true", "=sfp-module-present=true", "=sfp-rx-power=-21", "=sfp-tx-power=-6", "=sfp-temperature=42", "=sfp-vendor-name=Fixture"}, {"!done"}}})
 			}
+			if bridgedPort != "" {
+				if !missing.Load() {
+					rows := steps[3].replies[:1]
+					bridgeRow := []string{"!re", "=bridge=lan-test", "=interface=" + bridgedPort}
+					if fault == "disabled" {
+						bridgeRow = append(bridgeRow, "=disabled=true")
+					}
+					rows = append(rows, bridgeRow)
+					switch fault {
+					case "duplicate member":
+						rows = append(rows, []string{"!re", "=bridge=other-test", "=interface=" + bridgedPort})
+					case "logical member":
+						rows = append(rows, []string{"!re", "=bridge=lan-test", "=interface=bond-test"})
+					}
+					steps[3].replies = append(rows, []string{"!done"})
+				}
+				if fault == "duplicate factory port" {
+					rows := steps[2].replies[:len(steps[2].replies)-1]
+					steps[2].replies = append(rows, []string{"!re", "=.id=*99", "=name=ether1-copy", "=default-name=ether1", "=running=true"}, []string{"!done"})
+				}
+				steps[5].replies = append(steps[5].replies[:1],
+					[]string{"!re", "=bridge=lan-test", "=on-interface=" + bridgedPort, "=mac-address=02:00:00:00:00:25", "=dynamic=true"},
+					[]string{"!re", "=bridge=lan-test", "=on-interface=ether8", "=mac-address=02:00:00:00:00:26", "=dynamic=true"},
+					[]string{"!done"})
+				steps = append(steps,
+					routerStep{[]string{"/interface/ethernet/monitor", "=numbers=*B,*D,*E,*F,*10,*11,*12,*2,*1", "=once=", "=.proplist=name,status,rate,full-duplex,sfp-module-present,sfp-rx-power,sfp-tx-power,sfp-temperature,sfp-vendor-name"}, [][]string{{"!done"}}},
+					routerStep{[]string{"/interface/ethernet/poe/print", "=.proplist=.id,name,poe-out"}, [][]string{{"!done"}}},
+				)
+			}
 			extended := steps[2]
 			extended.request = []string{"/interface/ethernet/print", "=.proplist=.id,name,default-name,running,disabled,loop-protect-status"}
 			steps = append(steps, extended)
 			var routes [][]string
-			if !missing.Load() {
+			if bridgedDefault {
+				routes = [][]string{{"!re", "=dst-address=0.0.0.0/0", "=routing-table=main", "=active=true", "=immediate-gw=192.0.2.1%lan-test"}}
+			} else if bridgedPort == "" && !missing.Load() {
 				routes = [][]string{{"!re", "=dst-address=0.0.0.0/0", "=routing-table=main", "=active=true", "=immediate-gw=192.0.2.1%wan-test"}}
+			}
+			if bridgedPort != "" && request[0] == "/ip/route/print" {
+				t.Errorf("explicit L2 mapping queried routes despite available physical bridge data")
 			}
 			steps = append(steps, activeRoutesStep(routes))
 			i := slices.IndexFunc(steps, func(step routerStep) bool { return slices.Equal(step.request, request) })

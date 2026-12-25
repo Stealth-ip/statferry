@@ -29,7 +29,7 @@ func runSwitchOnly(ctx context.Context, settings config.Config, logger *slog.Log
 	if err != nil {
 		return err
 	}
-	mapping, err := discovery.DiscoverSwitchMapping(ctx, bridge)
+	mapping, err := discovery.DiscoverSwitchMapping(ctx, bridge, switched.Uplink)
 	if err != nil {
 		return err
 	}
@@ -47,7 +47,7 @@ func runSwitchOnly(ctx context.Context, settings config.Config, logger *slog.Log
 	var lan []config.Port
 	for _, port := range ports {
 		speeds = append(speeds, port.CounterSource)
-		if port.Slot != uplink {
+		if mapping.SwitchLANPort(port.Slot) {
 			lan = append(lan, config.Port{Slot: port.Slot, Role: "lan", CounterSource: port.CounterSource})
 		}
 		if port.Slot >= 2 && port.Slot <= 4 {
