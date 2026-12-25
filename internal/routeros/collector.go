@@ -274,8 +274,10 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 	var members map[string]int
 	var autoWAN map[string]bool
 	if c.autoMapping != nil {
-		routes = s.discoveryRoutes()
-		current, observed, ok := s.resolveAutoMapping(board, names, inventory, routes, c.autoMapping.bridgeOverride)
+		if c.autoMapping.switchUplink == "" {
+			routes = s.discoveryRoutes()
+		}
+		current, observed, ok := s.resolveMapping(board, names, inventory, routes, c.autoMapping.bridgeOverride, c.autoMapping.switchUplink)
 		if !ok || !c.autoMapping.same(current) || c.switchOnly && c.autoMapping.switchSlots != current.switchSlots || ctx.Err() != nil ||
 			c.companion != nil && current.ValidateCompanion(c.companion.ports) != nil {
 			// Keep the existing identities and independent resource data,
@@ -322,6 +324,14 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 		// Run optional queries last. Failure clears client evidence for this poll
 		// while preserving the regular measurements and polling status.
 		sample.WiredClients = s.wiredClients(c.wiredClients, inventory, physicalClientPorts, bridgeMAC)
+		if c.switchOnly && c.autoMapping.switchUplink != "" {
+			// In L2 mode, only bridge evidence on confirmed downstream
+			// ports can place a client. The uplink may learn upstream hosts.
+			uplink := c.autoMapping.switchSlots[c.autoMapping.switchUplinkSlot()-1]
+			sample.WiredClients = slices.DeleteFunc(sample.WiredClients, func(client telemetry.WiredClient) bool {
+				return client.Interface == uplink || members[client.Interface] != 1
+			})
+		}
 		if conn.failed {
 			// The session cannot carry more queries. The deferred cleanup closes it.
 			return sample, parent.Err()
@@ -418,7 +428,7 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 		companion.members = members
 		for i := range companion.slots {
 			name := c.autoMapping.switchSlots[i]
-			if !autoWAN[name] {
+			if !autoWAN[name] && c.autoMapping.SwitchLANPort(i+1) {
 				companion.slots[i] = name
 			}
 		}

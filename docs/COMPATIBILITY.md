@@ -23,6 +23,11 @@ version matching a major version will work.
   Native arm64 runtime is not verified for this release.
   See [v0.1.0 release notes](RELEASE_NOTES.md#v010).
 
+- The post-v0.1.0 explicit L2 uplink is verified with loopback TLS RouterOS
+  and encrypted inform fixtures, including copper/SFP and no-default-route
+  configurations. Topology rendering on a real bridged RB5009 and a Cloud
+  Gateway's bundled controller has not been verified.
+
 - The published RC1 candidate passed clean adoption, upgrade and reconnect on
   Linux amd64 with RouterOS CHR 7.24.7, UniFi OS Server 6.0.24 and UniFi Network
   11.1.61 (build 38169). Both gateway and companion kept their identities and

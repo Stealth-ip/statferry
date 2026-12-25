@@ -10,7 +10,8 @@ import (
 )
 
 func (c *Collector) routedLAN(resolved *[8]string, physical map[string]bool, names map[string]int, routes []activeRoute) map[string]bool {
-	if (c.companion == nil && !c.switchOnly) || len(physical) == 0 {
+	if (c.companion == nil && !c.switchOnly) || len(physical) == 0 ||
+		(c.switchOnly && c.autoMapping.switchUplink != "") {
 		return nil
 	}
 	var slots [10]string

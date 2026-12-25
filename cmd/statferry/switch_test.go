@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +29,11 @@ func TestSwitchOnlyConfig(t *testing.T) {
 	}{
 		{"mode: switch-only\n", true},
 		{"mode: switch-only\nswitch: {wired_clients: {untagged_vlan: 1}}\n", true},
+		{"mode: switch-only\nswitch: {uplink: ether1}\n", true},
+		{"mode: switch-only\nswitch: {uplink: sfp-sfpplus1}\n", true},
+		{"mode: switch-only\nswitch: {uplink: bridge1}\n", false},
+		{"mode: switch-only\nswitch: {uplink: ether9}\n", false},
+		{"switch: {uplink: ether1}\n", false},
 		{"mode: switch-only\ncompanion: {}\n", false},
 		{"mode: switch-only\nreport_wan_lease: true\n", false},
 		{"mode: switch-only\nports: [{slot: 5, role: wan, counter_source: wan-test}]\n", false},
@@ -46,10 +52,28 @@ func TestSwitchOnlyConfig(t *testing.T) {
 }
 
 func TestSwitchOnlyMeasuredSingleIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, uplink, bridgedPort string
+		bridgedDefault            bool
+		slot                      int
+	}{
+		{"routed", "", "", false, 10},
+		{"bridged SFP with management default", "sfp-sfpplus1", "wan-test", true, 10},
+		{"bridged copper without default", "ether1", "ether1", false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			checkSwitchOnlyMeasured(t, tc.uplink, tc.bridgedPort, tc.bridgedDefault, tc.slot)
+		})
+	}
+}
+
+func checkSwitchOnlyMeasured(t *testing.T, uplink, bridgedPort string, bridgedDefault bool, slot int) {
+	t.Helper()
 	const key = "0123456789abcdef0123456789abcdef"
 	dir, fixture := configFixture(t)
 	var missing atomic.Bool
-	router, ca := automaticRouterFixtureWithInventory(t, &missing, true)
+	router, ca := mappingRouterFixture(t, &missing, true, bridgedPort, bridgedDefault, "")
 	writeFixture(t, dir, "ca.pem", ca)
 	msgs := make(chan map[string]any, 32)
 	controller := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +103,10 @@ func TestSwitchOnlyMeasuredSingleIdentity(t *testing.T) {
 	cfg := strings.Replace(withoutPortMappings(fixture), privateMarker+".example:8729", router, 1)
 	cfg = strings.Replace(cfg, "http://192.0.2.10:8080/inform", url, 1)
 	cfg = strings.Replace(cfg, "unifi:\n", "unifi:\n  inform_interval: 5s\n", 1)
-	cfg += "mode: switch-only\nswitch: {wired_clients: {untagged_vlan: 1}}\npolling: {interval: 1s, timeout: 500ms}\n"
+	cfg += "mode: switch-only\nswitch:\n  wired_clients: {untagged_vlan: 1}\npolling: {interval: 1s, timeout: 500ms}\n"
+	if uplink != "" {
+		cfg = strings.Replace(cfg, "switch:\n", "switch:\n  uplink: "+uplink+"\n", 1)
+	}
 	state, err := identity.OpenCompanion(filepath.Join(dir, "state"), url)
 	if err != nil {
 		t.Fatal(err)
@@ -127,8 +154,15 @@ func TestSwitchOnlyMeasuredSingleIdentity(t *testing.T) {
 				if has != measured {
 					continue
 				}
-				if sfp["media"] != "SFP+" || sfp["is_uplink"] != true {
+				if sfp["media"] != "SFP+" {
 					t.Fatal("unexpected SFP slot")
+				}
+				if source, ok := m["uplink"]; measured && source != fmt.Sprintf("eth%d", slot-1) || !measured && ok {
+					t.Fatalf("unexpected live uplink field: %v", source)
+				}
+				ifTable := m["if_table"].([]any)
+				if measured && (len(ifTable) != 1 || ifTable[0].(map[string]any)["name"] != m["uplink"]) || !measured && len(ifTable) != 0 {
+					t.Fatalf("unexpected uplink interface table: %v", ifTable)
 				}
 				copperCombo := rows[8].(map[string]any)
 				if _, has := copperCombo["tx_bytes"]; has {
@@ -136,6 +170,9 @@ func TestSwitchOnlyMeasuredSingleIdentity(t *testing.T) {
 				}
 				for i, row := range rows {
 					port := row.(map[string]any)
+					if port["is_uplink"] != (i+1 == slot) {
+						t.Fatalf("slot %d has wrong uplink flag", i+1)
+					}
 					if i == 8 {
 						continue
 					}
@@ -153,6 +190,13 @@ func TestSwitchOnlyMeasuredSingleIdentity(t *testing.T) {
 					if clients := rows[1].(map[string]any)["mac_table"].([]any); len(clients) != 1 {
 						t.Fatal("missing observed bridge host")
 					}
+					if uplink != "" {
+						for _, i := range []int{slot - 1, 7} {
+							if clients := rows[i].(map[string]any)["mac_table"].([]any); len(clients) != 0 {
+								t.Fatalf("slot %d published a client outside downstream membership", i+1)
+							}
+						}
+					}
 				} else if _, has := sfp["sfp_rxpower"]; has {
 					t.Fatal("stale optics")
 				}
@@ -165,6 +209,59 @@ func TestSwitchOnlyMeasuredSingleIdentity(t *testing.T) {
 	await(true)
 	missing.Store(true)
 	await(false)
+	if uplink != "" {
+		missing.Store(false)
+		await(true)
+	}
+}
+
+func TestExplicitSwitchOnlyDoctor(t *testing.T) {
+	for _, tc := range []struct {
+		name, uplink, bridge, fault string
+		ok                          bool
+	}{
+		{"valid", "ether1", "lan-test", "", true},
+		{"non-member", "ether3", "", "", false},
+		{"wrong bridge", "ether1", "other-test", "", false},
+		{"disabled member", "ether1", "", "disabled", false},
+		{"duplicate member", "ether1", "", "duplicate member", false},
+		{"logical member", "ether1", "", "logical member", false},
+		{"duplicate physical port", "ether1", "", "duplicate factory port", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, fixture := configFixture(t)
+			var missing atomic.Bool
+			router, ca := mappingRouterFixture(t, &missing, true, "ether1", false, tc.fault)
+			writeFixture(t, dir, "ca.pem", ca)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				t.Error("doctor sent an inform")
+			}))
+			defer server.Close()
+			cfg := strings.Replace(withoutPortMappings(fixture), privateMarker+".example:8729", router, 1)
+			cfg = strings.Replace(cfg, "http://192.0.2.10:8080/inform", server.URL+"/inform", 1)
+			cfg += fmt.Sprintf("mode: switch-only\nswitch:\n  uplink: %s\n  wired_clients: {bridge: %q}\n", tc.uplink, tc.bridge)
+			path := writeFixture(t, dir, "switch.yaml", []byte(cfg))
+			var stdout, stderr bytes.Buffer
+			code := run(t.Context(), []string{"-config", path, "-doctor"}, &stdout, &stderr)
+			want := "FAIL switch.uplink requires"
+			if tc.ok {
+				want = "PASS Standalone Flex counters: 9/9"
+			}
+			if (code == 0) != tc.ok || !strings.Contains(stdout.String(), want) || stderr.Len() != 0 {
+				t.Fatalf("unexpected doctor exit %d: %s %s", code, stdout.String(), stderr.String())
+			}
+			if !tc.ok {
+				stdout.Reset()
+				stderr.Reset()
+				if code := run(t.Context(), []string{"-config", path}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "switch.uplink requires") {
+					t.Fatalf("runtime accepted an invalid L2 mapping: %d %s", code, stderr.String())
+				}
+			}
+			if files, err := os.ReadDir(filepath.Join(dir, "state")); err != nil || len(files) != 0 {
+				t.Fatal("preflight or rejected startup wrote identity")
+			}
+		})
+	}
 }
 
 func TestSwitchOnlyRejectsGatewayState(t *testing.T) {

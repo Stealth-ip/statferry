@@ -24,6 +24,8 @@ type AutoMapping struct {
 	wanPath                 map[string]bool
 	physicalClaims          map[string]string
 	switchSlots             [10]string
+	switchUplink            string
+	switchMembers           [10]bool
 }
 
 // Ports returns the conventional gateway slots, not a controller port change.
@@ -42,7 +44,7 @@ func (m AutoMapping) Bridge() string { return m.bridge }
 // Flex positions 9 (copper combo) and 10 (SFP) are alternatives, not two links.
 func (m AutoMapping) SwitchLayout() ([]config.LANPort, int, error) {
 	var ports []config.LANPort
-	uplink := physicalSwitchSlot(m.wanFactory)
+	uplink := m.switchUplinkSlot()
 	for i, source := range m.switchSlots {
 		if i == 8 {
 			continue
@@ -55,7 +57,23 @@ func (m AutoMapping) SwitchLayout() ([]config.LANPort, int, error) {
 	return ports, uplink, nil
 }
 
-var errSwitchMapping = errors.New("switch-only requires all nine unambiguous RB5009 physical ports and a supported WAN underlay")
+var errSwitchMapping = errors.New("switch-only requires all nine unambiguous RB5009 physical ports and a supported uplink")
+var errExplicitSwitchMapping = errors.New("switch.uplink requires an identified RB5009 with all nine unambiguous physical ports and a direct, enabled uplink in a confirmed bridge")
+
+func (m AutoMapping) switchUplinkSlot() int {
+	if m.switchUplink != "" {
+		return physicalSwitchSlot(m.switchUplink)
+	}
+	return physicalSwitchSlot(m.wanFactory)
+}
+
+// SwitchLANPort reports ports eligible for LAN topology observations, not
+// whether a port is currently connected. Explicit L2 mode scopes them to the
+// verified uplink bridge; the routed variant retains its existing behavior.
+func (m AutoMapping) SwitchLANPort(slot int) bool {
+	return slot >= 1 && slot <= len(m.switchSlots) && m.switchSlots[slot-1] != "" &&
+		slot != m.switchUplinkSlot() && (m.switchUplink == "" || m.switchMembers[slot-1])
+}
 
 func physicalSwitchSlot(factory string) int {
 	if rb5009CopperPort(factory) {
@@ -88,8 +106,8 @@ func switchPhysicalSlots(ports []PhysicalPort, names map[string]int) [10]string 
 	return slots
 }
 
-func (c *Collector) DiscoverSwitchMapping(ctx context.Context, bridge string) (AutoMapping, error) {
-	m, err := c.DiscoverAutoMapping(ctx, bridge)
+func (c *Collector) DiscoverSwitchMapping(ctx context.Context, bridge, uplink string) (AutoMapping, error) {
+	m, err := c.discoverMapping(ctx, bridge, uplink)
 	if err != nil {
 		return AutoMapping{}, err
 	}
@@ -110,6 +128,14 @@ func (c *Collector) ObserveAutoMapping(mapping AutoMapping) {
 // DiscoverAutoMapping reads a bounded, authenticated snapshot before inform
 // starts. Discovery is only used for configurations without a gateway map.
 func (c *Collector) DiscoverAutoMapping(parent context.Context, bridgeOverride string) (AutoMapping, error) {
+	return c.discoverMapping(parent, bridgeOverride, "")
+}
+
+func (c *Collector) discoverMapping(parent context.Context, bridgeOverride, uplink string) (AutoMapping, error) {
+	mappingErr := errAutoMapping
+	if uplink != "" {
+		mappingErr = errExplicitSwitchMapping
+	}
 	ctx, cancel := context.WithTimeout(parent, c.polling.Timeout)
 	defer cancel()
 	s, closeSession, err := c.openSession(ctx)
@@ -119,27 +145,91 @@ func (c *Collector) DiscoverAutoMapping(parent context.Context, bridgeOverride s
 	defer closeSession()
 	_, board, err := s.readResources(true, true)
 	if err != nil || !rb5009(board) {
-		return AutoMapping{}, errAutoMapping
+		return AutoMapping{}, mappingErr
 	}
 	_, names, err := s.readInterfaces(true)
 	if err != nil {
-		return AutoMapping{}, errAutoMapping
+		return AutoMapping{}, mappingErr
 	}
 	inventory, err := s.discoveryEthernetInventory(ethernetInventoryProjection)
 	if err != nil {
-		return AutoMapping{}, errAutoMapping
+		return AutoMapping{}, mappingErr
 	}
-	routes := s.discoveryRoutes()
-	mapping, _, ok := s.resolveAutoMapping(board, names, inventory, routes, bridgeOverride)
+	var routes []activeRoute
+	if uplink == "" {
+		routes = s.discoveryRoutes()
+	}
+	mapping, _, ok := s.resolveMapping(board, names, inventory, routes, bridgeOverride, uplink)
 	if !ok || ctx.Err() != nil {
-		return AutoMapping{}, errAutoMapping
+		return AutoMapping{}, mappingErr
 	}
 	return mapping, nil
 }
 
 func (m AutoMapping) same(other AutoMapping) bool {
 	return m.wan == other.wan && m.bridge == other.bridge && m.wanFactory == other.wanFactory &&
-		maps.Equal(m.wanPath, other.wanPath)
+		maps.Equal(m.wanPath, other.wanPath) && m.switchUplink == other.switchUplink && m.switchMembers == other.switchMembers
+}
+
+func (s session) resolveMapping(board string, names map[string]int, ports []PhysicalPort, routes []activeRoute, bridge, uplink string) (AutoMapping, map[string]int, bool) {
+	if uplink == "" {
+		return s.resolveAutoMapping(board, names, ports, routes, bridge)
+	}
+	return s.resolveBridgedSwitchMapping(board, names, ports, bridge, uplink)
+}
+
+// Resolve an explicit L2 uplink by factory identity, not a configured label
+// or a management route. Its membership determines the single monitored
+// bridge. Missing, duplicate or logical members cannot establish this map.
+func (s session) resolveBridgedSwitchMapping(board string, names map[string]int, ports []PhysicalPort, override, uplink string) (AutoMapping, map[string]int, bool) {
+	if !rb5009(board) {
+		return AutoMapping{}, nil, false
+	}
+	m := AutoMapping{bridgeOverride: override, switchUplink: uplink, switchSlots: switchPhysicalSlots(ports, names)}
+	if _, _, err := m.SwitchLayout(); err != nil {
+		return AutoMapping{}, nil, false
+	}
+	members, ok := s.discoveryMembership()
+	if !ok {
+		return AutoMapping{}, nil, false
+	}
+	uplinkRows := members[m.switchSlots[m.switchUplinkSlot()-1]]
+	if len(uplinkRows) != 1 || !uplinkRows[0].enabled {
+		return AutoMapping{}, nil, false
+	}
+	m.bridge = uplinkRows[0].bridge
+	if (override != "" && m.bridge != override) || names[m.bridge] != 1 {
+		return AutoMapping{}, nil, false
+	}
+	for _, port := range ports {
+		if port.Name == m.bridge {
+			return AutoMapping{}, nil, false
+		}
+	}
+	slots := make(map[string]int, len(m.switchSlots))
+	for i, name := range m.switchSlots {
+		if name != "" {
+			slots[name] = i
+		}
+	}
+	counts := make(map[string]int)
+	for name, rows := range members {
+		for _, row := range rows {
+			if row.bridge != m.bridge || !row.enabled {
+				continue
+			}
+			i, physical := slots[name]
+			if !physical || len(rows) != 1 {
+				return AutoMapping{}, nil, false
+			}
+			m.switchMembers[i] = true
+			counts[name] = 1
+		}
+	}
+	if !s.confirmDiscoveryBridge(m.bridge) {
+		return AutoMapping{}, nil, false
+	}
+	return m, counts, true
 }
 
 // The active route table must be a complete, well-formed response; unlike

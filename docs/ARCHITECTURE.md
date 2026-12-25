@@ -21,7 +21,8 @@ Lab UniFi Network <---- inform --- | UXG-Fiber inform adapter                 |
 The container keeps gateway adoption state on a mounted volume and optional
 Flex adoption state on a separate volume. In opt-in switch-only mode, only
 a Flex identity uses the configured state volume; no gateway adapter runs.
-See [ADR 0020](adr/0020-standalone-switch.md). Each deployment requires
+See [ADR 0020](adr/0020-standalone-switch.md) and
+[ADR 0021](adr/0021-explicit-bridged-switch-uplink.md). Each deployment requires
 one bridge container and uses the existing RouterOS device and UniFi Network
 controller. The bridge requires no separate database.
 
