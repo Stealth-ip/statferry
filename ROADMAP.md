@@ -56,10 +56,12 @@ stage has a separate review and does not change a production deployment.
    acquisition, and doctor diagnostics. Verified TLS, GET-only and bounded
    inventory; minimum audit privileges checked against upstream APIs.
    Real node/ACL verification remains in stage 6. See [preflight](docs/PROXMOX.md).
-5. **Proxmox switch projection.** Assign 47 stable guest NIC slots plus
-   copper uplink 48 on a USL48 profile. Test stopped guests, multiple NICs,
-   MAC changes, conflicts, migration and overflow without renumbering.
-   Do not publish traffic, IP or link observations without evidence.
+5. **Proxmox switch projection (implemented, synthetic verification).**
+   Allocate 47 stable guest NIC slots plus copper uplink 48 on USL48,
+   bind state to the selected node/source, and withdraw stale inventory.
+   Tested stopped guests, multiple NICs, MAC changes, conflicts,
+   migration and overflow without renumbering. PVE-only data labels
+   inventory ports; active client rows require independent evidence.
 6. **Isolated controller acceptance.** Verify adoption, restart, reordered
    inventory, VLANs, start/stop, migration and outage recovery. Confirm
    both parent and child port numbers and no duplicate clients. Then

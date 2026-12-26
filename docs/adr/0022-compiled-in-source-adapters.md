@@ -3,8 +3,10 @@
 **Status** — Accepted design, staged implementation. Legacy compatibility
 coverage, the built-in RouterOS registry, built-in model profiles and
 opt-in configuration are implemented. Proxmox read-only inventory and
-doctor are implemented with synthetic verification; the USL48 projection
-and real node/ACL acceptance are still pending.
+doctor and the USL48 inventory-only projection are implemented with
+synthetic verification and a scoped, real-node read-only preflight and
+isolated-controller online display. Broader ACL, port-label and real
+downstream attachment acceptance remains pending.
 
 ## Context
 
@@ -95,7 +97,11 @@ change as a new guest NIC. Never invent link state, IP addresses or rates.
 For migrations, withdraw the old active location before publishing a
 confirmed new one; suppress conflicting duplicate MACs. Exceeding 47 guest
 NICs produces an explicit diagnostic without renumbering; multi-switch
-overflow is a later change.
+overflow is a later change. The current PVE-only adapter supplies
+configuration and process state, not independent attachment evidence;
+thus the projection labels guest ports and withdraws active MAC tables
+instead of inventing live clients. The optional explicit parent hint
+is one-sided and measured reciprocal topology is not claimed.
 
 ## Security and alternatives
 

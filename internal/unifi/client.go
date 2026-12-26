@@ -17,6 +17,8 @@ import (
 
 	"statferry/internal/config"
 	"statferry/internal/identity"
+	"statferry/internal/profile"
+	"statferry/internal/projection"
 	"statferry/internal/telemetry"
 )
 
@@ -42,6 +44,8 @@ type Client struct {
 	started                time.Time
 	snapshot               func(time.Time) telemetry.Snapshot
 	portSpeedTrace         *portSpeedTrace
+	pveSnapshot            func(time.Time) projection.PVESnapshot
+	pveUplink              *config.PVEUplink
 }
 
 func New(state *identity.Store, ports []config.Port) *Client {
@@ -185,6 +189,8 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 			ports = c.virtualWANLayout(wanSlot)
 		}
 		payload, err = buildGatewayPayload(record, key, ports, c.started, now, snapshot, peerMAC, virtualWAN, canReassign)
+	} else if record.Model == profile.Switch48G2 && c.pveSnapshot != nil {
+		payload, err = buildPVEPayload(record, key, now, c.pveSnapshot(now), c.pveUplink)
 	} else {
 		// Registered metadata alone does not enable a live renderer.
 		return errEncode

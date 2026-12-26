@@ -52,10 +52,13 @@ identity, virtual firmware metadata and port geometry. The existing
 RouterOS renderers still apply their existing projection rules. The
 USL48 profile has 52 positions: 47 guest NIC slots, copper uplink 48
 and four unassigned SFP slots. Profile metadata is not link or client
-evidence. USL48 has no live renderer yet. The versioned Proxmox source exposes
-a typed, read-only inventory capability for doctor only. The PVE
-adapter is independent of UniFi metadata and legacy telemetry.Sample;
-configuration and running-state evidence never imply live connectivity.
+evidence. The USL48 projection consumes typed Proxmox inventory, assigning
+node-bound, append-only NIC slots and rendering configured guest labels.
+The PVE adapter is independent of UniFi metadata and legacy
+telemetry.Sample; configuration and running-state evidence never imply
+live connectivity. No active client rows are emitted by this PVE-only
+path. The existing inform session is reused; the optional configured
+parent hint is not a measured or reciprocal link.
 See [Proxmox preflight](PROXMOX.md) for the bounded API and ACL scope.
 
 Unversioned configurations keep their v1 adoption state. The [opt-in

@@ -201,3 +201,25 @@ func TestInventoryEmptyAndTLSMismatch(t *testing.T) {
 		t.Fatalf("hostname mismatch: %v", err)
 	}
 }
+
+func TestOptionalProxmoxNodeUptime(t *testing.T) {
+	for _, tc := range []struct {
+		raw   string
+		want  uint64
+		valid bool
+	}{
+		{"86421", 86421, true},
+		{"0", 0, true},
+		{"", 0, false},
+		{"null", 0, false},
+		{"-1", 0, false},
+		{"1.25", 0, false},
+		{`"20"`, 0, false},
+		{"9007199254740992", 0, false},
+	} {
+		got := parseNodeUptime([]byte(tc.raw))
+		if (got != nil) != tc.valid || (got != nil && *got != tc.want) {
+			t.Errorf("parseNodeUptime(%q) = %v, wanted %d (present=%v)", tc.raw, got, tc.want, tc.valid)
+		}
+	}
+}

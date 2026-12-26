@@ -15,11 +15,11 @@ are rejected. Source and projection IDs are stable operator labels of
 1–63 lowercase letters, numbers or hyphens, without leading or trailing
 hyphens. They must not contain credentials or private identifiers.
 
-| Source | Profile | Stage 3 behavior |
+| Source | Profile | Current behavior |
 | --- | --- | --- |
 | `routeros` | `UXGA6AA` | RB5009 automatic mapping, a single Gateway Fiber |
 | `routeros` | `USWED37` | RB5009 switch-only mode, a single Flex 2.5G 8 PoE |
-| `proxmox` | `USL48` | Offline `-check`, read-only `-doctor` with [PVE settings](PROXMOX.md); no informs or adoption |
+| `proxmox` | `USL48` | Experimental configuration-only guest-port projection with [PVE settings](PROXMOX.md); no active client/rate/link metrics |
 
 Example for a new isolated RB5009 switch-only projection:
 
@@ -64,16 +64,19 @@ projection:
 ```
 
 The USL48 layout reserves copper port 48 for the uplink, uses copper
-ports 1–47 as future guest NIC slots, and leaves SFP ports 49–52
+ports 1–47 as stable guest NIC slots, and leaves SFP ports 49–52
 unassigned. This configuration does not enable Proxmox access or create
 a virtual device. This minimal shape remains offline-only; add the
-[read-only Proxmox settings](PROXMOX.md) for `-doctor`. Startup stays
-disabled until the projection is implemented.
+[read-only Proxmox settings](PROXMOX.md) for `-doctor` and experimental
+isolated startup. The adopted device labels guest NIC slots without
+asserting live client attachment.
 
 Give each projection a separate, initially empty, owner-controlled state
 directory. On first RouterOS startup, its protected v2 adoption state
 binds the exact `inform_url`, model, source kind, source ID and
-projection ID. Restarting with a different binding or with legacy state
+projection ID. A Proxmox projection is additionally bound to its node,
+cluster setting and API origin, with a protected append-only slot layout.
+Restarting with a different binding or with legacy state
 fails without replacing the record. `-check` and `-doctor` read an
 existing v2 binding but do not create an identity. To roll back to an
 unversioned deployment, use its original YAML and original v1 volume.

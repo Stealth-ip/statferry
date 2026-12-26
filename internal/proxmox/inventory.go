@@ -57,9 +57,20 @@ type Inventory struct {
 	Node       string
 	ObservedAt time.Time
 	Guests     []Guest
+	// NodeUptimeSeconds is optional telemetry from the selected node status.
+	NodeUptimeSeconds *uint64
 	// API lists are filtered by caller VM.Audit privileges. Even a successful
 	// poll cannot establish all guests on the node unless ACLs are known.
 	VisibleOnly bool
+}
+
+// Optional data must not fail the inventory poll or turn unknown into zero.
+func parseNodeUptime(raw json.RawMessage) *uint64 {
+	var uptime *uint64
+	if json.Unmarshal(raw, &uptime) != nil || uptime == nil || *uptime > (1<<53)-1 {
+		return nil
+	}
+	return uptime
 }
 
 type apiBool bool
@@ -128,7 +139,8 @@ func (a *Adapter) Poll(parent context.Context) (Inventory, error) {
 		}
 	}
 	var nodeStatus struct {
-		PVEVersion string `json:"pveversion"`
+		PVEVersion string          `json:"pveversion"`
+		Uptime     json.RawMessage `json:"uptime"`
 	}
 	if err := a.get(ctx, nodePath+"/status", false, &nodeStatus); err != nil {
 		return Inventory{}, err
@@ -210,7 +222,7 @@ func (a *Adapter) Poll(parent context.Context) (Inventory, error) {
 		return Inventory{}, err
 	}
 	slices.SortFunc(guests, func(a, b Guest) int { return a.VMID - b.VMID })
-	return Inventory{SourceID: a.sourceID, Node: a.settings.Node, ObservedAt: time.Now(), Guests: guests, VisibleOnly: true}, nil
+	return Inventory{SourceID: a.sourceID, Node: a.settings.Node, ObservedAt: time.Now(), Guests: guests, NodeUptimeSeconds: parseNodeUptime(nodeStatus.Uptime), VisibleOnly: true}, nil
 }
 
 func (k NICKey) String() string {

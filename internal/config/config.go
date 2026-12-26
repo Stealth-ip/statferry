@@ -150,7 +150,7 @@ func (c Config) validateWithDirectoryCheck(directoryCheck func(string) bool) err
 		if err := c.validateProjectionMount(directoryCheck); err != nil {
 			return err
 		}
-		if c.Projection.OfflineOnly() {
+		if c.Projection.IsProxmox() {
 			if c.Proxmox != nil {
 				return c.Proxmox.Validate(c.Polling)
 			}

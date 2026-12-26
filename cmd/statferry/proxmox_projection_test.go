@@ -1,0 +1,275 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	wire "github.com/jamesbraid/unifi-emu/inform"
+)
+
+func TestProxmoxProjectionAdoptionOutageAndRestart(t *testing.T) {
+	t.Parallel()
+	const sessionKey = "0123456789abcdef0123456789abcdef"
+	var phase atomic.Int32
+	pve := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.Header.Get("Authorization") != "PVEAPIToken=lab@pve!audit=12345678-1234-1234-1234-123456789abc" {
+			t.Error("unexpected request")
+			w.WriteHeader(403)
+			return
+		}
+		current := phase.Load()
+		if current == 3 {
+			w.WriteHeader(403)
+			fmt.Fprint(w, privateMarker)
+			return
+		}
+		var body string
+		switch r.URL.RequestURI() {
+		case "/api2/json/version":
+			body = `{"version":"9.3.1"}`
+		case "/api2/json/nodes/lab-node/status":
+			body = `{"pveversion":"pve-manager/9.3.1/example","uptime":86421}`
+		case "/api2/json/nodes/lab-node/qemu":
+			switch current {
+			case 1:
+				body = `[{"vmid":100,"status":"stopped"}]`
+			case 2:
+				body = `[{"vmid":102,"status":"running"}]`
+			default:
+				body = `[{"vmid":100,"status":"running"}]`
+			}
+		case "/api2/json/nodes/lab-node/lxc":
+			body = `[{"vmid":101,"status":"stopped"}]`
+		case "/api2/json/nodes/lab-node/qemu/100/status/current":
+			if current == 1 {
+				body = `{"vmid":100,"status":"stopped"}`
+			} else {
+				body = `{"vmid":100,"status":"running","qmpstatus":"running"}`
+			}
+		case "/api2/json/nodes/lab-node/qemu/100/config?current=1":
+			body = `{"net0":"virtio=02:00:00:00:00:01,bridge=vmbr0","net2":"virtio=02:00:00:00:00:02,bridge=vmbr0,tag=40"}`
+		case "/api2/json/nodes/lab-node/qemu/102/status/current":
+			body = `{"vmid":102,"status":"running","qmpstatus":"running"}`
+		case "/api2/json/nodes/lab-node/qemu/102/config?current=1":
+			body = `{"net0":"virtio=02:00:00:00:00:01,bridge=vmbr0"}`
+		case "/api2/json/nodes/lab-node/lxc/101/status/current":
+			body = `{"vmid":101,"status":"stopped"}`
+		case "/api2/json/nodes/lab-node/lxc/101/config?current=1":
+			body = `{"net0":"name=eth0,hwaddr=02:00:00:00:00:03,bridge=vmbr0,ip=192.0.2.44/24,type=veth"}`
+		default:
+			t.Errorf("unexpected PVE endpoint %s", r.URL.RequestURI())
+			w.WriteHeader(500)
+			return
+		}
+		fmt.Fprintf(w, `{"data":%s}`, body)
+	}))
+	defer pve.Close()
+	var adoptions atomic.Int32
+	messages := make(chan map[string]any, 32)
+	var controllerURL atomic.Value
+	controller := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/inform" {
+			t.Error("unexpected controller request")
+			w.WriteHeader(500)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil || len(body) < 14 {
+			t.Error("invalid frame")
+			return
+		}
+		packet, err := wire.Decode(body, sessionKey)
+		if err != nil {
+			packet, err = wire.Decode(body, wire.DefaultKey)
+		}
+		if err != nil {
+			t.Error("could not decode inform")
+			w.WriteHeader(500)
+			return
+		}
+		var info map[string]any
+		if json.Unmarshal(packet.Payload, &info) != nil {
+			t.Error("invalid inform")
+			w.WriteHeader(500)
+			return
+		}
+		if info["model"] != "USL48" || info["version"] != "7.5.15.17146" || info["hostname"] != "lab-node" {
+			t.Error("unexpected profile metadata")
+		}
+		if info["default"] == true {
+			adoptions.Add(1)
+			reply := wire.Packet{MAC: [6]byte(body[8:14]), Payload: []byte(fmt.Sprintf(`{"_type":"cmd","cmd":"set-adopt","key":%q,"uri":%q}`, sessionKey, controllerURL.Load().(string)))}
+			data, err := reply.Encode(wire.DefaultKey)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			w.Write(data)
+			return
+		}
+		select {
+		case messages <- info:
+		default:
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer controller.Close()
+	controllerURL.Store(controller.URL + "/inform")
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state")
+	if err := os.Mkdir(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ca := writeFixture(t, dir, "ca", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pve.Certificate().Raw}))
+	id := writeFixture(t, dir, "id", []byte("lab@pve!audit"))
+	secret := writeFixture(t, dir, "secret", []byte("12345678-1234-1234-1234-123456789abc"))
+	cfg := fmt.Sprintf(`version: 2
+source:
+  id: lab-source
+  kind: proxmox
+  proxmox:
+    endpoint: %s
+    ca_file: %s
+    token_id_file: %s
+    token_secret_file: %s
+    node: lab-node
+    bridges: [vmbr0]
+projection:
+  id: lab-node
+  profile: USL48
+  inform_url: %s
+  state_dir: %s
+  inform_interval: 5s
+  uplink: {parent_mac: '02:00:00:00:00:ff', parent_port: 2}
+polling: {interval: 1s, timeout: 500ms}
+`, pve.URL, ca, id, secret, controllerURL.Load().(string), state)
+	path := writeFixture(t, dir, "config.yaml", []byte(cfg))
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	start := func() func() string {
+		runCtx, stop := context.WithCancel(ctx)
+		var out, log bytes.Buffer
+		done := make(chan int, 1)
+		go func() { done <- run(runCtx, []string{"-config", path}, &out, &log) }()
+		var stopped bool
+		end := func() string {
+			if !stopped {
+				stop()
+				if code := <-done; code != 0 {
+					t.Errorf("service exit %d: %s", code, log.String())
+				}
+				stopped = true
+			}
+			return log.String()
+		}
+		t.Cleanup(func() { end() })
+		return end
+	}
+	end := start()
+	var mac any
+	await := func(want map[int]string, hint bool) {
+		t.Helper()
+		for {
+			select {
+			case msg := <-messages:
+				rows, ok := msg["port_table"].([]any)
+				if !ok || len(rows) != 52 {
+					t.Fatal("missing 52-port geometry")
+				}
+				for _, r := range rows {
+					row := r.(map[string]any)
+					idx := int(row["port_idx"].(float64))
+					if row["is_uplink"] != (idx == 48) || len(row["mac_table"].([]any)) != 0 {
+						t.Fatal("invented active client or wrong uplink")
+					}
+					if row["up"] == true {
+						t.Fatal("invented link-up")
+					}
+					for _, field := range []string{"speed", "rx_bytes", "tx_bytes", "ip", "rx_bytes-r", "tx_bytes-r"} {
+						if _, ok := row[field]; ok {
+							t.Fatalf("invented %s", field)
+						}
+					}
+				}
+				if _, ok := msg["ip"]; ok {
+					t.Fatal("invented management IP")
+				}
+				match := true
+				for slot, label := range want {
+					if rows[slot-1].(map[string]any)["name"] != label {
+						match = false
+					}
+				}
+				if !match {
+					continue
+				}
+				lldp := msg["lldp_table"].([]any)
+				if (len(lldp) > 0) != hint {
+					continue
+				}
+				if v, ok := msg["uptime"]; hint && (!ok || v != float64(86421)) || !hint && ok {
+					t.Fatalf("incorrect fresh/stale node uptime: %v", v)
+				}
+				if hint {
+					link := lldp[0].(map[string]any)
+					if link["local_port_idx"] != float64(48) || link["chassis_id"] != "02:00:00:00:00:ff" || link["port_id"] != "eth1" {
+						t.Fatal("wrong logical parent hint")
+					}
+				}
+				if mac == nil {
+					mac = msg["mac"]
+				} else if mac != msg["mac"] {
+					t.Fatal("identity changed")
+				}
+				return
+			case <-ctx.Done():
+				t.Fatal("inform timeout")
+			}
+		}
+	}
+	await(map[int]string{1: "VM 100 net0 (running)", 2: "VM 100 net2 (running)", 3: "CT 101 net0 (stopped)"}, true)
+	phase.Store(1)
+	await(map[int]string{1: "VM 100 net0 (stopped)", 2: "VM 100 net2 (stopped)"}, true)
+	phase.Store(2)
+	await(map[int]string{1: "VM 100 net0 (reserved)", 2: "VM 100 net2 (reserved)", 4: "VM 102 net0 (running)"}, true)
+	phase.Store(3)
+	await(map[int]string{1: "VM 100 net0 (reserved)", 3: "CT 101 net0 (reserved)", 4: "VM 102 net0 (reserved)"}, false)
+	phase.Store(4)
+	await(map[int]string{1: "VM 100 net0 (running)", 2: "VM 100 net2 (running)", 4: "VM 102 net0 (reserved)"}, true)
+	log := end()
+	if strings.Contains(log, privateMarker) || strings.Contains(log, "02:00:00:00:00:01") || !strings.Contains(log, "inventory unavailable") || !strings.Contains(log, "inventory resumed") {
+		t.Fatal("incorrect source outage/redaction logging")
+	}
+	layoutPath := filepath.Join(state, "pve-slots.json")
+	data, err := os.ReadFile(layoutPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"02:00:00:00:00:01", "running", "192.0.2.44", "vmbr0", sessionKey} {
+		if strings.Contains(string(data), secret) {
+			t.Fatal("telemetry/secret persisted in slot layout")
+		}
+	}
+	end = start()
+	await(map[int]string{1: "VM 100 net0 (running)", 4: "VM 102 net0 (reserved)"}, true)
+	end()
+	if adoptions.Load() != 1 {
+		t.Fatalf("readoption occurred: %d", adoptions.Load())
+	}
+	newData, err := os.ReadFile(layoutPath)
+	if err != nil || !bytes.Equal(data, newData) {
+		t.Fatal("restart rewrote stable slots")
+	}
+}
