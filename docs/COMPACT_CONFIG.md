@@ -79,7 +79,10 @@ checks local path/identity ownership without creating or write-probing
 a directory. Runtime creates private managed directories only after a
 fresh authorized inventory. The root must be dedicated to this layout,
 owner-controlled, without symlink/alias or unsafe writable ancestors.
-Existing legacy identity files at the root or incompatible saved
+Create it in a trusted location (not a directory subject to concurrent
+untrusted renames); the static path/lstat checks and root lock do not
+protect against arbitrary concurrent filesystem mutation by another
+privileged writer. Existing legacy identity files at the root or incompatible saved
 bindings are rejected; nothing is converted or overwritten. The polling interval must be
 1s–1h, timeout 100ms–interval, and Proxmox timeout at most 60s. Inform
 interval is 5s–1m. Explicit zero values are invalid.
