@@ -184,3 +184,23 @@ func TestCompactV3NodeAndSourceBounds(t *testing.T) {
 		t.Fatal("more than 8 sources accepted")
 	}
 }
+
+func TestCompactV3DynamicKeysAreNotSchemaFieldNames(t *testing.T) {
+	f := newMultiFixture(t)
+	for _, sourceName := range []string{"timeout", "interval"} {
+		for _, nodeName := range []string{"guest_ids", "parent_port", "inform_interval", "timeout"} {
+			body := strings.Replace(compactFixture(f), "  mikrotik:\n", "  "+sourceName+":\n", 1)
+			body = strings.Replace(body, "      node-a:", "      "+nodeName+":", 1)
+			result, err := Load(f.write(t, body))
+			if err != nil {
+				t.Fatalf("valid dynamic names should not be interpreted as schema keys: %v", err)
+			}
+			if _, ok := result.Compact.Sources[sourceName]; !ok {
+				t.Fatal("source key changed")
+			}
+			if _, ok := result.Compact.Sources["proxmox"].NodeOverrides[nodeName]; !ok {
+				t.Fatal("node key changed")
+			}
+		}
+	}
+}

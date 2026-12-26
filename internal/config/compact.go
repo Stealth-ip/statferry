@@ -87,22 +87,27 @@ func compactShape(document yaml.Node) bool {
 	return false
 }
 
-func compactMappingKeys(node *yaml.Node) bool {
+func compactMappingKeys(node *yaml.Node, path []string) bool {
 	if node.Kind == yaml.MappingNode {
 		seen := map[string]bool{}
+		// Only check typed fields within their schema object. Source IDs and
+		// node override names are dynamic map keys, even if they happen to
+		// match a field name (e.g. a node named guest_ids).
+		polling := len(path) == 1 && path[0] == "polling"
+		controller := len(path) == 1 && path[0] == "controller"
+		override := len(path) == 4 && path[0] == "sources" && path[2] == "node_overrides"
+		lxc := len(path) == 5 && path[0] == "sources" && path[2] == "node_overrides" && path[4] == "lxc_runtime"
+		uplink := len(path) == 5 && path[0] == "sources" && path[2] == "node_overrides" && path[4] == "uplink"
 		for i := 0; i < len(node.Content); i += 2 {
-			key := node.Content[i]
+			key, value := node.Content[i], node.Content[i+1]
 			if key.Kind != yaml.ScalarNode || key.Tag != "!!str" || seen[key.Value] {
 				return false
 			}
 			seen[key.Value] = true
-			value := node.Content[i+1]
-			// Keep typed guest IDs and ports strictly decimal integers;
-			// yaml would otherwise coerce e.g. a float to int.
-			if key.Value == "parent_port" && !compactDecimal(value) {
+			if uplink && key.Value == "parent_port" && !compactDecimal(value) {
 				return false
 			}
-			if key.Value == "guest_ids" {
+			if (override || lxc) && key.Value == "guest_ids" {
 				if value.Kind != yaml.SequenceNode {
 					return false
 				}
@@ -112,15 +117,18 @@ func compactMappingKeys(node *yaml.Node) bool {
 					}
 				}
 			}
-			if key.Value == "interval" || key.Value == "timeout" || key.Value == "inform_interval" {
-				if value.Kind != yaml.ScalarNode || value.Tag != "!!str" {
-					return false
-				}
+			if (polling && (key.Value == "interval" || key.Value == "timeout") || controller && key.Value == "inform_interval") &&
+				(value.Kind != yaml.ScalarNode || value.Tag != "!!str") {
+				return false
+			}
+			if !compactMappingKeys(value, append(path, key.Value)) {
+				return false
 			}
 		}
+		return true
 	}
 	for _, child := range node.Content {
-		if !compactMappingKeys(child) {
+		if !compactMappingKeys(child, path) {
 			return false
 		}
 	}
@@ -142,7 +150,7 @@ func compactSortedKeys[V any](m map[string]V) []string {
 	return keys
 }
 func readCompactConfig(dec *yaml.Decoder, document yaml.Node) (Config, error) {
-	if !compactMappingKeys(&document) {
+	if !compactMappingKeys(&document, nil) {
 		return Config{}, errors.New("compact configuration requires distinct string keys and properly typed fields")
 	}
 	c := CompactConfig{
