@@ -2,6 +2,7 @@ package unifi
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"reflect"
@@ -108,7 +109,7 @@ func TestVirtualWANReassignmentPersistsBeforeInform(t *testing.T) {
 				return response(http.StatusOK, makeReply(t, pkt.MAC, adoptedKey, true, string(reply))), nil
 			})
 			err := client.exchange(t.Context(), step.at)
-			if step.reject && err != errReply || !step.reject && err != nil {
+			if step.reject && !errors.Is(err, errReply) || !step.reject && err != nil {
 				t.Fatalf("exchange = %v, want rejection = %t", err, step.reject)
 			}
 			wantVersion := step.version
@@ -200,8 +201,66 @@ func TestVirtualWANReassignmentRejectsInvalidProvisioning(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, err := nextSessionWithWAN(record, body, 7, client.validVirtualWANSlot)
-		if err != errReply || got != record.Session {
+		if !errors.Is(err, errReply) || got != record.Session {
 			t.Fatal("invalid configuration was acknowledged")
+		}
+	}
+}
+
+func TestStandaloneVirtualWANFreshSameSlotAndStaleMove(t *testing.T) {
+	_, store := openTestState(t)
+	before := identity.Session{Adopted: true, Key: adoptedKey, Mode: identity.GCM, ConfigVersion: "known"}
+	if e := store.SaveSession(before); e != nil {
+		t.Fatal(e)
+	}
+	now := time.Unix(6000, 0)
+	tracker, e := telemetry.NewTracker(time.Second)
+	if e != nil {
+		t.Fatal(e)
+	}
+	tracker.Observe(telemetry.Sample{ObservedAt: now, Interfaces: []telemetry.Interface{{Name: "wan", WANMedia: telemetry.PortMediaSFPPlus, LinkState: telemetry.LinkUp, RXBytes: 120, TXBytes: 85}, {Name: "lan", LinkState: telemetry.LinkUp, RXBytes: 60, TXBytes: 50}}})
+	client := NewWithTelemetry(store, []config.Port{{Slot: 5, Role: "wan", CounterSource: "wan"}, {Slot: 1, Role: "lan", CounterSource: "lan"}}, tracker.Snapshot)
+	client.ConfigureVirtualWAN(false)
+	for _, step := range []struct {
+		at                  time.Time
+		assignment, version string
+		wantSlot            int
+		wantVersion         string
+		wantClass           replyFailureClass
+	}{
+		{now, strings.ReplaceAll(virtualAssignment, "eth6", "eth4"), "same-slot", 0, "same-slot", ""},
+		{now.Add(2 * time.Second), virtualAssignment, "move-stale", 0, "same-slot", replyWANSlot},
+		{now, "{", "bad-shape", 0, "same-slot", replyWANJSON},
+		{now, virtualAssignment, "moved", 7, "moved", ""},
+	} {
+		client.http.Transport = fakeTransport(func(req *http.Request) (*http.Response, error) {
+			defer req.Body.Close()
+			raw, e := io.ReadAll(req.Body)
+			if e != nil {
+				t.Fatal(e)
+			}
+			pkt, e := wire.Decode(raw, adoptedKey)
+			if e != nil {
+				t.Fatal(e)
+			}
+			b, e := json.Marshal(map[string]any{"_type": "setparam", "cfgversion": step.version, "system_cfg": step.assignment})
+			if e != nil {
+				t.Fatal(e)
+			}
+			return response(http.StatusOK, makeReply(t, pkt.MAC, adoptedKey, true, string(b))), nil
+		})
+		err := client.exchange(t.Context(), step.at)
+		if step.wantClass != "" {
+			var rejected replyRejection
+			if !errors.As(err, &rejected) || rejected.class != step.wantClass {
+				t.Fatalf("wrong rejection: %v", err)
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		got := store.Current().Session
+		if got.VirtualWANSlot != step.wantSlot || got.ConfigVersion != step.wantVersion || got.Key != adoptedKey {
+			t.Fatal("standalone WAN slot/cfgversion atomicity failed")
 		}
 	}
 }

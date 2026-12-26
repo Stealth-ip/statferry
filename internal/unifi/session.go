@@ -14,6 +14,39 @@ import (
 
 var errReply = errors.New("unsupported or invalid inform reply")
 
+// A fixed rejection category makes the safety gate diagnosable without ever
+// including controller-supplied JSON, endpoints, configuration, or keys.
+type replyFailureClass string
+
+const (
+	replyJSON                  replyFailureClass = "reply_json"
+	replyDestination           replyFailureClass = "reply_destination"
+	replyConfigVersion         replyFailureClass = "reply_cfgversion"
+	replyCommand               replyFailureClass = "command_unsupported"
+	replyCommandKey            replyFailureClass = "command_key"
+	replyManagementKey         replyFailureClass = "management_key"
+	replyManagementVersion     replyFailureClass = "management_cfgversion"
+	replyManagementAES         replyFailureClass = "management_aes"
+	replyManagementDestination replyFailureClass = "management_destination"
+	replyManagementDuplicate   replyFailureClass = "management_duplicate"
+	replyGCMDowngrade          replyFailureClass = "gcm_downgrade"
+	replyWANJSON               replyFailureClass = "wan_assignment_json"
+	replyWANInterfaceID        replyFailureClass = "wan_assignment_interface_id"
+	replyWANExtraRole          replyFailureClass = "wan_assignment_extra_role"
+	replyWANPrimary            replyFailureClass = "wan_assignment_primary_invalid"
+	replyWANDuplicate          replyFailureClass = "wan_assignment_primary_duplicate"
+	replyWANMissing            replyFailureClass = "wan_assignment_primary_missing"
+	replyWANSlot               replyFailureClass = "wan_assignment_slot"
+	replyWANVersion            replyFailureClass = "wan_assignment_cfgversion"
+	replyType                  replyFailureClass = "reply_type"
+)
+
+type replyRejection struct{ class replyFailureClass }
+
+func (e replyRejection) Error() string          { return errReply.Error() + ": " + string(e.class) }
+func (e replyRejection) Unwrap() error          { return errReply }
+func rejectReply(class replyFailureClass) error { return replyRejection{class: class} }
+
 type reply struct {
 	Type          string `json:"_type"`
 	Command       string `json:"cmd"`
@@ -34,19 +67,25 @@ func nextSession(record identity.Record, body []byte) (identity.Session, error) 
 func nextSessionWithWAN(record identity.Record, body []byte, wanSlot int, virtualWAN func(int) bool) (identity.Session, error) {
 	current := record.Session
 	var response reply
-	if err := json.Unmarshal(body, &response); err != nil ||
-		!matchesEndpoint(record.InformURL, response.URI) ||
-		!matchesEndpoint(record.InformURL, response.InformURL) ||
-		!validConfigVersion(response.ConfigVersion) {
-		return current, errReply
+	if err := json.Unmarshal(body, &response); err != nil {
+		return current, rejectReply(replyJSON)
+	}
+	if !matchesEndpoint(record.InformURL, response.URI) || !matchesEndpoint(record.InformURL, response.InformURL) {
+		return current, rejectReply(replyDestination)
+	}
+	if !validConfigVersion(response.ConfigVersion) {
+		return current, rejectReply(replyConfigVersion)
 	}
 	next := current
 	switch response.Type {
 	case "noop":
 		return current, nil
 	case "cmd":
-		if response.Command != "set-adopt" && response.Command != "adopt" || !validAdoptionKey(response.Key) {
-			return current, errReply
+		if response.Command != "set-adopt" && response.Command != "adopt" {
+			return current, rejectReply(replyCommand)
+		}
+		if !validAdoptionKey(response.Key) {
+			return current, rejectReply(replyCommandKey)
 		}
 		next.Adopted = true
 		next.Key = strings.ToLower(response.Key)
@@ -70,7 +109,7 @@ func nextSessionWithWAN(record identity.Record, body []byte, wanSlot int, virtua
 			if enabled {
 				next.Mode = identity.GCM
 			} else if current.Mode == identity.GCM {
-				return current, errReply
+				return current, rejectReply(replyGCMDowngrade)
 			}
 		}
 		if virtualWAN != nil {
@@ -79,10 +118,15 @@ func nextSessionWithWAN(record identity.Record, body []byte, wanSlot int, virtua
 			if response.SystemConfig == "" || !current.Adopted || current.Mode != identity.GCM {
 				return next, nil
 			}
-			slot, ok := parseVirtualWAN(response.SystemConfig)
-			if !ok || !virtualWAN(slot) ||
-				response.ConfigVersion == "" || slot != wanSlot && response.ConfigVersion == current.ConfigVersion {
-				return current, errReply
+			slot, class := parseVirtualWAN(response.SystemConfig)
+			if class != "" {
+				return current, rejectReply(class)
+			}
+			if !virtualWAN(slot) {
+				return current, rejectReply(replyWANSlot)
+			}
+			if response.ConfigVersion == "" || slot != wanSlot && response.ConfigVersion == current.ConfigVersion {
+				return current, rejectReply(replyWANVersion)
 			}
 			if slot != wanSlot {
 				next.VirtualWANSlot = slot
@@ -96,7 +140,7 @@ func nextSessionWithWAN(record identity.Record, body []byte, wanSlot int, virtua
 			return current, nil
 		}
 	default:
-		return current, errReply
+		return current, rejectReply(replyType)
 	}
 	if response.ConfigVersion != "" {
 		next.ConfigVersion = response.ConfigVersion
@@ -111,25 +155,25 @@ func managementFields(config, endpoint string) (map[string]string, error) {
 		switch name {
 		case "authkey":
 			if _, err := wire.ParseKey(value); err != nil {
-				return nil, errReply
+				return nil, rejectReply(replyManagementKey)
 			}
 		case "cfgversion":
 			if !validConfigVersion(value) {
-				return nil, errReply
+				return nil, rejectReply(replyManagementVersion)
 			}
 		case "use_aes_gcm":
 			if _, err := strconv.ParseBool(value); err != nil {
-				return nil, errReply
+				return nil, rejectReply(replyManagementAES)
 			}
 		case "inform_url", "uri":
 			if !matchesEndpoint(endpoint, value) {
-				return nil, errReply
+				return nil, rejectReply(replyManagementDestination)
 			}
 		default:
 			continue
 		}
 		if _, exists := fields[name]; exists {
-			return nil, errReply
+			return nil, rejectReply(replyManagementDuplicate)
 		}
 		fields[name] = value
 	}

@@ -309,6 +309,18 @@ func mappingRouterFixture(t *testing.T, missing *atomic.Bool, full bool, bridged
 				emptyLLDPStep(), emptySTPStep(),
 				{[]string{"/system/health/print", "=.proplist=name,value,type"}, [][]string{{"!done"}}},
 			}
+			if fault == "gateway-lease-fixture" || fault == "gateway-lease-denied" {
+				for i := range steps {
+					if steps[i].request[0] != "/ip/dhcp-client/print" {
+						continue
+					}
+					if fault == "gateway-lease-denied" {
+						steps[i].replies = [][]string{{"!trap", "=message=fixture denied optional WAN lease"}, {"!done"}}
+					} else {
+						steps[i].replies = [][]string{{"!re", "=interface=wan-test", "=status=bound", "=disabled=false", "=address=1.1.1.15/24"}, {"!done"}}
+					}
+				}
+			}
 			if fault == "ownership-fixture" {
 				steps[5].replies = append(steps[5].replies[:1],
 					[]string{"!re", "=bridge=lan-test", "=on-interface=renamed-lan", "=mac-address=02:00:00:00:00:27", "=dynamic=true"},

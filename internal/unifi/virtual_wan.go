@@ -86,7 +86,7 @@ func (c *Client) validVirtualWANSlot(slot int) bool {
 
 // parseVirtualWAN reads only the primary physical Ethernet assignment in the
 // captured Network 11 UDAPI configuration. All remaining settings are ignored.
-func parseVirtualWAN(raw string) (int, bool) {
+func parseVirtualWAN(raw string) (int, replyFailureClass) {
 	var cfg struct {
 		UDAPI struct {
 			Interfaces []struct {
@@ -102,28 +102,34 @@ func parseVirtualWAN(raw string) (int, bool) {
 		} `json:"udapi"`
 	}
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
-		return 0, false
+		return 0, replyWANJSON
 	}
 	var slot int
 	seen := make(map[string]bool)
 	for _, iface := range cfg.UDAPI.Interfaces {
 		id := iface.Identification.ID
 		if id == "" || seen[id] {
-			return 0, false
+			return 0, replyWANInterfaceID
 		}
 		seen[id] = true
 		role := strings.ToUpper(iface.Status.Comment)
 		if role != "WAN" {
 			if iface.Status.Enabled && strings.HasPrefix(role, "WAN") {
-				return 0, false
+				return 0, replyWANExtraRole
 			}
 			continue
 		}
-		if slot != 0 || !iface.Status.Enabled || iface.Identification.Type != "ethernet" ||
+		if slot != 0 {
+			return 0, replyWANDuplicate
+		}
+		if !iface.Status.Enabled || iface.Identification.Type != "ethernet" ||
 			len(id) != 4 || !strings.HasPrefix(id, "eth") || id[3] < '0' || id[3] > '6' {
-			return 0, false
+			return 0, replyWANPrimary
 		}
 		slot = int(id[3]-'0') + 1
 	}
-	return slot, slot != 0
+	if slot == 0 {
+		return 0, replyWANMissing
+	}
+	return slot, ""
 }

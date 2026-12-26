@@ -96,7 +96,7 @@ func TestCompactRouterOSPrimaryIdentityAndScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gateway.UniFi.StateDir != r.UniFi.StateDir || gateway.Companion != nil || gateway.Projection.Model != profile.GatewayFiber {
+	if gateway.UniFi.StateDir != r.UniFi.StateDir || gateway.Companion != nil || gateway.Projection.Model != profile.GatewayFiber || !gateway.ReportWANLease || r.ReportWANLease {
 		t.Fatal("gateway mode translation")
 	}
 	if _, err = m.InspectInstance(gateway); err == nil {
