@@ -238,8 +238,9 @@ independent reconciliation and source-only read-only `-doctor`.
 Compact RouterOS is a single switch or gateway primary; switch wired
 clients are explicit opt-in. Default disputed client suppression and
 optional same-site PVE-preferred ownership wait for verified prior
-omission. Use a fresh state root and isolated lab; this is not an
-in-place migration.
+omission. Use a fresh state root and isolated lab. For compatible
+existing switch/PVE records, an explicit [offline identity import](docs/COMPACT_CONFIG.md#offline-import-of-compatible-existing-identities)
+preserves adoption state without modifying the old stores.
 
 ## Documentation
 

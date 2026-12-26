@@ -13,7 +13,9 @@ The compact RouterOS primary is switch or aggregate gateway only.
 Switch wired clients are opt-in with coordinated default suppression
 and optional same-site PVE preference. Existing formats and adoption
 state are unchanged;
-use a fresh dedicated state root for the preview.
+use a fresh dedicated state root for the preview, or the explicit
+[offline identity import](COMPACT_CONFIG.md#offline-import-of-compatible-existing-identities)
+for compatible old switch/PVE configurations.
 
 ## Opt-in model profiles
 

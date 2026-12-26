@@ -21,9 +21,9 @@ func runCompactRouterOSWorker(ctx context.Context, settings config.Config, root 
 	for ctx.Err() == nil {
 		var identityErr error
 		opener := func(settings config.Config, mac string, mappedAt time.Time) (*identity.Store, error) {
-			// The compact primary always uses a generated/saved identity, never
-			// a measured or configured physical RouterOS MAC in this stage.
-			if mac != "" {
+			// A supplied device identity must exactly match the explicit
+			// immutable compact declaration; never infer a physical MAC.
+			if mac != settings.Projection.Binding.DeviceMAC {
 				identityErr = config.ErrCompactState
 				return nil, identityErr
 			}

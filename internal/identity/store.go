@@ -215,10 +215,14 @@ func (r Record) valid(explicitCompanion bool) bool {
 	}
 	mac, err := net.ParseMAC(r.MAC)
 	boundBridge := r.Version == projectionVersion && r.Model == profile.Switch48G2 && r.Binding.BridgeMAC != ""
+	boundDevice := r.Version == projectionVersion && r.Binding.DeviceMAC != ""
+	if boundDevice && (r.Model != profile.Flex25G8PoE || r.MAC != r.Binding.DeviceMAC) {
+		return false
+	}
 	if boundBridge && r.MAC != r.Binding.BridgeMAC {
 		return false
 	}
-	return supported && err == nil && len(mac) == 6 && (mac[0]&3 == 2 || (explicitCompanion && r.Model == CompanionModel && ValidCompanionMAC(r.MAC)) || boundBridge && ValidCompanionMAC(r.MAC)) && mac.String() == r.MAC &&
+	return supported && err == nil && len(mac) == 6 && (mac[0]&3 == 2 || (explicitCompanion && r.Model == CompanionModel && ValidCompanionMAC(r.MAC)) || (boundBridge || boundDevice) && ValidCompanionMAC(r.MAC)) && mac.String() == r.MAC &&
 		r.Serial == hex.EncodeToString(mac) &&
 		r.InformURL != "" && len(r.InformURL) <= 2048 && r.Session.valid() && (r.Model == Model || r.Session.VirtualWANSlot == 0)
 }

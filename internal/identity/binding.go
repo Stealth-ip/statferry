@@ -29,6 +29,7 @@ type Binding struct {
 	SourceEndpoint string `json:"source_endpoint,omitempty"`
 	Bridge         string `json:"bridge,omitempty"`
 	BridgeMAC      string `json:"bridge_mac,omitempty"`
+	DeviceMAC      string `json:"device_mac,omitempty"`
 }
 
 var pveBindingName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$`)
@@ -38,9 +39,15 @@ func (b Binding) Valid() bool {
 		return false
 	}
 	if b.Node == "" {
-		return b.Cluster == "" && b.Bridge == "" && b.BridgeMAC == "" && (b.SourceEndpoint == "" || b.SourceKind == "routeros" && validRouterOriginBinding(b.SourceEndpoint))
+		if b.Cluster != "" || b.Bridge != "" || b.BridgeMAC != "" {
+			return false
+		}
+		if b.DeviceMAC != "" {
+			return b.SourceKind == "routeros" && validRouterOriginBinding(b.SourceEndpoint) && ValidCompanionMAC(b.DeviceMAC)
+		}
+		return b.SourceEndpoint == "" || b.SourceKind == "routeros" && validRouterOriginBinding(b.SourceEndpoint)
 	}
-	return b.SourceKind == "proxmox" && pveBindingName.MatchString(b.Node) &&
+	return b.DeviceMAC == "" && b.SourceKind == "proxmox" && pveBindingName.MatchString(b.Node) &&
 		(b.Cluster == "" || pveBindingName.MatchString(b.Cluster)) &&
 		strings.HasPrefix(b.SourceEndpoint, "https://") && len(b.SourceEndpoint) <= 512 &&
 		(b.Bridge == "" && b.BridgeMAC == "" || pveBindingName.MatchString(b.Bridge) && ValidCompanionMAC(b.BridgeMAC))
@@ -125,7 +132,9 @@ func InspectProjectionMAC(dir, informURL, model, explicitMAC string, binding Bin
 func validateProjectionRequest(model, explicitMAC string, binding Binding) error {
 	if _, known := profile.Lookup(model); !known || !binding.Valid() || binding.Node != "" && model != profile.Switch48G2 ||
 		explicitMAC != "" && (model != CompanionModel && model != profile.Switch48G2 || !ValidCompanionMAC(explicitMAC)) ||
-		model == profile.Switch48G2 && explicitMAC != binding.BridgeMAC {
+		model == profile.Switch48G2 && explicitMAC != binding.BridgeMAC ||
+		binding.DeviceMAC != "" && (model != profile.Flex25G8PoE || explicitMAC != binding.DeviceMAC) ||
+		binding.SourceKind == "routeros" && binding.SourceEndpoint != "" && explicitMAC != binding.DeviceMAC {
 		return ErrInvalid
 	}
 	return nil

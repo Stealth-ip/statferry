@@ -5,15 +5,17 @@ schema; `-doctor` and ordinary startup now support RouterOS and
 Proxmox sources in one process, including either source kind alone.
 Optional RouterOS switch wired-client reporting and coordinated
 cross-source client ownership are supported; both are explicitly scoped
-to eligible observations. Existing identity migration and live acceptance
-remain separate from this preview.
+to eligible observations. An explicit offline migration tool preserves
+compatible existing switch/PVE identities. Live controller acceptance
+remains a separate lab check, not a claim made by the import.
 
 The existing unversioned RouterOS, version 2 and version 3
 `instances` formats continue to work as before. Use a fresh, dedicated
 state root and an isolated controller site for this preview. Do not
-point this format at an existing deployment or run both old and new
-representations simultaneously. A later explicit migration procedure
-must preserve existing identities and adoption state.
+point a fresh compact state root at an existing deployment or run both
+old and new representations simultaneously. Use the explicit offline
+migration procedure below if importing compatible identities and
+adoption state.
 
 ## Minimal example
 
@@ -45,7 +47,7 @@ document. There must be between one and eight named sources, with
 distinct canonical API endpoints within each kind; one Proxmox source
 represents one API origin. Source names are stable lowercase identifiers
 of 1–63 characters (letters, digits and interior hyphens). Changing a
-name after adoption will not be a supported way to rename an identity.
+name after adoption is not a supported way to rename an identity.
 
 The RouterOS mode must explicitly be `switch` or `gateway`; omitting
 it never silently selects a gateway. The compact primary uses existing
@@ -58,6 +60,42 @@ Compact RouterOS sources do not enable wired-client/FDB reads, optional
 source features or a companion by default. Wired clients are opt-in for
 switch mode only. Other source types are not
 accepted. Legacy formats retain their existing explicit options.
+
+### Optional switch compatibility settings
+
+The default remains a generated stable device identity and automatic
+mapping. Preserve explicit operator-verified switch settings when
+needed, for example:
+
+```yaml
+sources:
+  mikrotik:
+    kind: routeros
+    endpoint: 192.0.2.1:8729
+    ca_file: /secrets/routeros-ca.pem
+    auth: {id: statferry, secret_file: /secrets/routeros-secret}
+    mode: switch
+    identity_mac: '02:00:00:00:00:11'
+    uplink: ether1
+    port_speed: true
+    poe_inventory: true
+    poe_capability_profile: rb5009upr-48v
+```
+
+`identity_mac` is an operator-confirmed canonical unicast MAC, not an
+automatically inferred bridge or interface MAC. It is bound immutably
+to this switch identity. Omit it for a generated LAA. A declared
+physical device learned by another RouterOS source is omitted as a
+client; any previously sent client claim must be acknowledged withdrawn
+before device admission. A conflicting PVE guest still blocks admission.
+
+Optional `uplink` uses the existing route-independent RB5009 switch
+mapping for the exact factory copper/SFP port name; omission uses
+existing automatic routing-based discovery. `port_speed`,
+`poe_inventory` and the optional exact `rb5009upr-48v` profile use the
+existing explicitly enabled measurements. The profile requires switch
+mode and PoE inventory. No new source operations or model substitutions
+are implied; omission keeps these optional measurements off.
 
 Use dedicated CA files and least-privilege credentials. Both sources
 use the same `auth` shape: exactly one `id` (a non-secret username or
@@ -291,8 +329,85 @@ candidates (or an optional warning); no client identifiers, adoption
 or ownership acceptance are proven. Do not use this preview to convert
 a live legacy deployment yet.
 
-## Remaining stages
+## Offline import of compatible existing identities
 
-Explicit existing identity migration and real lab acceptance remain
-to be completed before a release. Neither TP-Link nor Docker source
-support is part of this preview.
+Use this procedure only for a deliberate migration. Supported old
+configurations are unversioned/version-2 RouterOS **switch-only** with a
+compatible automatic or explicit factory uplink, and version-2/version-3
+`instances` Proxmox configurations. Existing gateway/manual or
+gateway-plus-companion deployment state is deliberately unsupported
+by this importer (it retains its existing runtime). A PVE source with
+a nonempty legacy cluster guard is also unsupported; the guard is never
+silently discarded. Unsupported options/scopes are rejected; keep the
+legacy deployment instead of silently downgrading it.
+
+1. Prepare the new compact YAML. Each old RouterOS source and each old
+   PVE node must map uniquely to the same canonical acquisition origin,
+   exact node name, model/mode and exact controller inform URL. Preserve
+   explicit switch identity MAC, uplink, enabled wired-client/native-VLAN
+   settings and optional speed/PoE settings. Preserve selected bridges,
+   guest allowlists (including omission), LXC runtime allowlists,
+   declared bridge identity and configured uplink hints. For import,
+   explicitly list the complete old PVE node set using `nodes:`; expand
+   scope deliberately later. No extra target source, ignored old source
+   or duplicate old config may be imported. The new config can use
+   compatible common polling intervals and mounted credentials, which
+   still require a source-only doctor afterwards.
+2. Choose a dedicated target `state_root` with no existing `sources`
+   tree or legacy identity. Keep all old state directories mounted in
+   their original trusted, disjoint locations and accessible under
+   the current process owner. Do not nest the root inside an old store.
+3. Run the read-only plan. Repeat the option to include separate old
+   deployments in one atomic target (for example, an old RouterOS YAML
+   and a separate old PVE YAML):
+
+   ```sh
+   statferry -config compact.yaml -migration-plan old-router.yaml -migration-plan old-pve.yaml
+   ```
+
+   The plan validates the exact existing private identity records and
+   reports counts, not MAC lists, paths, session keys or secrets. It
+   creates no state or locks, makes no network request, and does not
+   prove processes are stopped.
+4. **Stop all old and new deployments** before import. Local existing
+   per-identity locks and a single new root lock are acquired
+   nonblocking, and exact records and paths are revalidated while the
+   locks are held. Only an explicit import performs writes:
+
+   ```sh
+   statferry -config compact.yaml -migration-import old-router.yaml -migration-import old-pve.yaml
+   ```
+
+   The complete new hierarchy is staged privately, its identity files
+   and directories synced, and the entire `sources` subtree published
+   by a single Linux atomic no-replace directory rename. Linux amd64/
+   arm64 and a filesystem supporting this operation are required;
+   no ordinary overwrite fallback is used. A failed pre-commit import
+   leaves no imported identities (the dedicated root and its lock may
+   remain). Existing old identity/lock bytes are never rewritten or
+   deleted. Imported MAC, serial, model, exact controller URL and full
+   adopted session are retained; only the record version and explicit
+   new compact binding are changed. Legacy slot artifacts, lock files,
+   configuration and source credentials are not copied.
+5. Run the new configuration's read-only `-doctor`, then start only
+   that deployment. Verify the device identities, ports and logical
+   placement in the intended controller site. Do not start the old
+   configuration concurrently.
+
+If the process crashes with a private staging directory still in the
+target root, startup/import refuses that residue rather than guessing
+what to reuse. A post-rename durability/cleanup error can leave the
+complete destination tree in place; do not rerun import or overwrite
+it. Verify the result and resolve the residue explicitly before
+starting. An old store must not be modified by another writer during
+import; local locks cannot prove a remote deployment is stopped.
+Keep original state for rollback. Stop the compact deployment before
+restarting the old one; controller-side session changes after cutover
+can require manual adoption recovery, so rollback is not guaranteed
+merely by the old files being unchanged.
+
+## Remaining acceptance
+
+Real lab acceptance with the exact reviewed image and intended source
+scopes remains separate from these synthetic migration and wire tests.
+Neither TP-Link nor Docker source support is part of this preview.
