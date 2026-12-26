@@ -1,10 +1,10 @@
-# Compact version 3 configuration (Proxmox preview runtime)
+# Compact version 3 configuration (mixed source preview)
 
 The compact format is opt-in. Local `-check` validates the complete
-schema; `-doctor` and ordinary startup currently support **Proxmox-only**
-sources. RouterOS or mixed-source compact configuration and ownership
-policy are still offline-only; live commands reject them before API or
-state operations, rather than silently skipping a source.
+schema; `-doctor` and ordinary startup now support RouterOS and
+Proxmox sources in one process, including either source kind alone.
+The optional client ownership policy is still offline-only; live commands
+reject it before API or state operations, rather than silently ignoring it.
 
 The existing unversioned RouterOS, version 2 and version 3
 `instances` formats continue to work as before. Use a fresh, dedicated
@@ -37,8 +37,6 @@ sources:
       secret_file: /secrets/pve-secret
 ```
 
-The mixed example above is for `-check` only; remove the RouterOS source to run the Proxmox-only preview.
-
 A compact document uses `controller` and `sources`, never `instances`
 or top-level legacy settings. Both source types can appear in the same
 document. There must be between one and eight named sources, with
@@ -48,9 +46,15 @@ of 1–63 characters (letters, digits and interior hyphens). Changing a
 name after adoption will not be a supported way to rename an identity.
 
 The RouterOS mode must explicitly be `switch` or `gateway`; omitting
-the mode never silently selects a gateway. Gateway/Flex positioning and
-RouterOS automatic mapping remain separate runtime concerns. Other
-source types are not accepted.
+it never silently selects a gateway. The compact primary uses existing
+read-only RB5009 automatic mapping and measured telemetry. In `switch`
+mode one USWED37 is represented; in `gateway` mode one UXGA6AA with
+aggregate LAN is represented, with no implicit companion or extra
+gateway adoption. The known native Wi-Fi live-rate limitation still
+applies in gateway mode (see [limitations](../README.md)).
+Compact RouterOS sources do not enable wired-client/FDB reads, optional
+source features or a companion by default. Other source types are not
+accepted. Legacy formats retain their existing explicit options.
 
 Use dedicated CA files and least-privilege credentials. Both sources
 use the same `auth` shape: exactly one `id` (a non-secret username or
@@ -184,9 +188,43 @@ controller reconciliation across a restart. To bound retained claims,
 at most 64 distinct node scopes can be admitted in one process lifetime;
 further new scopes are refused and existing scopes remain eligible.
 
+## Independent mixed-source runtime
+
+Each compact RouterOS primary must prove its existing RB5009 mapping
+before state activation. It uses a generated locally administered MAC
+by default and an immutable source/profile/controller binding to the
+canonical API-SSL origin. Its fixed state path is
+`state_root/sources/<source-key>/routeros/primary`. Renaming a source,
+changing its verified endpoint or switching its mode is not an identity
+migration and is rejected for an existing saved binding. A single
+state-root lock protects local activation across source kinds; existing
+saved/declared identities and configured parent hints are reserved
+globally. A primary whose MAC conflicts with an existing or potentially
+outstanding PVE logical client remains inactive and retries independently
+until the conflict and any unresolved ownership claim clear. A per-device
+lock is also retryable; global root or saved binding integrity failures
+remain fatal. A later PVE observation that conflicts with a reserved
+running primary is withheld as a logical client. This guards current and
+potentially sent wire ownership, not unknown physical MACs, controller
+cache or unobserved PVE guests before discovery.
+
+Source acquisition and inform run independently. An ordinary failed
+RouterOS mapping retries at the configured interval without blocking
+PVE or another RouterOS source. Source loss clears that source's
+measurements using the existing freshness behavior; it does not change
+another worker's state. Mixed `-doctor` runs the existing source-only
+RouterOS checks and scoped PVE doctor, with no controller connection,
+state lock, state creation or inform. Counts and diagnostic status are
+reported independently, with no private credentials or config dumps.
+
+The compact RouterOS primary currently does **not** publish wired client
+rows or query FDB/ARP/DHCP client inventory. PVE logical clients remain
+independent; no cross-source ownership policy is implied. Do not use this
+preview to convert a live legacy deployment yet.
+
 ## Remaining stages
 
-Mixed RouterOS/PVE runtime, optional same-site PVE-preferred ownership,
-explicit existing identity migration and real lab acceptance remain to
+Optional same-site PVE-preferred ownership, explicit wired-client
+options, existing identity migration and real lab acceptance remain to
 be completed before a release. Neither TP-Link nor Docker source
 support is part of this preview.

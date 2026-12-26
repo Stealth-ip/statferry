@@ -11,26 +11,19 @@ import (
 	"statferry/internal/source"
 )
 
-// SupportsPVECompact gates the currently implemented runtime before opening
-// any API connection or identity directory. The compact parser also accepts
-// future source types/policy for offline validation only.
-func (c CompactConfig) SupportsPVECompact() bool {
-	if c.Controller.ClientOwnership != nil || len(c.Sources) == 0 {
-		return false
-	}
-	for _, s := range c.Sources {
-		if s.Kind != source.Proxmox {
-			return false
-		}
-	}
-	return true
-}
-
 func ValidPVENode(name string) bool {
 	return pveName.MatchString(name) && !strings.EqualFold(name, "localhost")
 }
 
-func (c CompactConfig) PVESourceIDs() []string { return compactSortedKeys(c.Sources) }
+func (c CompactConfig) PVESourceIDs() []string {
+	var out []string
+	for _, id := range compactSortedKeys(c.Sources) {
+		if c.Sources[id].Kind == source.Proxmox {
+			out = append(out, id)
+		}
+	}
+	return out
+}
 
 func (s CompactSource) PVEConnection() Proxmox {
 	p := Proxmox{Endpoint: string(s.Endpoint), CAFile: string(s.CAFile), TokenSecretFile: string(s.Auth.SecretFile)}

@@ -2,9 +2,13 @@ package identity
 
 import (
 	"errors"
+	"net"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"statferry/internal/profile"
@@ -34,12 +38,44 @@ func (b Binding) Valid() bool {
 		return false
 	}
 	if b.Node == "" {
-		return b.Cluster == "" && b.SourceEndpoint == "" && b.Bridge == "" && b.BridgeMAC == ""
+		return b.Cluster == "" && b.Bridge == "" && b.BridgeMAC == "" && (b.SourceEndpoint == "" || b.SourceKind == "routeros" && validRouterOriginBinding(b.SourceEndpoint))
 	}
 	return b.SourceKind == "proxmox" && pveBindingName.MatchString(b.Node) &&
 		(b.Cluster == "" || pveBindingName.MatchString(b.Cluster)) &&
 		strings.HasPrefix(b.SourceEndpoint, "https://") && len(b.SourceEndpoint) <= 512 &&
 		(b.Bridge == "" && b.BridgeMAC == "" || pveBindingName.MatchString(b.Bridge) && ValidCompanionMAC(b.BridgeMAC))
+}
+
+// Compact RouterOS identities bind the canonical verified API-SSL origin.
+// Legacy versioned RouterOS bindings retain their empty endpoint unchanged.
+func validRouterOriginBinding(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "routeros+tls" || u.User != nil || u.Opaque != "" || u.Path != "" || u.RawPath != "" || u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") {
+		return false
+	}
+	host, port, err := net.SplitHostPort(u.Host)
+	if err != nil || host == "" || host != strings.ToLower(host) || strings.HasSuffix(host, ".") {
+		return false
+	}
+	p, e := strconv.ParseUint(port, 10, 16)
+	if e != nil || p == 0 || strconv.FormatUint(p, 10) != port {
+		return false
+	}
+	if ip, e := netip.ParseAddr(host); e == nil {
+		if ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() || ip.String() != host {
+			return false
+		}
+	} else {
+		if len(host) > 253 {
+			return false
+		}
+		for _, label := range strings.Split(host, ".") {
+			if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' || strings.ContainsFunc(label, func(r rune) bool { return r != '-' && (r < 'a' || r > 'z') && (r < '0' || r > '9') }) {
+				return false
+			}
+		}
+	}
+	return raw == "routeros+tls://"+net.JoinHostPort(host, port)
 }
 
 func validID(id string) bool {
@@ -122,12 +158,29 @@ func matchRecord(record Record, informURL, model, explicitMAC string, binding Bi
 // from a dedicated, existing compact projection directory. It never opens a lock
 // or exposes adoption credentials.
 func ProjectionIdentityMetadata(dir string) (Binding, string, error) {
-	r, err := readRecord(filepath.Join(dir, recordName), true)
+	model, binding, mac, err := CompactProjectionIdentityMetadata(dir)
 	if err != nil {
 		return Binding{}, "", err
 	}
-	if r.Version != projectionVersion || r.Model != profile.Switch48G2 || r.Binding.Node == "" {
+	if model != profile.Switch48G2 || binding.Node == "" {
 		return Binding{}, "", ErrInvalid
 	}
-	return r.Binding, r.MAC, nil
+	return binding, mac, nil
+}
+
+// CompactProjectionIdentityMetadata returns only immutable metadata for
+// managed compact projection scanning; no controller session is exposed.
+func CompactProjectionIdentityMetadata(dir string) (string, Binding, string, error) {
+	r, err := readRecord(filepath.Join(dir, recordName), true)
+	if err != nil {
+		return "", Binding{}, "", err
+	}
+	if r.Version != projectionVersion {
+		return "", Binding{}, "", ErrInvalid
+	}
+	if r.Binding.SourceKind == "proxmox" && r.Model == profile.Switch48G2 && r.Binding.Node != "" ||
+		r.Binding.SourceKind == "routeros" && (r.Model == profile.GatewayFiber || r.Model == profile.Flex25G8PoE) && r.Binding.Node == "" && r.Binding.SourceEndpoint != "" {
+		return r.Model, r.Binding, r.MAC, nil
+	}
+	return "", Binding{}, "", ErrInvalid
 }

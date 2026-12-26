@@ -233,10 +233,11 @@ This is not
 part of the pinned v0.1.0 quick start; test on an isolated controller.
 
 A separate [compact v3 configuration preview](docs/COMPACT_CONFIG.md)
-supports scoped Proxmox auto-discovery, independent node reconciliation
-and read-only `-doctor`. RouterOS/mixed compact sources remain
-`-check` only. Use a fresh state root and isolated lab; it is not an
-in-place migration of existing deployments.
+supports RouterOS and scoped Proxmox auto-discovery in one process,
+independent reconciliation and source-only read-only `-doctor`.
+Compact RouterOS is a single switch or gateway primary without wired
+client rows; cross-source ownership remains `-check` only. Use a fresh
+state root and isolated lab; this is not an in-place migration.
 
 ## Documentation
 

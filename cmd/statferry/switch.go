@@ -16,7 +16,15 @@ import (
 
 // runSwitchOnly starts exactly one independent USW session and no WAN
 // history, ISP discovery, IPFIX, or virtual gateway adoption.
-func runSwitchOnly(ctx context.Context, settings config.Config, logger *slog.Logger, trace bool, version string) (resultErr error) {
+func runSwitchOnly(ctx context.Context, settings config.Config, logger *slog.Logger, trace bool, version string) error {
+	return runSwitchOnlyWithOpener(ctx, settings, logger, trace, version, nil)
+}
+
+// Compact runtime installs the shared identity gate after read-only mapping
+// and before creating the first inform-capable client. Legacy calls retain
+// their existing state opening path.
+func runSwitchOnlyWithOpener(ctx context.Context, settings config.Config, logger *slog.Logger, trace bool, version string,
+	openState func(config.Config, string, time.Time) (*identity.Store, error)) (resultErr error) {
 	var switched config.SwitchSettings
 	if settings.Switch != nil {
 		switched = *settings.Switch
@@ -30,6 +38,7 @@ func runSwitchOnly(ctx context.Context, settings config.Config, logger *slog.Log
 		return err
 	}
 	mapping, err := discovery.DiscoverSwitchMapping(ctx, bridge, switched.Uplink)
+	mappedAt := time.Now()
 	if err != nil {
 		return err
 	}
@@ -63,7 +72,12 @@ func runSwitchOnly(ctx context.Context, settings config.Config, logger *slog.Log
 	defer collector.Close()
 	collector.ObserveSwitchMapping(mapping)
 	collector.ObservePoEOn(poe, extended)
-	state, err := openSwitchState(settings, switched.MAC)
+	if openState == nil {
+		openState = func(s config.Config, mac string, _ time.Time) (*identity.Store, error) {
+			return openSwitchState(s, mac)
+		}
+	}
+	state, err := openState(settings, switched.MAC, mappedAt)
 	if err != nil {
 		return err
 	}

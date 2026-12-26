@@ -42,6 +42,7 @@ type PVEMultiReport struct {
 var ErrMultiScope = errors.New("conflicting or unavailable multi-host Proxmox identity")
 
 const maxPendingPVEClaims = 8192
+const MaxDynamicPVEScopes = 64
 
 // PVEMulti coordinates current ordered projections and conservative
 // process-local handoff ownership. No source or controller I/O under mu.
@@ -102,7 +103,7 @@ func (c *PVEMulti) ReserveKnownMACs(macs []string) {
 func (c *PVEMulti) AddScope(s PVEMultiScope) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.dynamic || len(c.nodes) >= 64 {
+	if !c.dynamic || len(c.nodes) >= MaxDynamicPVEScopes {
 		return -1, ErrMultiScope
 	}
 	if _, err := NewPVEMulti([]PVEMultiScope{s}); err != nil {
@@ -397,4 +398,32 @@ func (c *PVEMulti) Prepare(index int, now time.Time) (PVESnapshot, func(bool), P
 		}
 	}
 	return out, finish, report
+}
+
+// ReserveDeviceMAC protects a compact non-PVE primary before its first
+// inform. A current PVE configuration or unresolved sent claim using this
+// MAC blocks admission, rather than inventing a replacement identity.
+func (c *PVEMulti) ReserveDeviceMAC(mac string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.dynamic || !identity.ValidCompanionMAC(mac) {
+		return ErrMultiScope
+	}
+	now := time.Now()
+	all := c.freshSnapshots(now)
+	for i, n := range c.nodes {
+		if n.scope.KnownMAC == mac || n.scope.ParentMAC == mac || n.claims[claimKey{mac: mac}] {
+			return ErrMultiScope
+		}
+		if all[i].Fresh {
+			for _, m := range n.nics {
+				if m == mac {
+					return ErrMultiScope
+				}
+			}
+		}
+	}
+	c.reserved[mac] = true
+	c.clearConflictingTraffic(now)
+	return nil
 }

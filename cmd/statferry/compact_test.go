@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-func TestCompactV3CLIUnsupportedMixedIsLocalCheckOnly(t *testing.T) {
+func TestCompactV3CLIUnsupportedOwnershipIsLocalCheckOnly(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -27,7 +27,7 @@ func TestCompactV3CLIUnsupportedMixedIsLocalCheckOnly(t *testing.T) {
 	state := filepath.Join(dir, "state-not-created")
 	body := fmt.Sprintf(`version: 3
 state_root: %s
-controller: {inform_url: %s/inform}
+controller: {inform_url: %s/inform, client_ownership: pve-preferred}
 sources:
   routeros:
     kind: routeros
@@ -54,7 +54,7 @@ sources:
 				if code != 0 || !strings.Contains(out.String(), "run -doctor") {
 					t.Fatalf("check: %d %s %s", code, out.String(), log.String())
 				}
-			} else if code != 1 || !strings.Contains(out.String()+log.String(), "configuration") && !strings.Contains(out.String()+log.String(), "Proxmox-only") && !strings.Contains(out.String()+log.String(), "use -check") {
+			} else if code != 1 || !strings.Contains(out.String()+log.String(), "configuration") && !strings.Contains(out.String()+log.String(), "client ownership policy") && !strings.Contains(out.String()+log.String(), "use -check") {
 				t.Fatalf("unsupported mode result %d %s %s", code, out.String(), log.String())
 			}
 			for _, private := range []string{"PRIVATE-USER", "12345678-1234-1234-1234-123456789abc", server.URL, dir} {

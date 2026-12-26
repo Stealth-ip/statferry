@@ -270,3 +270,47 @@ func TestMultiPVEDiscoveryPreservesOnlyMeasuredUptime(t *testing.T) {
 		t.Fatal("discovery emitted expired uptime")
 	}
 }
+
+func TestCompactRouterPrimaryReservationRequiresNoCurrentOrPendingPVEClient(t *testing.T) {
+	c := NewDynamicPVEMulti()
+	scopes := multiScopes("")
+	index, err := c.AddScope(scopes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Register(index, identity.Record{Model: profile.Switch48G2, MAC: scopes[0].KnownMAC, Binding: scopes[0].Binding}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	a := guest(proxmox.QEMU, 100, 0, multiMAC, proxmox.Running)
+	multiObserve(t, c, index, multiInv(scopes, 0, now, a))
+	if err = c.ReserveDeviceMAC(multiMAC); err == nil {
+		t.Fatal("current logical NIC accepted as router primary")
+	}
+	if err = c.ReserveDeviceMAC(scopes[0].ParentMAC); err == nil {
+		t.Fatal("configured parent accepted as router primary")
+	}
+	if err = c.ReserveDeviceMAC(scopes[0].KnownMAC); err == nil {
+		t.Fatal("existing device MAC accepted as router primary")
+	}
+	snapshot, finish, _ := c.Prepare(index, now)
+	if !hasLogical(snapshot) {
+		t.Fatal("claim not reserved")
+	}
+	c.Withdraw(index)
+	finish(false)
+	if err = c.ReserveDeviceMAC(multiMAC); err == nil {
+		t.Fatal("uncertain old client ownership forgotten")
+	}
+	_, ack, _ := c.Prepare(index, time.Now())
+	ack(true)
+	if err = c.ReserveDeviceMAC(multiMAC); err != nil {
+		t.Fatal(err)
+	}
+	multiObserve(t, c, index, multiInv(scopes, 0, time.Now(), a))
+	snapshot, finish, _ = c.Prepare(index, time.Now())
+	finish(true)
+	if hasLogical(snapshot) {
+		t.Fatal("new guest row conflicts with reserved router identity")
+	}
+}

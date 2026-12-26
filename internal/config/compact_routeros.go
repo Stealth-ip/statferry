@@ -1,0 +1,89 @@
+package config
+
+import (
+	"errors"
+	"path/filepath"
+
+	"statferry/internal/profile"
+	"statferry/internal/source"
+)
+
+func (c CompactConfig) SupportsCompactRuntime() bool {
+	if c.Controller.ClientOwnership != nil || len(c.Sources) == 0 {
+		return false
+	}
+	for _, s := range c.Sources {
+		if s.Kind != source.Proxmox && s.Kind != source.RouterOS {
+			return false
+		}
+	}
+	return true
+}
+func (c CompactConfig) RouterOSSourceIDs() []string {
+	var out []string
+	for _, id := range compactSortedKeys(c.Sources) {
+		if c.Sources[id].Kind == source.RouterOS {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// RouterOSInstance uses the existing v2 automatic mapping and profile path.
+// The compact primary is one device only. Optional reads, companion, wired
+// clients and ownership policy are not silently enabled.
+func (c CompactConfig) RouterOSInstance(id string) (Config, error) {
+	s, ok := c.Sources[id]
+	if !ok || s.Kind != source.RouterOS || s.Mode == nil {
+		return Config{}, errors.New("compact RouterOS source is outside configured scope")
+	}
+	r := RouterOS{Endpoint: string(s.Endpoint), CAFile: string(s.CAFile), PasswordFile: string(s.Auth.SecretFile)}
+	if s.Auth.ID != nil {
+		r.inlineUsername = string(*s.Auth.ID)
+	}
+	if s.Auth.IDFile != nil {
+		r.UsernameFile = string(*s.Auth.IDFile)
+	}
+	origin, err := compactRouterOrigin(r)
+	if err != nil {
+		return Config{}, err
+	}
+	var model string
+	switch *s.Mode {
+	case "switch":
+		model = profile.Flex25G8PoE
+	case "gateway":
+		model = profile.GatewayFiber
+	default:
+		return Config{}, errors.New("compact RouterOS mode unsupported")
+	}
+	dir := filepath.Join(string(c.StateRoot), "sources", id, "routeros", "primary")
+	if !compactPath(dir) {
+		return Config{}, ErrCompactState
+	}
+	instance, err := (versionedConfig{Version: 2, Source: versionedSource{Kind: source.RouterOS, ID: compactDerivedID("router", id, "primary"), RouterOS: &r},
+		Projection: versionedProjection{ID: compactDerivedID("primary", id, "routeros"), Profile: model, InformURL: string(c.Controller.InformURL), InformInterval: c.Controller.InformInterval, StateDir: dir}, Polling: c.Polling}).translate()
+	if err != nil {
+		return Config{}, err
+	}
+	instance.Projection.Binding.SourceEndpoint = "routeros+tls://" + origin
+	if !instance.Projection.Binding.Valid() {
+		return Config{}, errors.New("compact RouterOS origin binding invalid")
+	}
+	return instance, nil
+}
+
+func (c CompactConfig) ConfiguredInstances() ([]Config, error) {
+	out, err := c.ConfiguredPVEInstances()
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range c.RouterOSSourceIDs() {
+		r, err := c.RouterOSInstance(id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"sync"
 	"time"
 
@@ -87,7 +86,7 @@ func compactConfiguredPreflight(c *config.CompactConfig) (config.CompactStateMet
 	if err != nil {
 		return m, nil, err
 	}
-	known, err := c.ConfiguredPVEInstances()
+	known, err := c.ConfiguredInstances()
 	if err != nil {
 		return m, nil, err
 	}
@@ -158,7 +157,7 @@ type compactSupervisor struct {
 	coord   *projection.PVEMulti
 	active  map[compactNodeKey]*compactInformWorker
 	indexes map[compactNodeKey]int
-	lock    *os.File
+	root    *compactIdentityRoot
 	logger  *slog.Logger
 }
 
@@ -185,52 +184,35 @@ func (s *compactSupervisor) stopWorkers(ctx context.Context, keep map[compactNod
 	s.beginStopWorkers(ctx, keep, withdraw, nil)()
 }
 
-func (s *compactSupervisor) openWorker(c compactCandidate, metadata config.PVEInstanceMetadata, inventory proxmox.Inventory) (*compactInformWorker, error) {
+func (s *compactSupervisor) openWorker(ctx context.Context, c compactCandidate, extras []config.Config, inventory proxmox.Inventory) (*compactInformWorker, error) {
 	settings := c.settings
 	idx, known := s.indexes[c.key]
+	if !known && len(s.indexes) >= projection.MaxDynamicPVEScopes {
+		return nil, projection.ErrMultiScope
+	}
+	state, metadata, err := s.root.open(settings, extras, func() bool {
+		return ctx.Err() == nil && (pveInitialPoll{inventory: inventory}).fresh(time.Now(), 2*settings.Polling.Interval+settings.Polling.Timeout)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err = projection.CheckBridgeIdentity(inventory, state.Current().MAC); err != nil {
+		state.Close()
+		return nil, err
+	}
 	if !known {
-		var err error
 		idx, err = s.coord.AddScope(projection.PVEMultiScope{Binding: settings.Projection.Binding, Origin: metadata.Origin, KnownMAC: metadata.KnownMAC, ParentMAC: metadata.ParentMAC, MaxAge: 2*settings.Polling.Interval + settings.Polling.Timeout})
 		if err != nil {
+			state.Close()
 			return nil, err
 		}
 		s.indexes[c.key] = idx
 	}
-	if err := s.config.PrepareStateDirectory(settings.UniFi.StateDir); err != nil {
-		return nil, err
-	}
-	p := settings.Projection
-	state, err := identity.OpenProjection(settings.UniFi.StateDir, settings.UniFi.InformURL, p.Model, p.Binding.BridgeMAC, p.Binding)
-	if err != nil {
-		return nil, err
-	}
-	if e := projection.CheckBridgeIdentity(inventory, state.Current().MAC); e != nil {
-		state.Close()
-		return nil, e
-	}
-	freshMeta, e := s.config.CompactStatePreflight()
-	if e != nil {
-		state.Close()
-		return nil, e
-	}
-	if _, e = freshMeta.InspectInstance(settings); e != nil {
-		state.Close()
-		return nil, e
-	}
-	configured, e := s.config.ConfiguredPVEInstances()
-	if e != nil {
-		state.Close()
-		return nil, e
-	}
-	if _, e = freshMeta.PreflightInstances(append(configured, settings)); e != nil {
-		state.Close()
-		return nil, e
-	}
-	s.coord.ReserveKnownMACs(freshMeta.ReservedMACs())
 	if err = s.coord.Register(idx, state.Current()); err != nil {
 		state.Close()
 		return nil, err
 	}
+	p := settings.Projection
 	client, err := unifi.NewCoordinatedPVE(state, p.Uplink, func(now time.Time) projection.PVESnapshot { return s.coord.Discovery(idx, now) }, func(now time.Time) (projection.PVESnapshot, func(bool)) {
 		snap, finish, _ := s.coord.Prepare(idx, now)
 		return snap, finish
@@ -243,6 +225,9 @@ func (s *compactSupervisor) openWorker(c compactCandidate, metadata config.PVEIn
 }
 
 func (s *compactSupervisor) reconcile(ctx context.Context) error {
+	if s.root == nil {
+		s.root = &compactIdentityRoot{config: s.config, coord: s.coord}
+	}
 	discovery := discoverCompactPVE(ctx, s.config)
 	for _, r := range discovery {
 		if r.err != nil {
@@ -270,19 +255,14 @@ func (s *compactSupervisor) reconcile(ctx context.Context) error {
 	}
 	// Revalidate every known binding, including dormant aliases/collisions,
 	// before any new state directory or inform can be created this round.
-	stateMeta, configured, err := compactConfiguredPreflight(s.config)
-	if err != nil {
-		return err
-	}
-	all := append([]config.Config(nil), configured...)
+	all := make([]config.Config, 0, len(candidates))
 	for _, c := range candidates {
 		all = append(all, c.settings)
 	}
-	metadata, err := stateMeta.PreflightInstances(all)
+	metadata, err := s.root.preflight(all)
 	if err != nil {
 		return err
 	}
-	s.coord.ReserveKnownMACs(stateMeta.ReservedMACs())
 	desired := map[compactNodeKey]bool{}
 	for _, c := range candidates {
 		desired[c.key] = true
@@ -348,26 +328,6 @@ func (s *compactSupervisor) reconcile(ctx context.Context) error {
 		s.logger.Warn("no fresh compact Proxmox nodes admitted; verify scoped API access and node status")
 		return nil
 	}
-	if s.lock == nil {
-		s.lock, err = s.config.LockCompactRoot()
-		if err != nil {
-			return err
-		}
-		// Re-check after acquiring the root lock, before creating any identity.
-		stateMeta, configured, err = compactConfiguredPreflight(s.config)
-		if err != nil {
-			return err
-		}
-		all = append([]config.Config(nil), configured...)
-		for _, r := range fresh {
-			all = append(all, r.candidate.settings)
-		}
-		metadata, err = stateMeta.PreflightInstances(all)
-		if err != nil {
-			return err
-		}
-		s.coord.ReserveKnownMACs(stateMeta.ReservedMACs())
-	}
 	// Complete the bounded fresh cohort before starting new inform workers.
 	// Existing workers continue to send their old fresh snapshots while source
 	// polls run, and latest ownership conflict facts are applied on each Observe.
@@ -383,7 +343,7 @@ func (s *compactSupervisor) reconcile(ctx context.Context) error {
 		w := s.active[c.key]
 		newlyActivated := w == nil
 		if w == nil {
-			w, err = s.openWorker(c, metadata[c.settings.Projection.Binding.SourceID], r.inventory)
+			w, err = s.openWorker(ctx, c, all, r.inventory)
 			if err != nil {
 				s.logger.Warn("compact Proxmox node identity activation unavailable", "reason", err.Error())
 				continue
@@ -420,21 +380,9 @@ func (s *compactSupervisor) reconcile(ctx context.Context) error {
 	return nil
 }
 
-func runCompactPVE(ctx context.Context, c *config.CompactConfig, logger *slog.Logger, version string) error {
-	if !c.SupportsPVECompact() {
-		return errors.New("compact runtime currently supports Proxmox-only sources without ownership policy")
-	}
-	s := compactSupervisor{config: c, coord: projection.NewDynamicPVEMulti(), active: map[compactNodeKey]*compactInformWorker{}, indexes: map[compactNodeKey]int{}, logger: logger}
-	defer func() {
-		s.stopWorkers(ctx, nil, false)
-		if s.lock != nil {
-			s.lock.Close()
-		}
-	}()
-	if _, _, err := compactConfiguredPreflight(c); err != nil {
-		return err
-	}
-	logger.Info("service started", "mode", "compact-proxmox", "version", version)
+func runCompactPVEWorker(ctx context.Context, c *config.CompactConfig, root *compactIdentityRoot, logger *slog.Logger) error {
+	s := compactSupervisor{config: c, coord: root.coord, root: root, active: map[compactNodeKey]*compactInformWorker{}, indexes: map[compactNodeKey]int{}, logger: logger}
+	defer s.stopWorkers(ctx, nil, false)
 	for ctx.Err() == nil {
 		next := time.Now().Add(c.Polling.Interval)
 		if err := s.reconcile(ctx); err != nil {
@@ -448,8 +396,8 @@ func runCompactPVE(ctx context.Context, c *config.CompactConfig, logger *slog.Lo
 }
 
 func runCompactPVEDoctor(ctx context.Context, c *config.CompactConfig, out io.Writer) int {
-	if !c.SupportsPVECompact() {
-		fmt.Fprintln(out, "FAIL Compact doctor currently supports Proxmox-only sources without ownership policy; use -check.")
+	if !c.SupportsCompactRuntime() || len(c.PVESourceIDs()) == 0 {
+		fmt.Fprintln(out, "FAIL Compact Proxmox doctor has no eligible source or unsupported policy.")
 		return 1
 	}
 	meta, known, err := compactConfiguredPreflight(c)
