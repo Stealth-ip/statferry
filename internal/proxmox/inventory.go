@@ -1,0 +1,218 @@
+package proxmox
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type GuestKind string
+
+const (
+	QEMU GuestKind = "qemu"
+	LXC  GuestKind = "lxc"
+)
+
+type RunState uint8
+
+const (
+	Unknown RunState = iota
+	Running
+	Stopped
+)
+
+// NICKey deliberately excludes MAC and node. Moving a guest or changing
+// its MAC must not invent a different logical NIC.
+type NICKey struct {
+	SourceID string
+	Kind     GuestKind
+	VMID     int
+	Index    int
+}
+
+// NIC is configuration evidence only, not a link observation.
+type NIC struct {
+	Key                  NICKey
+	Bridge               string
+	MAC                  string
+	VLAN                 int // zero means no explicitly configured tag
+	Trunks               []VLANRange
+	AdministrativelyDown bool
+}
+
+type VLANRange struct{ First, Last int }
+
+type Guest struct {
+	Kind  GuestKind
+	VMID  int
+	State RunState
+	NICs  []NIC
+}
+type Inventory struct {
+	SourceID   string
+	Node       string
+	ObservedAt time.Time
+	Guests     []Guest
+	// API lists are filtered by caller VM.Audit privileges. Even a successful
+	// poll cannot establish all guests on the node unless ACLs are known.
+	VisibleOnly bool
+}
+
+type apiBool bool
+
+func (b *apiBool) UnmarshalJSON(data []byte) error {
+	switch string(data) {
+	case "1", "true":
+		*b = true
+	case "0", "false":
+		*b = false
+	default:
+		return ErrResponse
+	}
+	return nil
+}
+
+type guestStatus struct {
+	VMID      int     `json:"vmid"`
+	Status    string  `json:"status"`
+	QMPStatus string  `json:"qmpstatus"`
+	Template  apiBool `json:"template"`
+	Lock      string  `json:"lock"`
+}
+
+func (a *Adapter) Poll(parent context.Context) (Inventory, error) {
+	ctx, cancel := context.WithTimeout(parent, a.timeout)
+	defer cancel()
+	var version struct {
+		Version string `json:"version"`
+	}
+	if err := a.get(ctx, "/version", false, &version); err != nil {
+		return Inventory{}, err
+	}
+	major, _, _ := strings.Cut(version.Version, ".")
+	if major != "9" {
+		return Inventory{}, ErrVersion
+	}
+	nodePath := "/nodes/" + a.settings.Node
+	if a.settings.Cluster != "" {
+		var members []struct {
+			Type    string
+			Name    string
+			Online  apiBool
+			Quorate apiBool
+		}
+		if err := a.get(ctx, "/cluster/status", false, &members); err != nil {
+			return Inventory{}, err
+		}
+		clusters, nodes := 0, 0
+		for _, member := range members {
+			if member.Type == "cluster" {
+				if member.Name != a.settings.Cluster || !bool(member.Quorate) {
+					return Inventory{}, ErrScope
+				}
+				clusters++
+			}
+			if member.Type == "node" && member.Name == a.settings.Node {
+				if !bool(member.Online) {
+					return Inventory{}, ErrScope
+				}
+				nodes++
+			}
+		}
+		if clusters != 1 || nodes != 1 {
+			return Inventory{}, ErrScope
+		}
+	}
+	var nodeStatus struct {
+		PVEVersion string `json:"pveversion"`
+	}
+	if err := a.get(ctx, nodePath+"/status", false, &nodeStatus); err != nil {
+		return Inventory{}, err
+	}
+	if !strings.HasPrefix(nodeStatus.PVEVersion, "pve-manager/9.") {
+		return Inventory{}, ErrVersion
+	}
+	var guests []Guest
+	seen := map[int]bool{}
+	selected := 0
+	nicCount := 0
+	for _, kind := range []GuestKind{QEMU, LXC} {
+		base := nodePath + "/" + string(kind)
+		var list []guestStatus
+		if err := a.get(ctx, base, false, &list); err != nil {
+			return Inventory{}, err
+		}
+		if len(list) > maxGuests {
+			return Inventory{}, ErrIncomplete
+		}
+		for _, row := range list {
+			if row.VMID < 100 || row.VMID > 999999999 || seen[row.VMID] {
+				return Inventory{}, ErrIncomplete
+			}
+			seen[row.VMID] = true
+			if len(a.settings.GuestIDs) > 0 && !slices.Contains(a.settings.GuestIDs, row.VMID) {
+				continue
+			}
+			selected++
+			if selected > maxGuests {
+				return Inventory{}, ErrIncomplete
+			}
+			if bool(row.Template) {
+				continue
+			}
+			guestPath := base + "/" + strconv.Itoa(row.VMID)
+			var status guestStatus
+			if err := a.get(ctx, guestPath+"/status/current", false, &status); err != nil {
+				return Inventory{}, err
+			}
+			if status.VMID != row.VMID {
+				return Inventory{}, ErrIncomplete
+			}
+			var raw json.RawMessage
+			if err := a.get(ctx, guestPath+"/config", true, &raw); err != nil {
+				return Inventory{}, err
+			}
+			nics, template, locked, err := parseConfig(raw, a.sourceID, kind, row.VMID, a.settings.Bridges)
+			if err != nil {
+				return Inventory{}, err
+			}
+			if template || bool(status.Template) {
+				continue
+			}
+			state := Unknown
+			if !locked && row.Lock == "" && status.Lock == "" && row.Status == status.Status {
+				switch status.Status {
+				case "running":
+					if kind == LXC || status.QMPStatus == "running" {
+						state = Running
+					}
+				case "stopped":
+					state = Stopped
+				}
+			}
+			nicCount += len(nics)
+			if nicCount > 4096 {
+				return Inventory{}, ErrIncomplete
+			}
+			guests = append(guests, Guest{Kind: kind, VMID: row.VMID, State: state, NICs: nics})
+		}
+	}
+	for _, id := range a.settings.GuestIDs {
+		if !seen[id] {
+			return Inventory{}, ErrIncomplete
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return Inventory{}, err
+	}
+	slices.SortFunc(guests, func(a, b Guest) int { return a.VMID - b.VMID })
+	return Inventory{SourceID: a.sourceID, Node: a.settings.Node, ObservedAt: time.Now(), Guests: guests, VisibleOnly: true}, nil
+}
+
+func (k NICKey) String() string {
+	return fmt.Sprintf("%s/%s/%d/net%d", k.SourceID, k.Kind, k.VMID, k.Index)
+}

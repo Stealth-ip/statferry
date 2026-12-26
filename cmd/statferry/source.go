@@ -2,6 +2,7 @@ package main
 
 import (
 	"statferry/internal/config"
+	"statferry/internal/proxmox"
 	"statferry/internal/routeros"
 	"statferry/internal/source"
 )
@@ -27,4 +28,21 @@ func openRouterOS(router config.RouterOS, polling config.Polling, wired *config.
 		return nil, source.ErrInvalidAdapter
 	}
 	return collector, nil
+}
+
+func openProxmox(settings config.Config) (source.Poller[proxmox.Inventory], error) {
+	registry, err := source.New(proxmox.Registration(settings.Projection.Binding.SourceID, *settings.Proxmox, settings.Polling))
+	if err != nil {
+		return nil, err
+	}
+	adapter, err := registry.Open(source.Proxmox)
+	if err != nil {
+		return nil, err
+	}
+	poller, ok := adapter.(source.Poller[proxmox.Inventory])
+	if !ok {
+		adapter.Close()
+		return nil, source.ErrInvalidAdapter
+	}
+	return poller, nil
 }

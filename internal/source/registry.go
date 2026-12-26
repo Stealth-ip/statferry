@@ -10,7 +10,10 @@ import (
 // Kind is a built-in adapter identifier, not a network or device identifier.
 type Kind string
 
-const RouterOS Kind = "routeros"
+const (
+	RouterOS Kind = "routeros"
+	Proxmox  Kind = "proxmox"
+)
 
 var (
 	ErrInvalidRegistration = errors.New("invalid source registration")

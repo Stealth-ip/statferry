@@ -2,8 +2,9 @@
 
 **Status** — Accepted design, staged implementation. Legacy compatibility
 coverage, the built-in RouterOS registry, built-in model profiles and
-opt-in configuration are implemented. Proxmox inventory and projection
-are still pending. USL48 is available for offline configuration validation only.
+opt-in configuration are implemented. Proxmox read-only inventory and
+doctor are implemented with synthetic verification; the USL48 projection
+and real node/ACL acceptance are still pending.
 
 ## Context
 

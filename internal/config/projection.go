@@ -12,9 +12,8 @@ import (
 	"statferry/internal/source"
 )
 
-// ProxmoxSource is recognized in versioned configuration as an offline-only
-// pairing. No live adapter is registered until inventory support lands.
-const ProxmoxSource source.Kind = "proxmox"
+// The Proxmox projection remains disabled until stage 5.
+const ProxmoxSource = source.Proxmox
 
 type Projection struct {
 	Model   string
@@ -34,6 +33,7 @@ type versionedSource struct {
 	Kind     source.Kind `yaml:"kind"`
 	ID       string      `yaml:"id"`
 	RouterOS *RouterOS   `yaml:"routeros"`
+	Proxmox  *Proxmox    `yaml:"proxmox"`
 }
 
 type versionedProjection struct {
@@ -61,8 +61,8 @@ func (v versionedConfig) translate() (Config, error) {
 	}
 	switch v.Source.Kind {
 	case source.RouterOS:
-		if v.Source.RouterOS == nil {
-			return Config{}, errors.New("source.routeros is required for a RouterOS source")
+		if v.Source.RouterOS == nil || v.Source.Proxmox != nil {
+			return Config{}, errors.New("a RouterOS source requires source.routeros and excludes source.proxmox")
 		}
 		settings.RouterOS = *v.Source.RouterOS
 		switch projected.Profile {
@@ -78,6 +78,7 @@ func (v versionedConfig) translate() (Config, error) {
 			return Config{}, errors.New("projection.profile is not supported for a RouterOS source")
 		}
 	case ProxmoxSource:
+		settings.Proxmox = v.Source.Proxmox
 		if projected.Profile != profile.Switch48G2 || v.Source.RouterOS != nil || projected.Switch != nil {
 			return Config{}, errors.New("a Proxmox source requires the USL48 profile and no RouterOS settings")
 		}

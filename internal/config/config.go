@@ -24,6 +24,7 @@ const ModeSwitchOnly = "switch-only"
 
 type Config struct {
 	Projection     *Projection     `yaml:"-"`
+	Proxmox        *Proxmox        `yaml:"-"`
 	Mode           string          `yaml:"mode"`
 	Switch         *SwitchSettings `yaml:"switch"`
 	RouterOS       RouterOS        `yaml:"routeros"`
@@ -150,6 +151,9 @@ func (c Config) validateWithDirectoryCheck(directoryCheck func(string) bool) err
 			return err
 		}
 		if c.Projection.OfflineOnly() {
+			if c.Proxmox != nil {
+				return c.Proxmox.Validate(c.Polling)
+			}
 			return nil
 		}
 		// The already-checked versioned mount shares legacy RouterOS
