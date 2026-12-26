@@ -309,3 +309,20 @@ func TestPVEDuplicateAcrossOverflowStoppedAndIdentity(t *testing.T) {
 		t.Fatal("resolved prior conflict not withdrawn")
 	}
 }
+
+func TestPVEEarlierSnapshotDoesNotEraseNewerInventory(t *testing.T) {
+	p, _, _ := newTrafficLayout(t)
+	now := time.Now()
+	x := trafficInv(now, 3000, 100, 42, 10, 20)
+	observeTraffic(t, p, x)
+	if early := p.Snapshot(now.Add(-time.Second)); early.Fresh || len(early.Slots) != 0 {
+		t.Fatal("early snapshot falsely returned newer evidence")
+	}
+	if current := p.Snapshot(now); !current.Fresh || len(current.Slots) != 1 || current.Slots[0].LogicalClient == nil || current.Slots[0].Traffic == nil {
+		t.Fatal("early snapshot erased current data")
+	}
+	next := trafficInv(now.Add(2*time.Second), 3002, 102, 42, 20, 40)
+	if got := observeTraffic(t, p, next); got == nil || !got.HasRates || got.RXBitsPerSecond != 40 {
+		t.Fatal("early snapshot erased rate baseline")
+	}
+}

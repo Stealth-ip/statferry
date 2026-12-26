@@ -45,6 +45,7 @@ type Client struct {
 	snapshot               func(time.Time) telemetry.Snapshot
 	portSpeedTrace         *portSpeedTrace
 	pveSnapshot            func(time.Time) projection.PVESnapshot
+	pvePrepare             func(time.Time) (projection.PVESnapshot, func(bool))
 	pveUplink              *config.PVEUplink
 }
 
@@ -151,6 +152,13 @@ func (c *Client) Run(ctx context.Context, logger *slog.Logger, informInterval ti
 }
 
 func (c *Client) exchange(ctx context.Context, now time.Time) error {
+	var pveFinish func(bool)
+	accepted := false
+	defer func() {
+		if pveFinish != nil {
+			pveFinish(accepted)
+		}
+	}()
 	record := c.state.Current()
 	key := wire.DefaultKey
 	if record.Session.Adopted {
@@ -190,7 +198,13 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 		}
 		payload, err = buildGatewayPayload(record, key, ports, c.started, now, snapshot, peerMAC, virtualWAN, canReassign)
 	} else if record.Model == profile.Switch48G2 && c.pveSnapshot != nil {
-		payload, err = buildPVEPayload(record, key, now, c.pveSnapshot(now), c.pveUplink)
+		var snap projection.PVESnapshot
+		if c.pvePrepare != nil && record.Session.Adopted {
+			snap, pveFinish = c.pvePrepare(now)
+		} else {
+			snap = c.pveSnapshot(now)
+		}
+		payload, err = buildPVEPayload(record, key, now, snap, c.pveUplink)
 	} else {
 		// Registered metadata alone does not enable a live renderer.
 		return errEncode
@@ -224,7 +238,12 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
-	case http.StatusNotFound, http.StatusNoContent:
+	case http.StatusNotFound:
+		// Existing transport behavior remains: 404 is never ownership ACK.
+		return nil
+	case http.StatusNoContent:
+		// A no-content status does not prove the controller processed the
+		// omission; preserve the reservation until a verified reply.
 		return nil
 	case http.StatusOK:
 	default:
@@ -250,11 +269,16 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 		}
 	}
 	next, err := nextSessionWithWAN(record, decoded, wanSlot, validSlot)
-	if err != nil || next == record.Session {
+	if err != nil {
 		return err
+	}
+	if next == record.Session {
+		accepted = true
+		return nil
 	}
 	if err := c.state.SaveSession(next); err != nil {
 		return errSave
 	}
+	accepted = true
 	return nil
 }

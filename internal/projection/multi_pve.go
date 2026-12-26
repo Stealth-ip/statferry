@@ -1,0 +1,348 @@
+package projection
+
+import (
+	"errors"
+	"sync"
+	"time"
+
+	"statferry/internal/identity"
+	"statferry/internal/proxmox"
+)
+
+// PVEMultiScope is immutable operator identity/scope metadata, not a
+// credential or an observed physical link.
+type PVEMultiScope struct {
+	Binding             identity.Binding
+	Origin              string // canonical HTTPS API origin for cluster VMID comparisons
+	KnownMAC, ParentMAC string
+	MaxAge              time.Duration
+}
+type claimKey struct {
+	mac, origin string
+	vmid        int
+}
+type pveMultiNode struct {
+	scope      PVEMultiScope
+	layout     *PVE
+	observedAt time.Time
+	nics       map[PVENICKey]string // all visible selected configured NICs, even overflow
+	guests     map[int]bool
+	// Claims are potential wire ownership, not FDB. Reserve before a request:
+	// a transport error does not prove the controller did not process a frame.
+	claims   map[claimKey]bool
+	sequence uint64
+	inFlight bool
+}
+type PVEMultiReport struct {
+	ConflictingSlots     int
+	WaitingForWithdrawal int
+	PendingLimit         bool
+}
+
+var ErrMultiScope = errors.New("conflicting or unavailable multi-host Proxmox identity")
+
+const maxPendingPVEClaims = 8192
+
+// PVEMulti coordinates current ordered projections and conservative
+// process-local handoff ownership. No source or controller I/O under mu.
+type PVEMulti struct {
+	mu    sync.Mutex
+	nodes []pveMultiNode
+}
+
+func NewPVEMulti(scopes []PVEMultiScope) (*PVEMulti, error) {
+	if len(scopes) == 0 || len(scopes) > 8 {
+		return nil, ErrMultiScope
+	}
+	c := &PVEMulti{nodes: make([]pveMultiNode, len(scopes))}
+	for i, s := range scopes {
+		if !s.Binding.Valid() || s.Binding.SourceKind != "proxmox" || s.Binding.Node == "" || s.Origin == "" || s.MaxAge <= 0 ||
+			(s.KnownMAC != "" && !identity.ValidCompanionMAC(s.KnownMAC)) || (s.ParentMAC != "" && !identity.ValidCompanionMAC(s.ParentMAC)) {
+			return nil, ErrMultiScope
+		}
+		c.nodes[i].scope = s
+	}
+	for i, s := range scopes {
+		for j, o := range scopes {
+			if i != j && (s.Binding.SourceID == o.Binding.SourceID || s.Binding.ProjectionID == o.Binding.ProjectionID ||
+				s.Origin == o.Origin && s.Binding.Node == o.Binding.Node ||
+				s.KnownMAC != "" && s.KnownMAC == o.KnownMAC) {
+				return nil, ErrMultiScope
+			}
+			if s.KnownMAC != "" && s.KnownMAC == o.ParentMAC {
+				return nil, ErrMultiScope
+			}
+		}
+	}
+	return c, nil
+}
+
+// Register establishes one identity-backed in-memory layout only after
+// the caller has satisfied that instance's source/adoption preflight.
+func (c *PVEMulti) Register(index int, record identity.Record) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if index < 0 || index >= len(c.nodes) {
+		return ErrMultiScope
+	}
+	n := &c.nodes[index]
+	if n.layout != nil || record.Binding != n.scope.Binding || !identity.ValidCompanionMAC(record.MAC) ||
+		n.scope.KnownMAC != "" && record.MAC != n.scope.KnownMAC {
+		return ErrMultiScope
+	}
+	for i, o := range c.nodes {
+		if record.MAC == o.scope.ParentMAC || i != index && record.MAC == o.scope.KnownMAC {
+			return ErrMultiScope
+		}
+	}
+	layout, err := NewPVE(record, n.scope.MaxAge, n.scope.ParentMAC)
+	if err != nil {
+		return err
+	}
+	n.scope.KnownMAC = record.MAC
+	n.layout = layout
+	return nil
+}
+func (c *PVEMulti) Observe(index int, inv proxmox.Inventory, now time.Time) (PVEReport, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if index < 0 || index >= len(c.nodes) || c.nodes[index].layout == nil {
+		return PVEReport{}, ErrMultiScope
+	}
+	n := &c.nodes[index]
+	// An old caller must not erase a newer valid scope observation.
+	if !n.observedAt.IsZero() && inv.ObservedAt.Before(n.observedAt) {
+		return PVEReport{}, ErrInventory
+	}
+	report, err := n.layout.Observe(inv, now)
+	if err != nil {
+		n.clearFacts()
+		return report, err
+	}
+	n.observedAt = inv.ObservedAt
+	n.nics = map[PVENICKey]string{}
+	n.guests = map[int]bool{}
+	for _, g := range inv.Guests {
+		n.guests[g.VMID] = true
+		for _, nic := range g.NICs {
+			n.nics[PVENICKey{Kind: string(g.Kind), VMID: g.VMID, Index: nic.Key.Index}] = nic.MAC
+		}
+	}
+	// Remove counter baselines whenever an ambiguity is observed, even
+	// if no inform occurs during that interval.
+	c.clearConflictingTraffic(now)
+	return report, nil
+}
+func (n *pveMultiNode) clearFacts() {
+	n.observedAt = time.Time{}
+	n.nics = nil
+	n.guests = nil
+}
+func (c *PVEMulti) Withdraw(index int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if index < 0 || index >= len(c.nodes) {
+		return
+	}
+	n := &c.nodes[index]
+	if n.layout != nil {
+		n.layout.Withdraw()
+	}
+	n.clearFacts()
+	// Preserve possible old claims until an accepted empty inform.
+}
+func (c *PVEMulti) freshSnapshots(now time.Time) []PVESnapshot {
+	// A caller can capture now before another poll commits. Evaluate against
+	// the latest committed timestamp rather than destroying a newer sample.
+	for _, n := range c.nodes {
+		if now.Before(n.observedAt) {
+			now = n.observedAt
+		}
+	}
+	out := make([]PVESnapshot, len(c.nodes))
+	for i := range c.nodes {
+		n := &c.nodes[i]
+		if n.layout != nil {
+			out[i] = n.layout.Snapshot(now)
+			if !out[i].Fresh {
+				n.clearFacts()
+			}
+		}
+	}
+	return out
+}
+func (c *PVEMulti) reservedMACs() map[string]bool {
+	out := map[string]bool{}
+	for _, n := range c.nodes {
+		if n.scope.KnownMAC != "" {
+			out[n.scope.KnownMAC] = true
+		}
+		if n.scope.ParentMAC != "" {
+			out[n.scope.ParentMAC] = true
+		}
+	}
+	return out
+}
+func (c *PVEMulti) factCounts(all []PVESnapshot) (map[string]int, map[claimKey]int) {
+	macCount := map[string]int{}
+	guestCount := map[claimKey]int{}
+	for i, other := range c.nodes {
+		if !all[i].Fresh {
+			continue
+		}
+		for _, mac := range other.nics {
+			if mac != "" {
+				macCount[mac]++
+			}
+		}
+		for vmid := range other.guests {
+			guestCount[claimKey{origin: other.scope.Origin, vmid: vmid}]++
+		}
+	}
+	return macCount, guestCount
+}
+func (c *PVEMulti) clearConflictingTraffic(now time.Time) {
+	all := c.freshSnapshots(now)
+	macs, guests := c.factCounts(all)
+	reserved := c.reservedMACs()
+	for i, n := range c.nodes {
+		if !all[i].Fresh {
+			continue
+		}
+		var blocked []PVENICKey
+		for key, mac := range n.nics {
+			if mac != "" && (macs[mac] > 1 || reserved[mac]) || guests[claimKey{origin: n.scope.Origin, vmid: key.VMID}] > 1 {
+				blocked = append(blocked, key)
+			}
+		}
+		n.layout.clearTrafficBaselines(blocked)
+	}
+}
+func (c *PVEMulti) outstandingElsewhere(index int, keys []claimKey) bool {
+	for i, n := range c.nodes {
+		if i == index {
+			continue
+		}
+		for _, key := range keys {
+			if n.claims[key] {
+				return true
+			}
+		}
+	}
+	return false
+}
+func claimsFor(n *pveMultiNode, s PVESlot) []claimKey {
+	keys := []claimKey{{origin: n.scope.Origin, vmid: s.Key.VMID}}
+	if m := n.nics[s.Key]; m != "" {
+		keys = append(keys, claimKey{mac: m})
+	}
+	return keys
+}
+
+// Discovery returns only measured fresh node uptime, never guest rows or
+// ownership reservations. Initial adoption needs the same uptime metadata
+// as version 2, without advertising clients until adopted.
+func (c *PVEMulti) Discovery(index int, now time.Time) PVESnapshot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if index < 0 || index >= len(c.nodes) || c.nodes[index].layout == nil {
+		return PVESnapshot{}
+	}
+	snap := c.freshSnapshots(now)[index]
+	return PVESnapshot{Fresh: snap.Fresh, NodeUptimeSeconds: snap.NodeUptimeSeconds}
+}
+
+// Prepare takes the exact outgoing adopted snapshot under a single lock.
+// finish(true) acknowledges ONLY this sent revision and its omissions; a
+// failed or unknown delivery retains previous and in-flight claims.
+func (c *PVEMulti) Prepare(index int, now time.Time) (PVESnapshot, func(bool), PVEMultiReport) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if index < 0 || index >= len(c.nodes) || c.nodes[index].layout == nil {
+		return PVESnapshot{}, func(bool) {}, PVEMultiReport{}
+	}
+	all := c.freshSnapshots(now)
+	n := &c.nodes[index]
+	// The runtime uses exactly one serial client per node. Do not clear
+	// ownership if a second caller somehow prepares while a frame is in
+	// flight: the earlier request may still arrive later.
+	if n.inFlight {
+		return PVESnapshot{}, func(bool) {}, PVEMultiReport{}
+	}
+	out := all[index]
+	var report PVEMultiReport
+	macCount, guestCount := c.factCounts(all)
+	reserved := c.reservedMACs()
+	var blockedBaselines []PVENICKey
+	if out.Fresh && (macCount[n.scope.KnownMAC] > 0 || macCount[n.scope.ParentMAC] > 0) {
+		out.UplinkConflict = true
+	}
+	sent := map[claimKey]bool{}
+	for i := range out.Slots {
+		s := &out.Slots[i]
+		mac := n.nics[s.Key]
+		keys := claimsFor(n, *s)
+		conflict := mac != "" && (macCount[mac] > 1 || reserved[mac]) || guestCount[keys[0]] > 1
+		if conflict {
+			s.Conflict = true
+			s.LogicalClient = nil
+			s.Traffic = nil
+			report.ConflictingSlots++
+			blockedBaselines = append(blockedBaselines, s.Key)
+			continue
+		}
+		if s.LogicalClient == nil && s.Traffic == nil {
+			continue
+		}
+		if c.outstandingElsewhere(index, keys) {
+			s.LogicalClient = nil
+			s.Traffic = nil
+			report.WaitingForWithdrawal++
+			blockedBaselines = append(blockedBaselines, s.Key)
+			continue
+		}
+		for _, key := range keys {
+			sent[key] = true
+		}
+	}
+	// Bound unresolved claims without forgetting any potentially accepted
+	// owner: at the limit send an empty inventory view until an ACK clears
+	// earlier claims. Other nodes remain independently eligible.
+	additions := 0
+	for key := range sent {
+		if !n.claims[key] {
+			additions++
+		}
+	}
+	if len(n.claims)+additions > maxPendingPVEClaims {
+		for i := range out.Slots {
+			out.Slots[i].LogicalClient = nil
+			out.Slots[i].Traffic = nil
+			blockedBaselines = append(blockedBaselines, out.Slots[i].Key)
+		}
+		sent = map[claimKey]bool{}
+		report.PendingLimit = true
+	}
+	n.layout.clearTrafficBaselines(blockedBaselines)
+	if n.claims == nil {
+		n.claims = map[claimKey]bool{}
+	}
+	for key := range sent {
+		n.claims[key] = true
+	}
+	n.sequence++
+	n.inFlight = true
+	seq := n.sequence
+	finish := func(accepted bool) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		// A stale/double ACK cannot affect a later in-flight revision.
+		if node := &c.nodes[index]; node.sequence == seq && node.inFlight {
+			node.inFlight = false
+			if accepted {
+				node.claims = sent
+			}
+		}
+	}
+	return out, finish, report
+}

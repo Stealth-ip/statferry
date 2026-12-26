@@ -157,6 +157,7 @@ func (a *Adapter) Poll(parent context.Context) (Inventory, error) {
 	}
 	var guests []Guest
 	var runtimePlans []lxcRuntimePlan
+	var tapPlans []tapRevalidation
 	seen := map[int]bool{}
 	selected := 0
 	nicCount := 0
@@ -186,7 +187,14 @@ func (a *Adapter) Poll(parent context.Context) (Inventory, error) {
 			}
 			guestPath := base + "/" + strconv.Itoa(row.VMID)
 			var status guestStatus
-			var rawStatus json.RawMessage
+			var rawStatus, raw json.RawMessage
+			// Obtain QEMU current config before the status sample. Optional TAP
+			// evidence receives a bounded config recheck afterward.
+			if kind == QEMU {
+				if err := a.get(ctx, guestPath+"/config", true, &raw); err != nil {
+					return Inventory{}, err
+				}
+			}
 			statusStarted := time.Now()
 			if err := a.get(ctx, guestPath+"/status/current", false, &rawStatus); err != nil {
 				return Inventory{}, err
@@ -198,9 +206,10 @@ func (a *Adapter) Poll(parent context.Context) (Inventory, error) {
 			if status.VMID != row.VMID {
 				return Inventory{}, ErrIncomplete
 			}
-			var raw json.RawMessage
-			if err := a.get(ctx, guestPath+"/config", true, &raw); err != nil {
-				return Inventory{}, err
+			if kind != QEMU {
+				if err := a.get(ctx, guestPath+"/config", true, &raw); err != nil {
+					return Inventory{}, err
+				}
 			}
 			nics, template, locked, err := parseConfig(raw, a.sourceID, kind, row.VMID, a.settings.Bridges)
 			if err != nil {
@@ -222,6 +231,9 @@ func (a *Adapter) Poll(parent context.Context) (Inventory, error) {
 			}
 			if kind == QEMU && state == Running {
 				attachTAPSamples(rawStatus, nics, row.VMID, statusStarted, statusObserved)
+				if slices.ContainsFunc(nics, func(n NIC) bool { return n.TAP != nil }) {
+					tapPlans = append(tapPlans, tapRevalidation{guestIndex: len(guests), path: guestPath})
+				}
 			}
 			nicCount += len(nics)
 			if nicCount > 4096 {
@@ -249,7 +261,17 @@ func (a *Adapter) Poll(parent context.Context) (Inventory, error) {
 	// Read optional namespace inventory only after all required reads have
 	// succeeded. A denied or exhausted optional request must not invalidate
 	// the required inventory or revive an old runtime sample.
+	a.revalidateTAPConfigs(ctx, guests, tapPlans)
 	runtimeEligible := a.observeLXCRuntime(ctx, guests, runtimePlans)
+	// A positive revalidation can replace a previously observed config
+	// with a newer uncertain NIC set. Retain the whole-inventory bound.
+	nicCount = 0
+	for _, g := range guests {
+		nicCount += len(g.NICs)
+	}
+	if nicCount > 4096 {
+		return Inventory{}, ErrIncomplete
+	}
 	if err := parent.Err(); err != nil {
 		return Inventory{}, err
 	}

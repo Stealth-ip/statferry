@@ -23,6 +23,7 @@ import (
 const ModeSwitchOnly = "switch-only"
 
 type Config struct {
+	Instances      []Config        `yaml:"-"` // version 3, PVE-only independent projections
 	Projection     *Projection     `yaml:"-"`
 	Proxmox        *Proxmox        `yaml:"-"`
 	Mode           string          `yaml:"mode"`
@@ -98,7 +99,7 @@ func loadWithDirectoryCheck(path string, directoryCheck func(string) bool) (Conf
 // The collector validates the endpoint, trust, credentials and polling limits.
 func LoadRouterOS(path string) (RouterOS, Polling, error) {
 	parsed, err := readConfig(path)
-	if err == nil && parsed.Projection != nil {
+	if err == nil && (parsed.Projection != nil || len(parsed.Instances) > 0) {
 		err = errors.New("standalone RouterOS diagnostics require unversioned configuration")
 	}
 	return parsed.RouterOS, parsed.Polling, err
@@ -119,17 +120,26 @@ func readConfig(path string) (Config, error) {
 	polling := Polling{Interval: 15 * time.Second, Timeout: 5 * time.Second}
 	parsed := Config{UniFi: UniFi{InformInterval: 10 * time.Second}, Polling: polling}
 	if version := explicitVersion(document); version != nil {
-		if version.Kind != yaml.ScalarNode || version.Tag != "!!int" || version.Value != "2" || !directYAML(&document) {
-			return Config{}, errors.New("versioned configuration requires version: 2 and no YAML aliases, merge keys or null fields")
+		if version.Kind != yaml.ScalarNode || version.Tag != "!!int" || !directYAML(&document) {
+			return Config{}, errors.New("versioned configuration requires version: 2 or 3 and no YAML aliases, merge keys or null fields")
 		}
-		v := versionedConfig{Polling: polling, Projection: versionedProjection{InformInterval: 10 * time.Second}}
-		if err := options.Decode(&v); err != nil {
-			return Config{}, errors.New("version 2 configuration must use known fields and cannot mix legacy settings")
-		}
-		var err error
-		parsed, err = v.translate()
-		if err != nil {
-			return Config{}, err
+		switch version.Value {
+		case "2":
+			v := versionedConfig{Polling: polling, Projection: versionedProjection{InformInterval: 10 * time.Second}}
+			if err := options.Decode(&v); err != nil {
+				return Config{}, errors.New("version 2 configuration must use known fields and cannot mix legacy settings")
+			}
+			parsed, err = v.translate()
+			if err != nil {
+				return Config{}, err
+			}
+		case "3":
+			parsed, err = readMultiConfig(options, polling)
+			if err != nil {
+				return Config{}, err
+			}
+		default:
+			return Config{}, errors.New("versioned configuration requires version: 2 or 3")
 		}
 	} else if err := options.Decode(&parsed); err != nil {
 		return Config{}, errors.New("configuration must be valid YAML with known fields")
@@ -146,6 +156,9 @@ func (c Config) validate() error {
 }
 
 func (c Config) validateWithDirectoryCheck(directoryCheck func(string) bool) error {
+	if c.Instances != nil {
+		return validateMultiConfig(c.Instances, directoryCheck)
+	}
 	if c.Projection != nil {
 		if err := c.validateProjectionMount(directoryCheck); err != nil {
 			return err

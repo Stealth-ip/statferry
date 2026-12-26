@@ -225,7 +225,10 @@ numeric order and show eligible running configured MACs as logical wired
 clients. It does not claim physical attachment, link speed or learned
 forwarding data. Only the controller identity persists; guest port
 positions are recomputed. Optional QEMU TAP measurements and restricted
-read-only LXC namespace diagnostics are separate evidence. This is not
+read-only LXC namespace diagnostics are separate evidence. Version 3 can
+run up to eight independent PVE nodes with conservative logical
+ownership handoff; see the [multi-node configuration](docs/PROXMOX.md#multiple-nodes-in-one-process-version-3).
+This is not
 part of the pinned v0.1.0 quick start; test on an isolated controller.
 
 ## Documentation

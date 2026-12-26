@@ -265,8 +265,13 @@ func (p *PVE) Withdraw() {
 func (p *PVE) Snapshot(now time.Time) PVESnapshot {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	// Drop expired observations and all position assignments from memory.
-	fresh := !p.observedAt.IsZero() && !now.Before(p.observedAt) && now.Sub(p.observedAt) <= p.maxAge
+	// A caller may have obtained a timestamp before a newer poll committed.
+	// That snapshot is unavailable, but must not erase the newer observation.
+	if now.Before(p.observedAt) {
+		return PVESnapshot{}
+	}
+	// Only real expiration withdraws current positions and baselines.
+	fresh := !p.observedAt.IsZero() && now.Sub(p.observedAt) <= p.maxAge
 	if !fresh {
 		p.current = nil
 		p.keys = nil
@@ -298,4 +303,18 @@ func (p *PVE) Snapshot(now time.Time) PVESnapshot {
 		result.Slots = append(result.Slots, entry)
 	}
 	return result
+}
+
+// clearTrafficBaselines is used only by the multi-host coordinator after
+// externally ambiguous ownership. No rate may bridge a withheld observation.
+func (p *PVE) clearTrafficBaselines(keys []PVENICKey) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, k := range keys {
+		if v, ok := p.current[k]; ok {
+			v.tap = nil
+			v.traffic = nil
+			p.current[k] = v
+		}
+	}
 }

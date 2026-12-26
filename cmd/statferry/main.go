@@ -81,6 +81,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if *check {
 		fmt.Fprintln(stdout, "Configuration and local mounts are valid.")
+		if len(settings.Instances) > 0 {
+			fmt.Fprintf(stdout, "%d independent Proxmox USL48 instances validated; run -doctor for read-only preflight.\n", len(settings.Instances))
+		}
 		if settings.Projection != nil && settings.Projection.IsProxmox() {
 			if settings.Proxmox == nil {
 				fmt.Fprintln(stdout, "USL48 configuration is offline-only; Proxmox source settings are required.")
@@ -88,6 +91,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintln(stdout, "USL48 inventory projection configuration validated; run -doctor for read-only API preflight.")
 			}
 		}
+		return 0
+	}
+	if len(settings.Instances) > 0 {
+		if *synthetic || *initCompanion || *compareSNMP || *reportWANMedia || *tracePortSpeed {
+			logger.Error("selected option requires a RouterOS configuration")
+			return 1
+		}
+		if err := runProxmoxMulti(ctx, settings, logger, version); err != nil {
+			logger.Error("bridge stopped", "reason", err.Error(), "version", version)
+			return 1
+		}
+		logger.Info("service stopped", "version", version)
 		return 0
 	}
 	if settings.Projection != nil {

@@ -21,6 +21,9 @@ func runDoctor(ctx context.Context, path string, stdout io.Writer) int {
 		return 1
 	}
 	fmt.Fprintln(stdout, "PASS Configuration and local file/access checks (no state write probe)")
+	if len(settings.Instances) > 0 {
+		return runProxmoxMultiDoctor(ctx, settings, stdout)
+	}
 	if settings.Projection != nil && settings.Projection.IsProxmox() {
 		if settings.Proxmox != nil {
 			return runProxmoxDoctor(ctx, settings, stdout)
