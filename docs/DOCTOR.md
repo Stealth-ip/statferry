@@ -3,7 +3,11 @@
 Use `-doctor` before adoption to check the configured RouterOS API-SSL
 transport, current accounting mappings, available sensor readings, and
 basic reachability of the UniFi controller. It is available from RC3;
-older images such as RC2 do not include it.
+older images such as RC2 do not include it. In the v0.2.0-rc.1
+[compact format](COMPACT_CONFIG.md), doctor validates both source types,
+scoped PVE discovery and visible guest/NIC counts, but is explicitly
+source-only: it makes no controller connection, inform, adoption, identity
+creation or state write. It is not a substitute for controller acceptance.
 
 With a configured container deployment on the intended restricted lab
 network, use the same image and configuration as the service. For a
@@ -23,8 +27,9 @@ For a local development build:
 ./statferry -config /path/to/config.yaml -doctor
 ```
 
-Unlike the offline `-check`, doctor needs network access to the router and
-controller. Do not run it on the offline validation service with
+Unlike the offline `-check`, doctor needs network access to the configured
+sources. Legacy RouterOS doctor additionally checks controller reachability;
+compact doctor does not contact the controller. Do not run it on the offline validation service with
 `network_mode: none`. The existing network restriction prerequisite still
 applies; the default Docker bridge does not enforce egress restrictions.
 
@@ -49,8 +54,8 @@ applies; the default Docker bridge does not enforce egress restrictions.
 - **INFO**: scope and limits, not a measured result.
 
 RouterOS diagnostics use one authenticated session with the configured
-poll timeout capped at ten seconds. The controller connection is
-independently bounded by the same cap. For an HTTP endpoint, only the
+poll timeout capped at ten seconds. The legacy RouterOS controller connection is independently bounded by the
+same cap. For an HTTP endpoint, only the
 TCP connection is checked. For HTTPS, the TLS handshake must also verify
 the certificate and hostname with the normal system trust store. No
 HTTP request or inform is sent; reachability is not proof that adoption
@@ -59,7 +64,9 @@ or the controller's inform protocol will work.
 Doctor validates configuration and reads the mounted trust/credential
 files. It checks state-directory owner and access permissions without
 writing even a temporary file, taking an identity lock, creating an
-identity or reading the saved adoption state. It therefore does not prove
+identity. Legacy doctor does not read saved adoption state; compact doctor
+also checks existing identity metadata/bindings read-only if present.
+It therefore does not prove
 future actual writability, lock availability, or compatibility of a
 saved identity/layout. The virtual mapping shown is based on current
 configuration/discovery, not an assertion of controller-assigned slots.

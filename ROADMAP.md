@@ -51,11 +51,12 @@ stage has a separate review and does not change a production deployment.
    USL48 port and firmware metadata from source adapters. The strict
    opt-in configuration binds one source and projection to a dedicated
    state directory. Existing configuration and adoption records are unchanged.
-4. **Proxmox read-only inventory (implemented, synthetic verification).**
+4. **Proxmox read-only inventory (implemented, scoped real verification).**
    Add scoped node and bridge selection, current VM/LXC config and status
    acquisition, and doctor diagnostics. Verified TLS, GET-only and bounded
    inventory; minimum audit privileges checked against upstream APIs.
-   Real node/ACL verification remains in stage 6. See [preflight](docs/PROXMOX.md).
+   Scoped PVE 9 preflight passed on two real nodes; this does not establish
+   all guest or API permissions. See [preflight](docs/PROXMOX.md).
 5. **Proxmox switch projection (implemented, isolated verification).**
    Assign up to 47 current NICs in numerical VMID/net order plus copper
    uplink 48 on USL48. Persist identity/adoption only; compact after
@@ -63,25 +64,31 @@ stage has a separate review and does not change a production deployment.
    as logical inventory clients, not learned forwarding evidence. Suppress
    stopped/disabled/conflicting clients and withdraw stale observations.
    See [ADR 0023](docs/adr/0023-stateless-proxmox-logical-inventory.md).
-6. **Multi-host coordinator (implemented, synthetic validation).**
+6. **Multi-host coordinator (implemented, synthetic and scoped real validation).**
    Opt-in PVE-only version 3, independent per-node sessions, shared
    current ownership validation and acknowledged migration handoff.
    Preserve version 2 identity bindings and stateless ordered slots.
    See [ADR 0024](docs/adr/0024-coordinate-proxmox-instances.md).
-7. **Isolated controller acceptance.** Verify adoption, restart, reordered
-   inventory, VLANs, start/stop, migration and outage recovery. Confirm
-   both parent and child port numbers and no duplicate clients. Then
-   repeat with a scoped real Proxmox API before claiming support.
+7. **Isolated controller acceptance (partial real acceptance).** Two
+   scoped PVE nodes and one real RB5009 gateway remained Online together
+   with preserved identities, four exact logical client slots and measured
+   QEMU/WAN counters. Reordered inventory, VLANs, start/stop, migration,
+   outage recovery and physical parent ports still require further real
+   acceptance; do not infer them from inventory.
 
 ## Compact configuration evolution
 
-1. Strict compact v3 schema with shared controller, named sources and
-   generic auth; offline validation only.
-2. Read-only Proxmox automatic discovery with exact node audit scope.
-3. Independent mixed RouterOS and Proxmox runtime in one process.
-4. Opt-in cross-source logical ownership coordination.
-5. Explicit existing-state/adoption migration, compatibility review
-   and isolated controller acceptance.
+1. **Implemented:** strict compact v3 schema with shared controller,
+   named sources and generic mounted-file auth.
+2. **Implemented:** read-only Proxmox automatic discovery with exact
+   node audit scope and independent reconciliation.
+3. **Implemented:** independent mixed RouterOS and Proxmox runtime in
+   one process, including source-only `-doctor`.
+4. **Implemented:** opt-in cross-source logical ownership coordination.
+5. **Implemented:** explicit offline compatible-state/adoption import,
+   fixture-tested without touching the old stores. Scoped real combined
+   telemetry and identity reconnect are verified; actual import/cutover
+   and broader lifecycle/physical topology acceptance remain separate.
 
 See [compact configuration preview](docs/COMPACT_CONFIG.md).
 

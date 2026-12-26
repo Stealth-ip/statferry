@@ -3,6 +3,11 @@
 The [Compose example](../compose.yaml) is for a fresh installation with a
 separate gateway and Flex companion. It pins the same published multiarch
 GHCR v0.1.0 image as the [quick start](../README.md#3-validate-start-and-adopt).
+This checked-in Compose example stays on the **stable v0.1.0** legacy
+format; it does not run compact v3. For the separately versioned
+v0.2.0-rc.1 mixed preview, see [compact configuration](COMPACT_CONFIG.md)
+and use a dedicated fresh state volume, explicit RC image, and restricted
+network with the additional PVE trust/credential mounts.
 A Docker Engine with the Compose v2 plugin is required. No Docker registry
 login is required. For switch-only mode, use the single-state-volume
 [Docker CLI quick start](../README.md#quick-start) instead.

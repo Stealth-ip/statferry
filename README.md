@@ -39,6 +39,64 @@ For installations prioritizing native Wi-Fi client activity, see the
 [switch-only mode](docs/CONFIGURATION.md#switch-only-mode-rb5009).
 It omits virtual gateway features and does not change the physical router.
 
+## v0.2.0-rc.1: compact mixed-source preview
+
+The opt-in **v0.2.0-rc.1** prerelease adds a compact configuration for one
+StatFerry process to represent a MikroTik router and audited Proxmox nodes.
+After the RC is published, use its explicit version tag
+`ghcr.io/stealth-ip/statferry:v0.2.0-rc.1` (pin the immutable digest from its
+[release record](https://github.com/Stealth-ip/statferry/releases/tag/v0.2.0-rc.1)).
+Until promotion, use the verified SHA image from CI for isolated testing.
+The stable `v0.1.0` image and `latest` remain separate; the stable quick
+start below is not a compact configuration example.
+
+Example: one RB5009 as a UXG-Fiber gateway and one Proxmox API origin
+for the audited nodes in a cluster. The gateway has an aggregate LAN
+and no implicit Flex companion. This uses mounted read-only CA and
+credential files; replace all example endpoints and create a **fresh**
+dedicated state volume for `/var/lib/statferry`.
+
+```yaml
+version: 3
+controller:
+  inform_url: http://unifi.example.invalid:8080/inform
+sources:
+  mikrotik:
+    kind: routeros
+    endpoint: 192.0.2.1:8729
+    ca_file: /run/config/router-ca.pem
+    auth:
+      id_file: /run/secrets/routeros_user
+      secret_file: /run/secrets/routeros_password
+    mode: gateway
+  proxmox:
+    kind: proxmox
+    endpoint: https://pve.example.invalid:8006
+    ca_file: /run/config/pve-ca.pem
+    auth:
+      id_file: /run/secrets/pve_token_id
+      secret_file: /run/secrets/pve_token_secret
+```
+
+Proxmox discovers nodes with the dedicated token's verified audit scope;
+use `nodes` and node overrides to restrict scope explicitly. Check the
+configuration with `-check` and perform source-only read-only `-doctor`
+before adoption. Use a restricted network and owner-controlled state and
+secret permissions for the container (UID/GID 10001). See the full
+[compact configuration guide](docs/COMPACT_CONFIG.md) and
+[Proxmox privileges and limits](docs/PROXMOX.md).
+
+A real isolated Network 11.1.61 lab verified one UXG-Fiber and two USL48
+nodes Online together with their existing identities, observed WAN IPv4,
+ISP metadata, SFP link and counters/rates, and four scoped VM/LXC clients
+on logical green ports. QEMU TAP measurements are separate from guest
+logical activity; LXC per-port traffic and physical parent links were not
+inferred. Gateway mode still has the WAN/Wi-Fi limitation above, even
+while the adopted gateway is offline. Changing from switch-only to
+Gateway requires a new identity/model and [explicit cutover/rollback](docs/COMPACT_CONFIG.md#switch-only-to-gateway-is-a-profile-change),
+not an import of the old switch MAC. No production or migration success
+is implied.
+
 ## Quick start
 
 The first stable version is [v0.1.0](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0).
@@ -216,9 +274,9 @@ clients. See [compatibility](docs/COMPATIBILITY.md) and
 [release notes](docs/RELEASE_NOTES.md) to distinguish historical lab results
 from the published stable release.
 
-### Experimental Proxmox development
+### Experimental Proxmox and compact RC
 
-The development branch also contains an opt-in
+The v0.2.0-rc.1 candidate contains an opt-in
 [Proxmox inventory projection](docs/PROXMOX.md) for PVE 9: represent each
 selected node as a virtual 48-port switch, map current VM/LXC NICs in
 numeric order and show eligible running configured MACs as logical wired
@@ -229,8 +287,9 @@ positions are recomputed. Optional QEMU TAP measurements and restricted
 read-only LXC namespace diagnostics are separate evidence. Version 3 can
 run up to eight independent PVE nodes with conservative logical
 ownership handoff; see the [multi-node configuration](docs/PROXMOX.md#multiple-nodes-in-one-process-version-3).
-This is not
-part of the pinned v0.1.0 quick start; test on an isolated controller.
+This is not part of the pinned v0.1.0 quick start. It was tested on an
+isolated controller with scoped real two-node inventory; see the
+[compatibility evidence](docs/COMPATIBILITY.md).
 
 A separate [compact v3 configuration preview](docs/COMPACT_CONFIG.md)
 supports RouterOS and scoped Proxmox auto-discovery in one process,

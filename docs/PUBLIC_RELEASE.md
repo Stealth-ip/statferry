@@ -43,12 +43,16 @@ as approval to promote a stable release or deploy.
 5. For the next candidate, exercise the [automatic discovery path](TESTING.md#automatic-rb5009-mapping)
    with a fresh identity and explicit-map upgrade/rollback as appropriate.
    Check Compose resolution, offline validation, actual container mounts and
-   retained state. Keep a known-good RC2 explicit configuration for rollback.
+   retained state. Keep the known-good previous image and configuration for
+   rollback.
    Distinguish fixtures, synthetic controller UI and real router readings for
    STP, temperature and Loop Protect.
 6. Record scope and known gaps in [release notes](RELEASE_NOTES.md). Keep
    Matter, historical WAN charts, and unverified UI behavior out of the
    release claims. Only promote a version or `latest` tag after explicit approval.
-   When the verified image is public, align the README and Compose digest pins,
-   the installation examples, version-specific notes and roadmap. Do not
-   advertise main-only configuration against an older published image.
+   When the verified image is public, align the applicable installation
+   examples, version-specific notes and roadmap. An RC keeps stable
+   `latest`, the stable quick start and stable Compose pins unchanged;
+   document its separate version tag and immutable digest in the GitHub
+   prerelease record. Do not advertise main-only configuration against an
+   older published image.

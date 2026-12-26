@@ -1,4 +1,4 @@
-# Compact version 3 configuration (mixed source preview)
+# Compact version 3 configuration (v0.2.0-rc.1 preview)
 
 The compact format is opt-in. Local `-check` validates the complete
 schema; `-doctor` and ordinary startup now support RouterOS and
@@ -6,8 +6,12 @@ Proxmox sources in one process, including either source kind alone.
 Optional RouterOS switch wired-client reporting and coordinated
 cross-source client ownership are supported; both are explicitly scoped
 to eligible observations. An explicit offline migration tool preserves
-compatible existing switch/PVE identities. Live controller acceptance
-remains a separate lab check, not a claim made by the import.
+compatible existing switch/PVE identities. The compact mixed gateway and two-node PVE path has an isolated real
+source/controller acceptance record below; this is not a claim of general
+compatibility or live migration success. The compact schema is not supported
+by the stable v0.1.0 image. After publication, use the explicit
+`ghcr.io/stealth-ip/statferry:v0.2.0-rc.1` tag and pin its verified digest
+from the release record, rather than `latest`.
 
 The existing unversioned RouterOS, version 2 and version 3
 `instances` formats continue to work as before. Use a fresh, dedicated
@@ -17,7 +21,11 @@ old and new representations simultaneously. Use the explicit offline
 migration procedure below if importing compatible identities and
 adoption state.
 
-## Minimal example
+## Minimal gateway + Proxmox example
+
+Use a single verified PVE API origin for a cluster; omitted `nodes`
+selects its currently eligible audit-visible nodes rather than requiring
+one independent token or process per host.
 
 ```yaml
 version: 3
@@ -31,7 +39,7 @@ sources:
     auth:
       id: statferry
       secret_file: /secrets/routeros-secret
-    mode: switch
+    mode: gateway
   proxmox:
     kind: proxmox
     endpoint: https://pve.example.invalid:8006
@@ -40,6 +48,14 @@ sources:
       id: 'statferry@pve!audit'
       secret_file: /secrets/pve-secret
 ```
+
+For a standalone virtual switch instead, use `mode: switch` (no native
+WAN gateway panel). Mount the CA files and authentication files read-only,
+restrict the runtime network to the intended API/inform endpoints, and use
+a dedicated writable state root owned by the application UID. Run
+`statferry -config FILE -check` offline, then `-doctor` on the restricted
+network. Compact doctor reads the sources only, never sends informs or
+creates identities; it does not establish controller adoption.
 
 A compact document uses `controller` and `sources`, never `instances`
 or top-level legacy settings. Both source types can appear in the same
@@ -57,8 +73,10 @@ aggregate LAN is represented, with no implicit companion or extra
 gateway adoption. Compact gateway mode includes the observed bound WAN
 DHCP IPv4 lease when available; denied, ambiguous or absent data is omitted,
 not fabricated. SFP media is measured by the existing SFP collector.
-The known native Wi-Fi live-rate limitation still
-applies in gateway mode (see [limitations](../README.md)).
+The known native Wi-Fi live-rate limitation still applies in gateway
+mode: the adopted virtual UXG can suppress ordinary standalone AP
+live download/upload rates even while offline. Stopping the process alone
+does not remove that controller behavior. See [limitations](../README.md).
 Compact RouterOS sources do not enable wired-client/FDB reads, other
 optional source features or a companion by default. Wired clients are
 opt-in for switch mode only. Other source types are not
@@ -335,8 +353,40 @@ the physical learning proves a parent port. Generated virtual identities
 with conflicting current client evidence are deferred, not replaced.
 Opt-in doctor reports a count of eligible downstream forwarding
 candidates (or an optional warning); no client identifiers, adoption
-or ownership acceptance are proven. Do not use this preview to convert
-a live legacy deployment yet.
+or ownership acceptance are proven. Keep production cutover separate
+from this isolated preview validation.
+
+## Switch-only to gateway is a profile change
+
+A switch identity (USWED37) cannot be imported or repurposed as a gateway
+(UXGA6AA); a gateway has a different model, adoption record and layout.
+Changing mode against a reused compact source/state binding fails closed.
+For a controlled switch-only to gateway cutover:
+
+1. Back up the old configuration, state volumes and controller. Keep the
+   old image and exact state unchanged for rollback. Stop the old publisher
+   before starting the replacement; do not run both representations of the
+   same router concurrently.
+2. Prepare a fresh dedicated compact state root, with an explicit
+   `mode: gateway`, generated gateway identity, and independently scoped
+   PVE read-only credentials if using the mixed configuration. Use an
+   isolated site first. Do not rebind the old switch MAC or adoption key.
+3. Validate with `-check` and `-doctor`, then adopt the fresh gateway and
+   inspect native WAN and intended logical guest placement. Confirm that
+   old client timestamps are no longer advancing; controller cache history
+   may remain. Retire the old virtual switch in the controller only after
+   verification and an operator
+   decision; StatFerry never deletes or forgets controller records itself.
+4. To roll back, stop the compact publisher before restarting the old
+   image with its original configuration and state. If the newly adopted
+   UXG remains in the controller, the Wi-Fi live-rate limitation can persist
+   even offline; plan its explicit retirement in the controller if returning
+   to switch-only behavior. Preserve the backup and never assume controller
+   key changes can be rolled back automatically.
+
+An actual gateway-plus-Flex legacy deployment also cannot be imported
+as one compact gateway. Use the existing legacy format for that layout,
+or a separate verified profile-change cutover.
 
 ## Offline import of compatible existing identities
 
@@ -428,8 +478,31 @@ restarting the old one; controller-side session changes after cutover
 can require manual adoption recovery, so rollback is not guaranteed
 merely by the old files being unchanged.
 
-## Remaining acceptance
+## Verified isolated mixed-source scope
 
-Real lab acceptance with the exact reviewed image and intended source
-scopes remains separate from these synthetic migration and wire tests.
-Neither TP-Link nor Docker source support is part of this preview.
+A bounded amd64 lab run of the runtime code in this candidate used a real
+RB5009 (RouterOS 7) and a dedicated scope on two PVE 9 nodes against
+self-hosted UniFi OS Server 6.0.24 / Network 11.1.61. With pre-existing
+adopted test identities, one UXGA6AA and two USL48 became Online
+simultaneously and remained fresh over multiple samples. Source-only
+preflight was successful; the combined run preserved all three identities.
+
+- Gateway: measured WAN IPv4 in native uplink data, ISP/ASN, SFP+ at the
+  observed 1 Gbps link, advancing WAN RX/TX bytes and rates, and matching
+  desired/known/saved controller configuration version.
+- Proxmox: four selected guest NICs across the two nodes (three on one,
+  one on the other) appeared at the expected ordered logical slots in
+  both native device/client APIs; all four logical ports were green.
+  Three QEMU NICs had advancing measured TAP byte/rate pairs. The LXC
+  logical client had no invented per-port counters. No negotiated speed
+  or physical carrier is asserted for virtual ports.
+- No native parent MAC/LLDP edge was established for the PVE switches;
+  an inventory relationship is not physical topology. The older test
+  publisher was temporarily paused to avoid overlapping client claims,
+  then restored. No real router/node configuration was changed.
+
+This is a restricted reconnect/combined telemetry test, not an exhaustive
+fresh-adoption, migration, guest lifecycle, topology, full guest-visibility,
+WAN history or native arm64 test. The offline import remains fixture-tested;
+no production migration was performed. Neither TP-Link nor Docker source
+support is included.

@@ -9,7 +9,11 @@ A new [compact version 3 schema](COMPACT_CONFIG.md) combines a shared
 controller with named sources and generic mounted-file authentication.
 Compact RouterOS and Proxmox sources support independent runtime and
 source-only read-only `-doctor`, including scoped PVE auto-discovery.
-The compact RouterOS primary is switch or aggregate gateway only.
+The compact RouterOS primary is switch or aggregate gateway only;
+see the [gateway + Proxmox example](COMPACT_CONFIG.md#minimal-gateway--proxmox-example)
+for v0.2.0-rc.1. A switch-to-gateway model change requires a separate
+[fresh-state cutover](COMPACT_CONFIG.md#switch-only-to-gateway-is-a-profile-change),
+not reusing the old switch identity.
 Switch wired clients are opt-in with coordinated default suppression
 and optional same-site PVE preference. Existing formats and adoption
 state are unchanged;

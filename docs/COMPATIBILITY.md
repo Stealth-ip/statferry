@@ -15,6 +15,18 @@ version matching a major version will work.
 
 ## Evidence and limits
 
+- The v0.2.0-rc.1 compact preview runtime was verified in an amd64 isolated
+  real-source lab with RB5009 RouterOS 7, two PVE 9 nodes and self-hosted
+  UniFi OS Server 6.0.24 / Network 11.1.61. One UXGA6AA and two USL48
+  reconnected simultaneously with preserved adopted identities. Native
+  gateway WAN IPv4, ISP/ASN, 1 Gbps SFP+ link, increasing WAN counters and
+  rates; four exact scoped VM/LXC logical clients with green ports and three
+  QEMU TAP byte/rate pairs were verified. No LXC per-port counters,
+  measured guest speed, physical PVE parent edges, all-guest coverage,
+  native arm64 runtime, or live production migration are claimed.
+  The known Wi-Fi-rate and WAN Speed Test limitations still apply.
+  See [compact scope](COMPACT_CONFIG.md#verified-isolated-mixed-source-scope).
+
 - v0.1.0 introduces standalone switch-only mode; a real RB5009 deployment
   reported physical ports and PoE, with native Wi-Fi activity restored after
   migration away from a virtual gateway. The isolated Network 11.1.61 lab
