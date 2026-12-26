@@ -54,11 +54,14 @@ it never silently selects a gateway. The compact primary uses existing
 read-only RB5009 automatic mapping and measured telemetry. In `switch`
 mode one USWED37 is represented; in `gateway` mode one UXGA6AA with
 aggregate LAN is represented, with no implicit companion or extra
-gateway adoption. The known native Wi-Fi live-rate limitation still
+gateway adoption. Compact gateway mode includes the observed bound WAN
+DHCP IPv4 lease when available; denied, ambiguous or absent data is omitted,
+not fabricated. SFP media is measured by the existing SFP collector.
+The known native Wi-Fi live-rate limitation still
 applies in gateway mode (see [limitations](../README.md)).
-Compact RouterOS sources do not enable wired-client/FDB reads, optional
-source features or a companion by default. Wired clients are opt-in for
-switch mode only. Other source types are not
+Compact RouterOS sources do not enable wired-client/FDB reads, other
+optional source features or a companion by default. Wired clients are
+opt-in for switch mode only. Other source types are not
 accepted. Legacy formats retain their existing explicit options.
 
 ### Optional switch compatibility settings
@@ -315,6 +318,12 @@ another worker's state. Mixed `-doctor` runs the existing source-only
 RouterOS checks and scoped PVE doctor, with no controller connection,
 state lock, state creation or inform. Counts and diagnostic status are
 reported independently, with no private credentials or config dumps.
+An unsupported inform reply produces a fixed rejection category (for
+example `reply_destination`, `management_destination`, or
+`wan_assignment_slot`) to distinguish protocol and assignment problems
+without logging the controller's reply, device key, endpoint or raw
+configuration. Rejected replies do not commit a session or WAN slot;
+do not bypass these guards to force adoption.
 
 A compact RouterOS primary without explicit `wired_clients` still
 does not publish client rows or query client inventory. With opt-in,
