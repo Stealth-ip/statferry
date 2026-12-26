@@ -64,6 +64,9 @@ func New(sourceID string, settings config.Proxmox, polling config.Polling) (*Ada
 	}
 	settings.Bridges = append([]string(nil), settings.Bridges...)
 	settings.GuestIDs = append([]int(nil), settings.GuestIDs...)
+	if settings.LXCRuntime != nil {
+		settings.LXCRuntime = &config.ProxmoxLXCRuntime{GuestIDs: append([]int(nil), settings.LXCRuntime.GuestIDs...)}
+	}
 	client := &http.Client{
 		Timeout: min(5*time.Second, polling.Timeout),
 		Transport: &http.Transport{

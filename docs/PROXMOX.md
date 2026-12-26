@@ -71,6 +71,7 @@ is based on the official PVE source:
 | `/nodes/{node}/qemu`, `/nodes/{node}/lxc` | lists filtered by `VM.Audit` on `/vms/{vmid}` |
 | `/nodes/{node}/{qemu,lxc}/{vmid}/status/current` | `VM.Audit` on `/vms/{vmid}` |
 | `/nodes/{node}/{qemu,lxc}/{vmid}/config?current=1` | `VM.Audit` on `/vms/{vmid}` |
+| `/nodes/{node}/lxc/{vmid}/interfaces` (only with explicit LXC runtime allowlist) | `VM.Audit` on `/vms/{vmid}` |
 | `/cluster/status` (only with explicit `cluster`) | `Sys.Audit` on `/`; non-propagating grant suffices for this path |
 
 Sources: [QEMU API](https://github.com/proxmox/qemu-server/blob/master/src/PVE/API2/Qemu.pm),
@@ -95,8 +96,9 @@ credential, write method or arbitrary API call is used.
 `statferry -config FILE -check` validates local settings without
 network requests. `statferry -config FILE -doctor` performs one bounded
 inventory poll. It requires PVE major version 9 at the API origin
-and selected node. An incomplete, denied or malformed response fails
-the poll without returning partial inventory. HTTP redirects and proxy
+and selected node. An incomplete, denied or malformed required response fails
+the poll without returning partial inventory. Optional namespace
+observations are best-effort and do not change that requirement. HTTP redirects and proxy
 configuration are not followed. TLS verifies the configured CA and
 hostname; bodies are limited to 1 MiB and headers to 32 KiB. An individual
 request lasts at most five seconds and a whole inventory poll at most
@@ -148,8 +150,67 @@ negotiation, positive link-up, physical port speed, attached clients,
 guest IP, FDB, or packet/error/drop counters. LXC counters and native
 UniFi client/port label presentation are separate work. A real PVE
 read-only lab poll confirmed the optional TAP keys and increasing byte
-counts on two selected VM NICs; native controller rendering of the new
-counter fields is not yet validated. No new API paths or ACLs are used.
+counts on two selected VM NICs; native controller API acceptance of cumulative counters and legacy
+rate fields has been verified in isolated synthetic and scoped real
+QEMU lab runs. The controller derives v2 byte rates from cumulative
+samples; repeated identical counters between source polls can appear
+as zero in those derived fields. Browser rendering is not proven. No new API paths or ACLs are used.
+
+## Optional LXC namespace inventory
+
+Disabled by default. To read live container interface evidence, add a
+separate explicit allowlist under the existing Proxmox source:
+
+```yaml
+source:
+  # ... existing kind, id and Proxmox settings ...
+  proxmox:
+    # ... existing endpoint, credentials, node and bridges ...
+    lxc_runtime:
+      guest_ids: [105]
+```
+
+This is not the same as the source's strict `guest_ids` list. If that
+list is configured, this optional CT allowlist must be its subset.
+Otherwise the runtime allowlist can include a CT which is not
+currently visible on this node (for example, after migration); it
+does not make the base inventory incomplete. Limit the API token to
+the intended guests. There are no new ACLs, agents, or host privileges.
+
+Only selected, currently running, non-template LXC guests with an
+unambiguous configured veth on an allowed bridge are eligible.
+StatFerry reads the [LXC interfaces endpoint](https://github.com/proxmox/pve-container/blob/master/src/PVE/API2/LXC.pm#L3201-L3283)
+using the existing VM.Audit permission. It matches the exact interface
+name and normalized unicast MAC to current config, rejects duplicate
+names/MACs, and rechecks current config/running status through the
+already authorized API paths. The [PVE implementation](https://github.com/proxmox/pve-container/blob/045dd6d6a753f58cd5467d2be84f5d72325fdb78/src/PVE/LXC.pm#L1305-L1348)
+returns addresses from inside the container network namespace. The
+modern `hardware-address` and `ip-addresses` fields are preferred;
+the legacy `hwaddr` and `inet`/`inet6` forms are accepted when
+consistent. The prefix accepts a JSON integer or the canonical
+decimal string representation observed in PVE 9, bounded by its
+address family. Only valid unicast addresses with an appropriate family
+and prefix are retained; loopback, multicast, unspecified and
+link-local addresses are not retained. Conflicting or duplicate
+observations are omitted.
+
+Optional requests share the existing whole-poll deadline and are
+limited to five seconds per CT, including revalidation. Raw responses
+retain the existing 1 MiB bound; at most 256 interface rows and 128
+addresses per row are accepted. Missing, inaccessible, malformed,
+stale, changed or stopped/migrated observations do not erase known
+configuration or revive previously collected addresses. The read
+uses no container shell, guest login or new API permission.
+
+`-doctor` reports only eligible NICs, fresh matched interfaces and
+observed address counts, never actual interface names, MACs or IPs.
+Evidence is kept only for the fresh in-memory inventory, not written
+to disk, logs or the controller. A namespace interface is **not**
+evidence of external bridge forwarding, an active client, link-up,
+reachability or per-port traffic. It does not yet create LXC client
+rows in UniFi. Host-side forwarding evidence remains a separate
+future stage; guest aggregate LXC counters are not used as port
+statistics.
 
 ## Experimental USL48 projection
 

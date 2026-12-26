@@ -31,6 +31,7 @@ func TestProxmoxDeclaredBridgeIdentityWireAndRestart(t *testing.T) {
 func testProxmoxProjectionAdoptionOutageAndRestart(t *testing.T, explicit string) {
 	const sessionKey = "0123456789abcdef0123456789abcdef"
 	var phase atomic.Int32
+	var runtimeReads atomic.Int32
 	startedAt := time.Now()
 	pve := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" || r.Header.Get("Authorization") != "PVEAPIToken=lab@pve!audit=12345678-1234-1234-1234-123456789abc" {
@@ -60,7 +61,11 @@ func testProxmoxProjectionAdoptionOutageAndRestart(t *testing.T, explicit string
 				body = `[{"vmid":100,"status":"running"}]`
 			}
 		case "/api2/json/nodes/lab-node/lxc":
-			body = `[{"vmid":101,"status":"stopped"}]`
+			if current == 0 {
+				body = `[{"vmid":101,"status":"running"}]`
+			} else {
+				body = `[{"vmid":101,"status":"stopped"}]`
+			}
 		case "/api2/json/nodes/lab-node/qemu/100/status/current":
 			if current == 1 {
 				body = `{"vmid":100,"status":"stopped"}`
@@ -77,9 +82,16 @@ func testProxmoxProjectionAdoptionOutageAndRestart(t *testing.T, explicit string
 		case "/api2/json/nodes/lab-node/qemu/102/config?current=1":
 			body = `{"net0":"virtio=02:00:00:00:00:01,bridge=vmbr0"}`
 		case "/api2/json/nodes/lab-node/lxc/101/status/current":
-			body = `{"vmid":101,"status":"stopped"}`
+			if current == 0 {
+				body = `{"vmid":101,"status":"running","pid":1222}`
+			} else {
+				body = `{"vmid":101,"status":"stopped"}`
+			}
 		case "/api2/json/nodes/lab-node/lxc/101/config?current=1":
-			body = `{"net0":"name=eth0,hwaddr=02:00:00:00:00:03,bridge=vmbr0,ip=192.0.2.44/24,type=veth"}`
+			body = `{"net0":"name=lxcprivate0,hwaddr=02:00:00:00:00:03,bridge=vmbr0,ip=192.0.2.44/24,type=veth"}`
+		case "/api2/json/nodes/lab-node/lxc/101/interfaces":
+			runtimeReads.Add(1)
+			body = `[{"name":"lxcprivate0","hardware-address":"02:00:00:00:00:03","ip-addresses":[{"ip-address-type":"inet","ip-address":"198.51.100.77","prefix":24}]}]`
 		default:
 			t.Errorf("unexpected PVE endpoint %s", r.URL.RequestURI())
 			w.WriteHeader(500)
@@ -110,6 +122,11 @@ func testProxmoxProjectionAdoptionOutageAndRestart(t *testing.T, explicit string
 			t.Error("could not decode inform")
 			w.WriteHeader(500)
 			return
+		}
+		for _, sensitive := range []string{"198.51.100.77", "lxcprivate0", "02:00:00:00:00:03"} {
+			if bytes.Contains(packet.Payload, []byte(sensitive)) {
+				t.Error("runtime namespace evidence leaked to the controller")
+			}
 		}
 		var info map[string]any
 		if json.Unmarshal(packet.Payload, &info) != nil {
@@ -161,6 +178,7 @@ source:
     token_secret_file: %s
     node: lab-node
     bridges: [vmbr0]
+    lxc_runtime: {guest_ids: [101]}
 projection:
   id: lab-node
   profile: USL48
@@ -284,7 +302,10 @@ polling: {interval: 1s, timeout: 500ms}
 			}
 		}
 	}
-	await(map[int]string{1: "VM 100 net0 (running)", 2: "VM 100 net2 (running)", 3: "CT 101 net0 (stopped)"}, true)
+	await(map[int]string{1: "VM 100 net0 (running)", 2: "VM 100 net2 (running)", 3: "CT 101 net0 (running)"}, true)
+	if runtimeReads.Load() == 0 {
+		t.Fatal("opt-in LXC namespace endpoint not requested")
+	}
 	phase.Store(1)
 	await(map[int]string{1: "VM 100 net0 (stopped)", 2: "VM 100 net2 (stopped)"}, true)
 	phase.Store(2)
@@ -294,7 +315,7 @@ polling: {interval: 1s, timeout: 500ms}
 	phase.Store(4)
 	await(map[int]string{1: "VM 100 net0 (running)", 2: "VM 100 net2 (running)", 4: "VM 102 net0 (reserved)"}, true)
 	log := end()
-	if strings.Contains(log, privateMarker) || strings.Contains(log, "02:00:00:00:00:01") || !strings.Contains(log, "inventory unavailable") || !strings.Contains(log, "inventory resumed") {
+	if strings.Contains(log, privateMarker) || strings.Contains(log, "198.51.100.77") || strings.Contains(log, "lxcprivate0") || strings.Contains(log, "02:00:00:00:00:03") || strings.Contains(log, "02:00:00:00:00:01") || !strings.Contains(log, "inventory unavailable") || !strings.Contains(log, "inventory resumed") {
 		t.Fatal("incorrect source outage/redaction logging")
 	}
 	layoutPath := filepath.Join(state, "pve-slots.json")
@@ -305,7 +326,7 @@ polling: {interval: 1s, timeout: 500ms}
 	if explicit == "" && strings.Contains(string(data), "vmbr0") {
 		t.Fatal("generated layout began to persist bridge configuration")
 	}
-	for _, secret := range []string{"02:00:00:00:00:01", "running", "192.0.2.44", sessionKey} {
+	for _, secret := range []string{"02:00:00:00:00:01", "running", "192.0.2.44", "198.51.100.77", "lxcprivate0", "02:00:00:00:00:03", sessionKey} {
 		if strings.Contains(string(data), secret) {
 			t.Fatal("telemetry/secret persisted in slot layout")
 		}

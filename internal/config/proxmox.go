@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -13,14 +14,22 @@ import (
 // Proxmox contains only the read-only acquisition options. The source ID
 // and all controller/identity options belong to the projection binding.
 type Proxmox struct {
-	Endpoint        string   `yaml:"endpoint"`
-	CAFile          string   `yaml:"ca_file"`
-	TokenIDFile     string   `yaml:"token_id_file"`
-	TokenSecretFile string   `yaml:"token_secret_file"`
-	Cluster         string   `yaml:"cluster"`
-	Node            string   `yaml:"node"`
-	Bridges         []string `yaml:"bridges"`
-	GuestIDs        []int    `yaml:"guest_ids"`
+	Endpoint        string             `yaml:"endpoint"`
+	CAFile          string             `yaml:"ca_file"`
+	TokenIDFile     string             `yaml:"token_id_file"`
+	TokenSecretFile string             `yaml:"token_secret_file"`
+	Cluster         string             `yaml:"cluster"`
+	Node            string             `yaml:"node"`
+	Bridges         []string           `yaml:"bridges"`
+	GuestIDs        []int              `yaml:"guest_ids"`
+	LXCRuntime      *ProxmoxLXCRuntime `yaml:"lxc_runtime"`
+}
+
+// ProxmoxLXCRuntime is a separate opt-in namespace read allowlist. Unlike
+// source guest_ids, absence of one of these containers from the selected node
+// does not make the base inventory incomplete.
+type ProxmoxLXCRuntime struct {
+	GuestIDs []int `yaml:"guest_ids"`
 }
 
 var pveName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$`)
@@ -91,6 +100,18 @@ func (p Proxmox) Validate(polling Polling) error {
 			return errors.New("source.proxmox.guest_ids requires distinct valid VM or CT IDs")
 		}
 		ids[id] = true
+	}
+	if p.LXCRuntime != nil {
+		if len(p.LXCRuntime.GuestIDs) == 0 || len(p.LXCRuntime.GuestIDs) > 256 {
+			return errors.New("source.proxmox.lxc_runtime.guest_ids requires 1 to 256 explicit CT IDs")
+		}
+		runtimeIDs := map[int]bool{}
+		for _, id := range p.LXCRuntime.GuestIDs {
+			if id < 100 || id > 999999999 || runtimeIDs[id] || (len(p.GuestIDs) > 0 && !slices.Contains(p.GuestIDs, id)) {
+				return errors.New("source.proxmox.lxc_runtime.guest_ids requires distinct valid CT IDs within the source guest_ids scope, if set")
+			}
+			runtimeIDs[id] = true
+		}
 	}
 	if polling.Timeout < 100*time.Millisecond || polling.Timeout > time.Minute || polling.Timeout > polling.Interval {
 		return errors.New("Proxmox polling timeout must be between 100ms and 60s, no longer than interval")
