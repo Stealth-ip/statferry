@@ -20,6 +20,10 @@ func runDoctor(ctx context.Context, path string, stdout io.Writer) int {
 		fmt.Fprintln(stdout, "FAIL Configuration:", err.Error())
 		return 1
 	}
+	if settings.Compact != nil {
+		fmt.Fprintln(stdout, "FAIL Compact version 3 doctor is not implemented; use -check only.")
+		return 1
+	}
 	fmt.Fprintln(stdout, "PASS Configuration and local file/access checks (no state write probe)")
 	if len(settings.Instances) > 0 {
 		return runProxmoxMultiDoctor(ctx, settings, stdout)

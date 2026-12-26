@@ -232,6 +232,10 @@ ownership handoff; see the [multi-node configuration](docs/PROXMOX.md#multiple-n
 This is not
 part of the pinned v0.1.0 quick start; test on an isolated controller.
 
+A separate [compact v3 configuration preview](docs/COMPACT_CONFIG.md)
+validates a short mixed-source configuration locally with `-check`
+only. It does not run sources or replace existing deployments.
+
 ## Documentation
 
 - [Lab setup](docs/LAB_SETUP.md), [Docker Compose](docs/COMPOSE.md),

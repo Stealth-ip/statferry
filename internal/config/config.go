@@ -23,6 +23,7 @@ import (
 const ModeSwitchOnly = "switch-only"
 
 type Config struct {
+	Compact        *CompactConfig  `yaml:"-"` // version 3 offline-only compact schema
 	Instances      []Config        `yaml:"-"` // version 3, PVE-only independent projections
 	Projection     *Projection     `yaml:"-"`
 	Proxmox        *Proxmox        `yaml:"-"`
@@ -99,7 +100,7 @@ func loadWithDirectoryCheck(path string, directoryCheck func(string) bool) (Conf
 // The collector validates the endpoint, trust, credentials and polling limits.
 func LoadRouterOS(path string) (RouterOS, Polling, error) {
 	parsed, err := readConfig(path)
-	if err == nil && (parsed.Projection != nil || len(parsed.Instances) > 0) {
+	if err == nil && (parsed.Projection != nil || len(parsed.Instances) > 0 || parsed.Compact != nil) {
 		err = errors.New("standalone RouterOS diagnostics require unversioned configuration")
 	}
 	return parsed.RouterOS, parsed.Polling, err
@@ -134,7 +135,11 @@ func readConfig(path string) (Config, error) {
 				return Config{}, err
 			}
 		case "3":
-			parsed, err = readMultiConfig(options, polling)
+			if compactShape(document) {
+				parsed, err = readCompactConfig(options, document)
+			} else {
+				parsed, err = readMultiConfig(options, polling)
+			}
 			if err != nil {
 				return Config{}, err
 			}
@@ -156,6 +161,9 @@ func (c Config) validate() error {
 }
 
 func (c Config) validateWithDirectoryCheck(directoryCheck func(string) bool) error {
+	if c.Compact != nil {
+		return c.Compact.validate()
+	}
 	if c.Instances != nil {
 		return validateMultiConfig(c.Instances, directoryCheck)
 	}

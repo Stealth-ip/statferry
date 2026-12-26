@@ -3,6 +3,13 @@
 Start with the [gateway quick start](../README.md#quick-start). Enable or
 validate one optional feature at a time in the test site.
 
+## Compact configuration preview
+
+A new [compact version 3 schema](COMPACT_CONFIG.md) combines a shared
+controller with named sources and generic mounted-file authentication.
+For now it supports local `-check` only; startup and `-doctor` deliberately
+reject it. Existing formats and adoption state are unchanged.
+
 ## Opt-in model profiles
 
 Keep the current unversioned YAML and its existing state volumes unless
