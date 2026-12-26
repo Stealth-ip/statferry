@@ -25,7 +25,7 @@ func runSwitchOnly(ctx context.Context, settings config.Config, logger *slog.Log
 	if switched.WiredClients != nil {
 		bridge = switched.WiredClients.Bridge
 	}
-	discovery, err := routeros.New(settings.RouterOS, settings.Polling)
+	discovery, err := openRouterOS(settings.RouterOS, settings.Polling, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -56,7 +56,7 @@ func runSwitchOnly(ctx context.Context, settings config.Config, logger *slog.Log
 			extended = append(extended, port.CounterSource)
 		}
 	}
-	collector, err := routeros.NewWithPortTelemetry(settings.RouterOS, settings.Polling, wired, speeds)
+	collector, err := openRouterOS(settings.RouterOS, settings.Polling, wired, speeds)
 	if err != nil {
 		return err
 	}

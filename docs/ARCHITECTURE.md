@@ -30,6 +30,25 @@ Collectors and mappers run in the same container. Diagnostic SNMP and the
 optional IPFIX receiver use the same binary; IPFIX remains disabled until
 configured and requires an operator-configured RouterOS exporter.
 
+## Built-in source boundary
+
+The application explicitly selects the RouterOS constructor through the
+immutable registry in `internal/source`. Registration is inert: only
+opening a selected adapter invokes its constructor. Unsupported kinds
+and constructor failures do not fall back to another source. All existing
+live acquisition entry points, including mapping discovery, doctor,
+port inspection and the API side of SNMP comparison, use this boundary.
+Offline validation still does not construct an adapter.
+
+The registry is independent of configuration and UniFi models. It
+defines the adapter lifecycle contract and supports typed read capabilities. The current
+RouterOS collector still carries the legacy projection inputs and
+`telemetry.Sample`; that is a temporary compatibility seam, not a
+required observation type for new sources. Normalized inventory and
+observation capabilities will be introduced as model profiles and
+Proxmox inventory are extracted. See [ADR 0022](adr/0022-compiled-in-source-adapters.md).
+There is no new configuration schema or supported source in this stage.
+
 ## RouterOS collector and telemetry
 
 The collector reuses one authenticated API-SSL connection verified against the

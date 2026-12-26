@@ -117,7 +117,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	settings.ReportWANMedia = settings.ReportWANMedia || *reportWANMedia
 	var autoMapping *routeros.AutoMapping
 	if len(settings.Ports) == 0 && !*initCompanion {
-		discovery, err := routeros.New(settings.RouterOS, settings.Polling)
+		discovery, err := openRouterOS(settings.RouterOS, settings.Polling, nil, nil)
 		if err != nil {
 			logger.Error("automatic mapping failed", "reason", err.Error())
 			return 1
@@ -228,7 +228,7 @@ func runMeasured(ctx context.Context, settings config.Config, state *identity.St
 			}
 		}
 	}
-	collector, err := routeros.NewWithPortTelemetry(settings.RouterOS, settings.Polling, wiredClients, speedSources)
+	collector, err := openRouterOS(settings.RouterOS, settings.Polling, wiredClients, speedSources)
 	if err != nil {
 		return err
 	}

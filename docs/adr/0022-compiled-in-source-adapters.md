@@ -1,7 +1,9 @@
 # ADR 0022 — Compiled-in source adapters and UniFi model profiles
 
-**Status** — Proposed. The legacy compatibility tests are the first step;
-the new adapters, configuration format and profiles are not implemented.
+**Status** — Accepted design, staged implementation. Legacy compatibility
+coverage and the built-in registry/RouterOS construction boundary are
+implemented. Normalized inventory, new configuration format and model
+profiles are not implemented.
 
 ## Context
 

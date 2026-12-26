@@ -37,14 +37,16 @@
 Design: [ADR 0022](docs/adr/0022-compiled-in-source-adapters.md). Each
 stage has a separate review and does not change a production deployment.
 
-1. **Legacy baseline.** Characterize the existing gateway with or without
-   Flex and switch-only behavior with unchanged config and v1 adoption
+1. **Legacy baseline (implemented).** Characterize the existing gateway with
+   or without Flex and switch-only behavior with unchanged config and v1 adoption
    records. Pin the saved WAN slot, port/client layout, observed zero
    versus withdrawn values, and offline check/read-only doctor.
-2. **Built-in source registry.** Extract RouterOS behind the normalized
-   adapter contract while preserving legacy defaults, startup, diagnostics,
-   API-SSL query allowlists, and SNMP/IPFIX behavior. Pass the baseline
-   on both source outages and controller outages without readoption.
+2. **Built-in source registry (implemented).** Extract RouterOS construction
+   behind a model-independent adapter/capability boundary while preserving
+   legacy defaults, startup, diagnostics, API-SSL query allowlists, and SNMP/IPFIX behavior. Pass the baseline
+   on both source outages and controller outages without readoption. Keep the
+   existing projection-specific collector capability as a compatibility seam;
+   introduce normalized inventory and observations with later steps.
 3. **UniFi model profiles.** Extract UXGA6AA and USWED37 port and firmware
    metadata into profiles and introduce USL48 as opt-in. Test profile
    layouts of different sizes, config rejection, and immutable state
