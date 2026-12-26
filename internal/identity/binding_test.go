@@ -149,9 +149,6 @@ func TestDeclaredPVEBridgeIdentityIsImmutable(t *testing.T) {
 		if firstExplicit && (record.MAC != mac || record.Serial != "00005e005377") {
 			t.Fatal("declared identity not used")
 		}
-		if _, _, err = state.EnsurePVESlots(nil); err != nil {
-			t.Fatal(err)
-		}
 		if err = state.SaveSession(Session{Adopted: true, Key: testKey, Mode: GCM, ConfigVersion: "test"}); err != nil {
 			t.Fatal(err)
 		}

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"statferry/internal/config"
-	"statferry/internal/identity"
 	"statferry/internal/projection"
 	"statferry/internal/proxmox"
 )
@@ -70,8 +69,8 @@ func runProxmoxDoctor(ctx context.Context, settings config.Config, out io.Writer
 		fmt.Fprintln(out, "INFO No guest IP, link, or MAC attachment observations were made.")
 	}
 	fmt.Fprintln(out, "INFO Optional QEMU TAP counters are not reported by doctor. No controller connection, inform, adoption, identity write or source change was attempted.")
-	if nics > identity.PVECapacity {
-		fmt.Fprintln(out, "WARN Current NIC count exceeds the 47 guest slots; historical reservations can further reduce available capacity.")
+	if nics > projection.PVECapacity {
+		fmt.Fprintln(out, "WARN Current NIC count exceeds the 47 guest slots; only the first 47 current NICs are represented.")
 	}
 	fmt.Fprintln(out, "PASS Read-only Proxmox preflight passed; controller and live attachment acceptance are not proven.")
 	return 0

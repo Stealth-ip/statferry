@@ -53,11 +53,13 @@ RouterOS renderers still apply their existing projection rules. The
 USL48 profile has 52 positions: 47 guest NIC slots, copper uplink 48
 and four unassigned SFP slots. Profile metadata is not link or client
 evidence. The USL48 projection consumes typed Proxmox inventory, assigning
-node-bound, append-only NIC slots and rendering configured guest labels.
-The PVE adapter is independent of UniFi metadata and legacy
-telemetry.Sample; configuration and running-state evidence never imply
-live connectivity. No active client rows are emitted by this PVE-only
-path. The existing inform session is reused; the optional configured
+current node-bound NICs to ephemeral numeric VMID/net-index slots and
+rendering configured guest labels. A fresh eligible configured MAC becomes
+a static logical inventory client, not a learned attachment. The PVE
+adapter is independent of UniFi metadata and legacy telemetry.Sample;
+configuration and running-state evidence never imply live physical
+connectivity. Only identity/adoption state persists; guest positions
+are never written or restored. See [ADR 0023](adr/0023-stateless-proxmox-logical-inventory.md). The existing inform session is reused; the optional configured
 parent hint is not a measured or reciprocal link.
 See [Proxmox preflight](PROXMOX.md) for the bounded API and ACL scope.
 

@@ -216,6 +216,18 @@ clients. See [compatibility](docs/COMPATIBILITY.md) and
 [release notes](docs/RELEASE_NOTES.md) to distinguish historical lab results
 from the published stable release.
 
+### Experimental Proxmox development
+
+The development branch also contains an opt-in
+[Proxmox inventory projection](docs/PROXMOX.md) for PVE 9: represent each
+selected node as a virtual 48-port switch, map current VM/LXC NICs in
+numeric order and show eligible running configured MACs as logical wired
+clients. It does not claim physical attachment, link speed or learned
+forwarding data. Only the controller identity persists; guest port
+positions are recomputed. Optional QEMU TAP measurements and restricted
+read-only LXC namespace diagnostics are separate evidence. This is not
+part of the pinned v0.1.0 quick start; test on an isolated controller.
+
 ## Documentation
 
 - [Lab setup](docs/LAB_SETUP.md), [Docker Compose](docs/COMPOSE.md),

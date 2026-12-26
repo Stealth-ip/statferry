@@ -6,7 +6,10 @@ opt-in configuration are implemented. Proxmox read-only inventory and
 doctor and the USL48 inventory-only projection are implemented with
 synthetic verification and a scoped, real-node read-only preflight and
 isolated-controller online display. Broader ACL, port-label and real
-downstream attachment acceptance remains pending.
+downstream attachment acceptance remains pending. The Proxmox-specific
+append-only slot and client projection decisions below are superseded by
+[ADR 0023](0023-stateless-proxmox-logical-inventory.md). Legacy RouterOS
+layout and measured attachment rules remain unchanged.
 
 ## Context
 

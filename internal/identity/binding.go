@@ -66,30 +66,14 @@ func CheckProjection(dir, informURL, model, explicitMAC string, binding Binding)
 	}
 	record, err := readRecord(filepath.Join(dir, recordName), explicitMAC != "")
 	if errors.Is(err, os.ErrNotExist) {
-		if binding.Node != "" {
-			if _, statErr := os.Lstat(filepath.Join(dir, pveLayoutName)); !errors.Is(statErr, os.ErrNotExist) {
-				return ErrInvalid
-			}
-		}
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if err := matchRecord(record, informURL, model, explicitMAC, binding); err != nil {
-		return err
-	}
-	if binding.Node != "" {
-		_, err = readPVELayout(dir, record)
-		if errors.Is(err, os.ErrNotExist) {
-			if !record.Session.Adopted {
-				return nil
-			}
-			return ErrInvalid
-		}
-		return err
-	}
-	return nil
+	// Current PVE port positions are computed from each fresh inventory.
+	// Legacy slot artifacts are intentionally not opened or modified.
+	return matchRecord(record, informURL, model, explicitMAC, binding)
 }
 
 func validateProjectionRequest(model, explicitMAC string, binding Binding) error {

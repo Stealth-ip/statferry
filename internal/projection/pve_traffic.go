@@ -37,7 +37,7 @@ func portTraffic(current, previous evidence, sameNodeEpoch bool, maxAge time.Dur
 	tap := current.tap
 	out := &PVEPortTraffic{RXBytes: tap.RXBytes, TXBytes: tap.TXBytes}
 	prior := previous.tap
-	if prior == nil || current.configFingerprint != previous.configFingerprint ||
+	if prior == nil || current.slot != previous.slot || current.configFingerprint != previous.configFingerprint ||
 		current.bridge != previous.bridge || current.mac != previous.mac ||
 		!sameNodeEpoch ||
 		!sameTAPEpoch(tap, prior) || tap.RXBytes < prior.RXBytes || tap.TXBytes < prior.TXBytes {

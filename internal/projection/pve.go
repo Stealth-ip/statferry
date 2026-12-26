@@ -1,4 +1,4 @@
-// Package projection maps source-specific evidence into stable virtual layouts.
+// Package projection maps source-specific evidence into virtual layouts.
 package projection
 
 import (
@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"statferry/internal/identity"
+	"statferry/internal/profile"
 	"statferry/internal/proxmox"
 )
 
@@ -31,15 +32,34 @@ func CheckBridgeIdentity(inv proxmox.Inventory, mac string) error {
 	return nil
 }
 
-// PVESlot describes configuration and guest process state, never measured
-// connectivity. The stable key omits MAC, node and current guest state.
+const PVECapacity = 47
+
+// PVENICKey is an in-memory logical key in the selected source/node scope.
+// Unlike a switch-port number, it remains the same on a NIC's MAC change.
+type PVENICKey struct {
+	Kind        string
+	VMID, Index int
+}
+
+// PVELogicalClient is a synthetic inventory association, not a learned FDB
+// entry, external reachability, or observed VLAN. VLAN is the singular
+// configured access tag or the untagged protocol filler.
+type PVELogicalClient struct {
+	MAC  string
+	VLAN int
+}
+
+// PVESlot describes current configuration and guest process state, not
+// measured connectivity. Its index is recomputed on each complete poll.
 type PVESlot struct {
-	Slot     int
-	Key      identity.PVENICKey
-	Present  bool
-	State    proxmox.RunState
-	Conflict bool
-	Traffic  *PVEPortTraffic
+	Slot                 int
+	Key                  PVENICKey
+	Present              bool
+	State                proxmox.RunState
+	Conflict             bool
+	Traffic              *PVEPortTraffic
+	LogicalClient        *PVELogicalClient
+	AdministrativelyDown bool
 }
 
 func (s PVESlot) Label() string {
@@ -47,7 +67,7 @@ func (s PVESlot) Label() string {
 	if s.Key.Kind == "lxc" {
 		kind = "CT"
 	}
-	status := "reserved"
+	status := "uncertain"
 	if s.Present {
 		switch s.State {
 		case proxmox.Running:
@@ -80,42 +100,43 @@ type PVEPortTraffic struct {
 }
 
 type evidence struct {
-	state             proxmox.RunState
-	conflict          bool
-	tap               *proxmox.TAPSample
-	configFingerprint [32]byte
-	bridge, mac       string
-	traffic           *PVEPortTraffic
+	slot                 int
+	vlan                 int
+	administrativelyDown bool
+	state                proxmox.RunState
+	conflict             bool
+	tap                  *proxmox.TAPSample
+	configFingerprint    [32]byte
+	bridge, mac          string
+	traffic              *PVEPortTraffic
 }
 
 type PVE struct {
 	mu                                        sync.Mutex
-	state                                     *identity.Store
 	binding                                   identity.Binding
 	blockedMACs                               []string
 	maxAge                                    time.Duration
-	keys                                      []identity.PVENICKey
-	current                                   map[identity.PVENICKey]evidence
+	keys                                      []PVENICKey
+	current                                   map[PVENICKey]evidence
 	observedAt                                time.Time
 	nodeUptimeSeconds                         *uint64
 	nodeStatusStartedAt, nodeStatusObservedAt time.Time
 	uplinkConflict                            bool
 }
 
-func NewPVE(state *identity.Store, maxAge time.Duration, parentMAC string) (*PVE, error) {
-	record := state.Current()
-	if record.Binding.Node == "" || maxAge <= 0 || parentMAC == record.MAC {
+// NewPVE receives the immutable adopted identity, never a writable store.
+// No guest positions are read from or written to disk.
+func NewPVE(record identity.Record, maxAge time.Duration, parentMAC string) (*PVE, error) {
+	if record.Model != profile.Switch48G2 || record.Binding.Node == "" || record.Binding.SourceKind != "proxmox" ||
+		maxAge <= 0 || parentMAC == record.MAC || parentMAC != "" && !identity.ValidCompanionMAC(parentMAC) {
 		return nil, ErrInventory
 	}
-	keys, _, err := state.EnsurePVESlots(nil)
-	if err != nil {
-		return nil, err
-	}
-	return &PVE{state: state, binding: record.Binding, blockedMACs: []string{record.MAC, parentMAC}, maxAge: maxAge, keys: keys}, nil
+	return &PVE{binding: record.Binding, blockedMACs: []string{record.MAC, parentMAC}, maxAge: maxAge}, nil
 }
 
-// Observe commits newly allocated stable slots before exposing them in a
-// snapshot. A failed poll or conflicting inventory never rewrites a slot.
+// Observe consumes complete current inventory and sorts all NICs by numeric
+// VMID/net index. Only the first 47 receive a virtual port. Current stopped or
+// uncertain NICs keep positions in this snapshot but never become clients.
 func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -127,6 +148,7 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 		now.Sub(inv.NodeStatusStartedAt) <= p.maxAge && now.Sub(p.nodeStatusStartedAt) <= p.maxAge &&
 		uptimeContinuous(inv.NodeStatusStartedAt, inv.NodeStatusObservedAt, p.nodeStatusStartedAt, p.nodeStatusObservedAt, *inv.NodeUptimeSeconds, *priorNodeUptime)
 	p.current = nil
+	p.keys = nil
 	p.uplinkConflict = false
 	p.observedAt = time.Time{}
 	p.nodeUptimeSeconds = nil
@@ -138,10 +160,10 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 	if err := CheckBridgeIdentity(inv, p.binding.BridgeMAC); err != nil {
 		return PVEReport{}, err
 	}
-	current := map[identity.PVENICKey]evidence{}
-	macs := map[string][]identity.PVENICKey{}
+	current := map[PVENICKey]evidence{}
+	macs := map[string][]PVENICKey{}
 	guests := map[int]bool{}
-	var keys []identity.PVENICKey
+	var keys []PVENICKey
 	for _, guest := range inv.Guests {
 		if guest.VMID < 100 || guest.VMID > 999999999 || guests[guest.VMID] ||
 			(guest.Kind != proxmox.QEMU && guest.Kind != proxmox.LXC) || guest.State > proxmox.Stopped {
@@ -149,9 +171,9 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 		}
 		guests[guest.VMID] = true
 		for _, nic := range guest.NICs {
-			key := identity.PVENICKey{Kind: string(nic.Key.Kind), VMID: nic.Key.VMID, Index: nic.Key.Index}
+			key := PVENICKey{Kind: string(nic.Key.Kind), VMID: nic.Key.VMID, Index: nic.Key.Index}
 			if nic.Key.SourceID != p.binding.SourceID || nic.Key.Kind != guest.Kind || nic.Key.VMID != guest.VMID ||
-				nic.Key.Index < 0 || nic.Key.Index > 255 || nic.Bridge == "" {
+				nic.Key.Index < 0 || nic.Key.Index > 255 || nic.Bridge == "" || nic.VLAN < 0 || nic.VLAN > 4094 {
 				return PVEReport{}, ErrInventory
 			}
 			if _, exists := current[key]; exists {
@@ -164,7 +186,14 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 				macs[nic.MAC] = append(macs[nic.MAC], key)
 			}
 			keys = append(keys, key)
-			v := evidence{state: guest.State, configFingerprint: nic.ConfigFingerprint, bridge: nic.Bridge, mac: nic.MAC}
+			// The source inventory tag is not an observed client VLAN. A single
+			// configured access tag can be presented; trunks/untagged use 1 only
+			// as the native logical MAC table protocol placeholder.
+			vlan := 1
+			if nic.VLAN > 0 && len(nic.Trunks) == 0 {
+				vlan = nic.VLAN
+			}
+			v := evidence{state: guest.State, configFingerprint: nic.ConfigFingerprint, bridge: nic.Bridge, mac: nic.MAC, administrativelyDown: nic.AdministrativelyDown, vlan: vlan}
 			if guest.Kind == proxmox.QEMU && guest.State == proxmox.Running && !nic.AdministrativelyDown && validTAP(nic.TAP, inv.ObservedAt, now, p.maxAge) {
 				copy := *nic.TAP
 				v.tap = &copy
@@ -190,20 +219,21 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 			}
 		}
 	}
-	allocated, overflow, err := p.state.EnsurePVESlots(keys)
-	if err != nil {
-		return PVEReport{}, err
-	}
-	// Only keep observations for allocated slots, including rate baselines.
-	// Rebuilding the evidence map each poll clears missing/stopped/conflicting
-	// interfaces and prevents bridging gaps, migration or an outage.
-	p.keys = allocated
-	assigned := make(map[identity.PVENICKey]evidence, len(allocated))
-	for _, key := range allocated {
-		v, ok := current[key]
-		if !ok {
-			continue
+	// Conflicts are checked over the full scope before truncation, including
+	// NICs that will not fit and stopped/disabled NICs.
+	slices.SortFunc(keys, func(a, b PVENICKey) int {
+		if a.VMID != b.VMID {
+			return a.VMID - b.VMID
 		}
+		return a.Index - b.Index
+	})
+	report.Overflow = max(0, len(keys)-PVECapacity)
+	allocated := keys[:min(len(keys), PVECapacity)]
+	p.keys = slices.Clone(allocated)
+	assigned := make(map[PVENICKey]evidence, len(allocated))
+	for i, key := range allocated {
+		v := current[key]
+		v.slot = i + 1
 		if v.tap != nil {
 			v.traffic = portTraffic(v, prior[key], sameNodeEpoch, p.maxAge)
 		}
@@ -218,7 +248,6 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 			p.nodeStatusStartedAt, p.nodeStatusObservedAt = inv.NodeStatusStartedAt, inv.NodeStatusObservedAt
 		}
 	}
-	report.Overflow = overflow
 	return report, nil
 }
 
@@ -226,6 +255,7 @@ func (p *PVE) Withdraw() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.current = nil
+	p.keys = nil
 	p.uplinkConflict = false
 	p.observedAt = time.Time{}
 	p.nodeUptimeSeconds = nil
@@ -235,10 +265,12 @@ func (p *PVE) Withdraw() {
 func (p *PVE) Snapshot(now time.Time) PVESnapshot {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	// Drop expired observations from memory; only slot keys survive.
+	// Drop expired observations and all position assignments from memory.
 	fresh := !p.observedAt.IsZero() && !now.Before(p.observedAt) && now.Sub(p.observedAt) <= p.maxAge
 	if !fresh {
 		p.current = nil
+		p.keys = nil
+		p.uplinkConflict = false
 		p.observedAt = time.Time{}
 		p.nodeUptimeSeconds = nil
 		p.nodeStatusStartedAt, p.nodeStatusObservedAt = time.Time{}, time.Time{}
@@ -254,6 +286,10 @@ func (p *PVE) Snapshot(now time.Time) PVESnapshot {
 			entry.Present = true
 			entry.State = observation.state
 			entry.Conflict = observation.conflict
+			entry.AdministrativelyDown = observation.administrativelyDown
+			if observation.state == proxmox.Running && !observation.administrativelyDown && !observation.conflict && observation.mac != "" {
+				entry.LogicalClient = &PVELogicalClient{MAC: observation.mac, VLAN: observation.vlan}
+			}
 			if observation.traffic != nil && validTAP(observation.tap, p.observedAt, now, p.maxAge) {
 				traffic := *observation.traffic
 				entry.Traffic = &traffic
