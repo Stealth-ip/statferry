@@ -12,11 +12,7 @@ import (
 	"statferry/internal/telemetry"
 )
 
-const (
-	syntheticIP = "192.0.2.2"
-	// UXGA6AA release metadata: https://fw-update.ui.com/api/firmware/275a0f21-a5de-4d39-84af-275247e78f5c
-	firmwareVersion = "6.0.19.36570"
-)
+const syntheticIP = "192.0.2.2"
 
 func buildPayload(record identity.Record, key string, ports []config.Port, started, now time.Time, snapshot func(time.Time) telemetry.Snapshot, peerMAC string) ([]byte, error) {
 	return buildGatewayPayload(record, key, ports, started, now, snapshot, peerMAC, false, false)
@@ -27,7 +23,7 @@ func buildGatewayPayload(record identity.Record, key string, ports []config.Port
 	if canReassign {
 		fields["usg_caps"] = wanReassignmentCapability
 	}
-	fields["model_display"], fields["version"] = "Gateway Fiber", firmwareVersion
+	applyModelProfile(fields, gatewayProfile)
 	fields["hostname"], fields["ip"] = "StatFerry-synthetic", syntheticIP
 	fields["udapi_version"], fields["udapi_caps"] = map[string]string{"version": "2.0.0"}, 0
 	synthetic := snapshot == nil
@@ -60,7 +56,7 @@ func buildGatewayPayload(record identity.Record, key string, ports []config.Port
 			populateWANMonitor(fields, measured.WANMonitor, now)
 			populatePorts(fields, ports, false, func(port config.Port) (telemetry.InterfaceStats, bool) {
 				stats, ok := measured.Interface(port.CounterSource)
-				if port.Slot == gatewayUplinkSlot && (virtualWAN || peerMAC != "") {
+				if port.Slot == gatewayProfile.LogicalUplink && (virtualWAN || peerMAC != "") {
 					stats.STP = telemetry.STPUnknown
 				}
 				return stats, ok
@@ -70,20 +66,20 @@ func buildGatewayPayload(record identity.Record, key string, ports []config.Port
 	if virtualWAN {
 		if rows, ok := fields["port_table"].([]map[string]any); ok {
 			// Refresh the model's copper jack after WAN media moves off eth4.
-			const copperWAN = "eth4"
+			copperWAN, _ := gatewayProfile.Port(gatewayProfile.CopperWAN)
 			missingCopper := true
 			for _, row := range rows {
 				row["name"] = row["ifname"]
-				if row["ifname"] == copperWAN {
+				if row["ifname"] == copperWAN.Interface {
 					if row["is_uplink"] == false {
-						row["media"] = "GE"
+						row["media"] = copperWAN.Media
 					}
 					missingCopper = false
 				}
 			}
 			if missingCopper {
 				fields["port_table"] = append(rows, map[string]any{
-					"port_idx": 5, "ifname": copperWAN, "name": copperWAN, "media": "GE",
+					"port_idx": copperWAN.Slot, "ifname": copperWAN.Interface, "name": copperWAN.Interface, "media": copperWAN.Media,
 				})
 			}
 		}
@@ -95,26 +91,27 @@ func buildGatewayPayload(record identity.Record, key string, ports []config.Port
 	}
 	// Network needs an interface entry to offer the model's spare SFP port.
 	// Its link and accounting data only belong to the currently assigned WAN.
-	sfpWAN := "eth" + strconv.Itoa(gatewaySFPWANSlot-1)
-	if canReassign && fields["uplink"] != sfpWAN {
+	sfpWAN, _ := gatewayProfile.Port(gatewayProfile.SFPWAN)
+	if canReassign && fields["uplink"] != sfpWAN.Interface {
 		fields["port_table"] = append(fields["port_table"].([]map[string]any), map[string]any{
-			"port_idx": gatewaySFPWANSlot, "ifname": sfpWAN, "name": sfpWAN, "media": "SFP+",
+			"port_idx": sfpWAN.Slot, "ifname": sfpWAN.Interface, "name": sfpWAN.Interface, "media": sfpWAN.Media,
 		})
 		fields["config_port_table"] = append(fields["config_port_table"].([]map[string]string), map[string]string{
-			"ifname": sfpWAN, "name": sfpWAN,
+			"ifname": sfpWAN.Interface, "name": sfpWAN.Interface,
 		})
 	}
 	if peerMAC != "" && record.Session.Adopted && !synthetic {
-		populateLogicalPeer(fields, peerMAC, gatewayUplinkSlot, companionUplinkSlot)
+		populateLogicalPeer(fields, peerMAC, gatewayProfile.LogicalUplink, flexProfile.LogicalUplink)
 		if portTable, ok := fields["port_table"].([]map[string]any); ok {
+			uplink, _ := gatewayProfile.Port(gatewayProfile.LogicalUplink)
 			fields["port_table"] = append(portTable, map[string]any{
-				"port_idx": gatewayUplinkSlot, "ifname": "eth5", "media": "SFP+",
+				"port_idx": uplink.Slot, "ifname": uplink.Interface, "media": uplink.Media,
 			})
 		}
 	}
 	if record.Session.Adopted && !synthetic {
 		for _, port := range ports {
-			if port.Role == "lan" && (port.Slot != gatewayUplinkSlot || (!virtualWAN && peerMAC == "")) {
+			if port.Role == "lan" && (port.Slot != gatewayProfile.LogicalUplink || (!virtualWAN && peerMAC == "")) {
 				appendObservedLLDP(fields, measured, now, port.CounterSource, port.Slot, record.MAC, peerMAC)
 			}
 		}

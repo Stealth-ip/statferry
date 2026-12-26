@@ -2,21 +2,22 @@ package unifi
 
 import (
 	"encoding/json"
+	"errors"
 	"strconv"
 	"time"
 
 	"statferry/internal/config"
 	"statferry/internal/identity"
+	"statferry/internal/profile"
 	"statferry/internal/telemetry"
 )
 
-const companionPortCount = 10
-const companionUplinkSlot = 10
-const gatewayUplinkSlot = 6
-
-// Virtual model USWED37 release metadata (not a flashed firmware):
-// https://fw-update.ui.com/api/firmware/2f8a0581-b036-4197-8b2e-8673a57ee54b
-const companionFirmwareVersion = "7.4.12.1073"
+// The built-in legacy renderers use profile geometry while retaining
+// their source-specific projection behavior.
+var (
+	flexProfile, _    = profile.Lookup(profile.Flex25G8PoE)
+	gatewayProfile, _ = profile.Lookup(profile.GatewayFiber)
+)
 
 type wiredMAC struct {
 	MAC    string `json:"mac"`
@@ -38,7 +39,7 @@ func buildFlexPayload(record identity.Record, key string, ports []config.LANPort
 	standalone := switchUplink != 0
 	fields := informIdentity(record, key, now)
 
-	fields["model_display"], fields["version"] = "Switch Flex 2.5G 8 PoE", companionFirmwareVersion
+	applyModelProfile(fields, flexProfile)
 	fields["hostname"], fields["ip"] = "StatFerry-LAN", "192.0.2.3"
 	if standalone {
 		fields["hostname"] = "StatFerry-Switch"
@@ -56,11 +57,12 @@ func buildFlexPayload(record identity.Record, key string, ports []config.LANPort
 		fields["lldp_table"] = []map[string]any{}
 		fields["if_table"] = []map[string]any{}
 	}
-	fields["ethernet_table"] = []map[string]any{{"mac": record.MAC, "name": "eth0", "num_port": companionPortCount}}
+	fields["ethernet_table"] = []map[string]any{{"mac": record.MAC, "name": "eth0", "num_port": flexProfile.PortCount}}
 
-	var sources [companionPortCount]string
+	sources := make([]string, flexProfile.PortCount)
 	for _, port := range ports {
-		if port.Slot >= 1 && (port.Slot <= 8 || standalone && port.Slot == 10) {
+		layout, exists := flexProfile.Port(port.Slot)
+		if exists && (layout.Role == profile.Access || standalone && layout.Role == profile.Uplink) {
 			sources[port.Slot-1] = port.CounterSource
 		}
 	}
@@ -78,7 +80,7 @@ func buildFlexPayload(record identity.Record, key string, ports []config.LANPort
 		fields["total_max_power"] = *measured.PoEBudgetWatts
 	}
 	if !standalone && measured.CompanionLAN != nil {
-		copy(sources[:8], measured.CompanionLAN[:])
+		copy(sources, measured.CompanionLAN[:])
 	}
 	clients := make(map[string][]wiredMAC)
 	if wiredClients && measured.Freshness == telemetry.Fresh {
@@ -90,37 +92,35 @@ func buildFlexPayload(record identity.Record, key string, ports []config.LANPort
 			clients[client.Interface] = append(clients[client.Interface], row)
 		}
 	}
-	uplinkSlot := companionUplinkSlot
+	uplinkSlot := flexProfile.LogicalUplink
 	if standalone {
 		uplinkSlot = switchUplink
 	}
-	portTable := make([]map[string]any, 0, companionPortCount)
-	for slot := 1; slot <= companionPortCount; slot++ {
-		row := map[string]any{
-			"ifname": "eth" + strconv.Itoa(slot-1), "name": "Port " + strconv.Itoa(slot),
-			"port_idx": slot, "media": "2.5GbE", "is_uplink": slot == uplinkSlot,
-		}
-		switch slot {
-		// The controller uses separate positions for the RJ45 and SFP+
-		// sides of the same combo uplink. Only the SFP+ side is linked.
-		case 9:
-			row["media"] = "10GbE"
+	uplink, exists := flexProfile.Port(uplinkSlot)
+	if !exists || uplink.Role == profile.AlternateCombo {
+		return nil, errors.New("invalid Flex uplink slot")
+	}
+	portTable := make([]map[string]any, 0, flexProfile.PortCount)
+	for slot := 1; slot <= flexProfile.PortCount; slot++ {
+		layout, _ := flexProfile.Port(slot)
+		row := modelPortRow(layout, uplinkSlot)
+		switch layout.Role {
+		case profile.AlternateCombo:
 			if standalone {
 				row["up"] = false
 			}
-		case companionUplinkSlot:
-			row["media"] = "SFP+"
+		case profile.Uplink:
 			if peerMAC != "" {
 				row["up"] = true
 			}
-		default:
+		case profile.Access:
 			if !standalone {
-				row["poe_caps"] = 7
+				row["poe_caps"] = layout.PoECaps
 			} else {
 				row["poe_caps"] = 0
 			}
 		}
-		if sources[slot-1] != "" || (!standalone && slot <= 8 && measured.CompanionLAN != nil) {
+		if sources[slot-1] != "" || (!standalone && layout.Role == profile.Access && measured.CompanionLAN != nil) {
 			source := sources[slot-1]
 			if wiredClients || standalone {
 				// An empty array explicitly withdraws this port's observations.
@@ -129,7 +129,7 @@ func buildFlexPayload(record identity.Record, key string, ports []config.LANPort
 			if measured.Freshness == telemetry.Fresh {
 				if stats, found := measured.Interface(source); found {
 					addPortStats(row, stats)
-					if standalone && slot == companionUplinkSlot && stats.WANMedia == telemetry.PortMediaSFPPlus && stats.LinkState == telemetry.LinkUp {
+					if standalone && slot == flexProfile.LogicalUplink && stats.WANMedia == telemetry.PortMediaSFPPlus && stats.LinkState == telemetry.LinkUp {
 						if sfp := stats.SFP; sfp != nil {
 							row["sfp_found"] = true
 							if sfp.RXPowerDBm != nil {
@@ -152,10 +152,10 @@ func buildFlexPayload(record identity.Record, key string, ports []config.LANPort
 						// to recover the port or a general health score.
 						row["error_disabled"], row["error_disabled_reason"] = true, 1
 					}
-					if stats.PoE != nil && slot <= 8 {
+					if stats.PoE != nil && layout.PoECaps != 0 {
 						if stats.PoE.StandardPoE {
 							if standalone {
-								row["poe_caps"] = 7
+								row["poe_caps"] = layout.PoECaps
 							}
 							switch stats.PoE.ConfiguredMode {
 							case "auto-on":
@@ -193,7 +193,7 @@ func buildFlexPayload(record identity.Record, key string, ports []config.LANPort
 		}
 		if measured.Freshness == telemetry.Fresh {
 			if stats, ok := measured.Interface(sources[uplinkSlot-1]); ok && stats.LinkState == telemetry.LinkUp {
-				fields["uplink"] = "eth" + strconv.Itoa(uplinkSlot-1)
+				fields["uplink"] = uplink.Interface
 				fields["if_table"] = []map[string]any{{"name": fields["uplink"], "mac": record.MAC, "num_port": 1, "up": true}}
 			}
 		}
@@ -202,9 +202,9 @@ func buildFlexPayload(record identity.Record, key string, ports []config.LANPort
 		if measured.Freshness == telemetry.Fresh && measured.Resources != nil {
 			populateResourceStats(fields, *measured.Resources, uptimeSeconds)
 		}
-		populateLogicalPeer(fields, peerMAC, companionUplinkSlot, gatewayUplinkSlot)
-		fields["uplink"] = "eth9"
-		fields["if_table"] = []map[string]any{{"name": "eth9", "mac": record.MAC, "num_port": 1, "up": true}}
+		populateLogicalPeer(fields, peerMAC, flexProfile.LogicalUplink, gatewayProfile.LogicalUplink)
+		fields["uplink"] = uplink.Interface
+		fields["if_table"] = []map[string]any{{"name": uplink.Interface, "mac": record.MAC, "num_port": 1, "up": true}}
 	}
 	for i, source := range sources {
 		if standalone && i+1 == switchUplink {

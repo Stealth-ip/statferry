@@ -47,10 +47,11 @@ stage has a separate review and does not change a production deployment.
    on both source outages and controller outages without readoption. Keep the
    existing projection-specific collector capability as a compatibility seam;
    introduce normalized inventory and observations with later steps.
-3. **UniFi model profiles.** Extract UXGA6AA and USWED37 port and firmware
-   metadata into profiles and introduce USL48 as opt-in. Test profile
-   layouts of different sizes, config rejection, and immutable state
-   bindings. Keep the legacy config path unchanged.
+3. **UniFi model profiles (implemented).** Separate UXGA6AA, USWED37 and
+   USL48 port and firmware metadata from source adapters. The strict
+   opt-in configuration binds one source and projection to a dedicated
+   state directory. USL48/Proxmox is offline validation only until stages
+   4 and 5; existing configuration and adoption records are unchanged.
 4. **Proxmox read-only inventory.** Add scoped node and bridge selection,
    VM/LXC config and status acquisition, and doctor diagnostics. Use TLS
    verification and minimum audit privileges established in the lab. Test

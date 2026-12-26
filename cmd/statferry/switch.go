@@ -63,7 +63,7 @@ func runSwitchOnly(ctx context.Context, settings config.Config, logger *slog.Log
 	defer collector.Close()
 	collector.ObserveSwitchMapping(mapping)
 	collector.ObservePoEOn(poe, extended)
-	state, err := identity.OpenCompanionWithMAC(settings.UniFi.StateDir, settings.UniFi.InformURL, switched.MAC)
+	state, err := openSwitchState(settings, switched.MAC)
 	if err != nil {
 		return err
 	}
@@ -107,4 +107,11 @@ func runSwitchOnly(ctx context.Context, settings config.Config, logger *slog.Log
 	stop()
 	workers.Wait()
 	return err
+}
+
+func openSwitchState(settings config.Config, mac string) (*identity.Store, error) {
+	if p := settings.Projection; p != nil {
+		return identity.OpenProjection(settings.UniFi.StateDir, settings.UniFi.InformURL, p.Model, mac, p.Binding)
+	}
+	return identity.OpenCompanionWithMAC(settings.UniFi.StateDir, settings.UniFi.InformURL, mac)
 }

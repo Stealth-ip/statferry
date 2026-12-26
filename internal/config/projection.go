@@ -1,0 +1,141 @@
+package config
+
+import (
+	"errors"
+	"path/filepath"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+
+	"statferry/internal/identity"
+	"statferry/internal/profile"
+	"statferry/internal/source"
+)
+
+// ProxmoxSource is recognized in versioned configuration as an offline-only
+// pairing. No live adapter is registered until inventory support lands.
+const ProxmoxSource source.Kind = "proxmox"
+
+type Projection struct {
+	Model   string
+	Binding identity.Binding
+}
+
+func (p Projection) OfflineOnly() bool { return p.Binding.SourceKind == string(ProxmoxSource) }
+
+type versionedConfig struct {
+	Version    int                 `yaml:"version"`
+	Source     versionedSource     `yaml:"source"`
+	Projection versionedProjection `yaml:"projection"`
+	Polling    Polling             `yaml:"polling"`
+}
+
+type versionedSource struct {
+	Kind     source.Kind `yaml:"kind"`
+	ID       string      `yaml:"id"`
+	RouterOS *RouterOS   `yaml:"routeros"`
+}
+
+type versionedProjection struct {
+	ID             string          `yaml:"id"`
+	Profile        string          `yaml:"profile"`
+	InformURL      string          `yaml:"inform_url"`
+	InformInterval time.Duration   `yaml:"inform_interval"`
+	StateDir       string          `yaml:"state_dir"`
+	Switch         *SwitchSettings `yaml:"switch"`
+}
+
+func (v versionedConfig) translate() (Config, error) {
+	binding := identity.Binding{SourceKind: string(v.Source.Kind), SourceID: v.Source.ID, ProjectionID: v.Projection.ID}
+	if !binding.Valid() {
+		return Config{}, errors.New("source.kind, source.id and projection.id must be lowercase identifiers")
+	}
+	projected := v.Projection
+	if _, known := profile.Lookup(projected.Profile); !known {
+		return Config{}, errors.New("projection.profile must be a built-in UniFi profile")
+	}
+	settings := Config{
+		Projection: &Projection{Model: projected.Profile, Binding: binding},
+		UniFi:      UniFi{InformURL: projected.InformURL, InformInterval: projected.InformInterval, StateDir: projected.StateDir},
+		Polling:    v.Polling,
+	}
+	switch v.Source.Kind {
+	case source.RouterOS:
+		if v.Source.RouterOS == nil {
+			return Config{}, errors.New("source.routeros is required for a RouterOS source")
+		}
+		settings.RouterOS = *v.Source.RouterOS
+		switch projected.Profile {
+		case profile.GatewayFiber:
+			if projected.Switch != nil {
+				return Config{}, errors.New("projection.switch requires the USWED37 profile")
+			}
+			settings.Mode = "gateway"
+		case profile.Flex25G8PoE:
+			settings.Mode = ModeSwitchOnly
+			settings.Switch = projected.Switch
+		default:
+			return Config{}, errors.New("projection.profile is not supported for a RouterOS source")
+		}
+	case ProxmoxSource:
+		if projected.Profile != profile.Switch48G2 || v.Source.RouterOS != nil || projected.Switch != nil {
+			return Config{}, errors.New("a Proxmox source requires the USL48 profile and no RouterOS settings")
+		}
+	default:
+		return Config{}, errors.New("source.kind must be a built-in source")
+	}
+	return settings, nil
+}
+
+// explicitVersion finds only an explicit top-level version key. Legacy
+// YAML decoding retains its previous KnownFields behavior.
+func explicitVersion(document yaml.Node) *yaml.Node {
+	if len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
+		return nil
+	}
+	root := document.Content[0]
+	for i := 0; i < len(root.Content); i += 2 {
+		if key := root.Content[i]; key.Kind == yaml.ScalarNode && key.Value == "version" {
+			return root.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// Versioned settings are explicit: aliases and YAML merge keys cannot
+// import another document shape or mask the selected source and model.
+func directYAML(node *yaml.Node) bool {
+	if node.Kind == yaml.AliasNode || (node.Tag == "!!merge" || node.Tag == "!!null") || node.Anchor != "" {
+		return false
+	}
+	for _, child := range node.Content {
+		if !directYAML(child) {
+			return false
+		}
+	}
+	return true
+}
+
+func (c Config) validateProjectionMount(directoryCheck func(string) bool) error {
+	if !validInformURL(c.UniFi.InformURL) || len(c.UniFi.InformURL) > 2048 {
+		return errors.New("projection.inform_url must be an HTTP or HTTPS URL ending in /inform with no credentials, query or fragment")
+	}
+	if c.UniFi.InformInterval < 5*time.Second || c.UniFi.InformInterval > time.Minute {
+		return errors.New("projection.inform_interval must be between 5s and 1m")
+	}
+	if !filepath.IsAbs(c.UniFi.StateDir) || filepath.Clean(c.UniFi.StateDir) == string(filepath.Separator) {
+		return errors.New("projection.state_dir must be an absolute path to a dedicated directory")
+	}
+	if !accessibleStateDirectory(c.UniFi.StateDir) || !directoryCheck(c.UniFi.StateDir) {
+		return errors.New("projection.state_dir must be an owner-controlled, existing writable directory")
+	}
+	if c.Polling.Interval < time.Second || c.Polling.Interval > time.Hour ||
+		c.Polling.Timeout < 100*time.Millisecond || c.Polling.Timeout > c.Polling.Interval {
+		return errors.New("polling must use an interval of 1s to 1h and a timeout of 100ms to that interval")
+	}
+	var explicitMAC string
+	if c.Switch != nil {
+		explicitMAC = c.Switch.MAC
+	}
+	return identity.CheckProjection(c.UniFi.StateDir, c.UniFi.InformURL, c.Projection.Model, explicitMAC, c.Projection.Binding)
+}

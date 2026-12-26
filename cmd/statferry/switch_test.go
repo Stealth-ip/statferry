@@ -63,12 +63,12 @@ func TestSwitchOnlyMeasuredSingleIdentity(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			checkSwitchOnlyMeasured(t, tc.uplink, tc.bridgedPort, tc.bridgedDefault, tc.slot)
+			checkSwitchOnlyMeasured(t, tc.uplink, tc.bridgedPort, tc.bridgedDefault, tc.slot, false)
 		})
 	}
 }
 
-func checkSwitchOnlyMeasured(t *testing.T, uplink, bridgedPort string, bridgedDefault bool, slot int) {
+func checkSwitchOnlyMeasured(t *testing.T, uplink, bridgedPort string, bridgedDefault bool, slot int, versioned bool) {
 	t.Helper()
 	const key = "0123456789abcdef0123456789abcdef"
 	dir, fixture := configFixture(t)
@@ -108,7 +108,26 @@ func checkSwitchOnlyMeasured(t *testing.T, uplink, bridgedPort string, bridgedDe
 		cfg = strings.Replace(cfg, "switch:\n", "switch:\n  uplink: "+uplink+"\n", 1)
 	}
 	const mac = "02:00:00:00:48:03"
-	writeLegacyAdoptedState(t, filepath.Join(dir, "state"), url, "USWED37", mac, key, 0)
+	if versioned {
+		switchOptions := "  switch:\n    wired_clients: {untagged_vlan: 1}\n"
+		if uplink != "" {
+			switchOptions += "    uplink: " + uplink + "\n"
+		}
+		cfg = versionedRouterFixture(cfg, "USWED37", switchOptions)
+		store, err := identity.OpenProjection(filepath.Join(dir, "state"), url, "USWED37", mac, testProjectionBinding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SaveSession(identity.Session{Adopted: true, Key: key, Mode: identity.CBC, ConfigVersion: "fixture-v1"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+		cfg = strings.Replace(cfg, "  switch:\n", "  switch:\n    mac: '"+mac+"'\n", 1)
+	} else {
+		writeLegacyAdoptedState(t, filepath.Join(dir, "state"), url, "USWED37", mac, key, 0)
+	}
 	path := writeFixture(t, dir, "switch.yaml", []byte(cfg))
 	var stdout, stderr bytes.Buffer
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
@@ -129,7 +148,7 @@ func checkSwitchOnlyMeasured(t *testing.T, uplink, bridgedPort string, bridgedDe
 					t.Fatalf("unexpected identity: %v %v", m["model"], m["mac"])
 				}
 				if m["default"] != false || m["cfgversion"] != "fixture-v1" {
-					t.Fatal("switch-only did not resume the legacy adopted session")
+					t.Fatal("switch-only did not resume the adopted session")
 				}
 				if m["version"] != "7.4.12.1073" {
 					t.Fatalf("unexpected virtual Flex firmware metadata: %v", m["version"])

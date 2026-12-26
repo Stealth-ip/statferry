@@ -45,9 +45,21 @@ defines the adapter lifecycle contract and supports typed read capabilities. The
 RouterOS collector still carries the legacy projection inputs and
 `telemetry.Sample`; that is a temporary compatibility seam, not a
 required observation type for new sources. Normalized inventory and
-observation capabilities will be introduced as model profiles and
-Proxmox inventory are extracted. See [ADR 0022](adr/0022-compiled-in-source-adapters.md).
-There is no new configuration schema or supported source in this stage.
+observation capabilities will be introduced with Proxmox inventory.
+See [ADR 0022](adr/0022-compiled-in-source-adapters.md).
+
+The source-independent profiles in `internal/profile` describe model
+identity, virtual firmware metadata and port geometry. The existing
+RouterOS renderers still apply their existing projection rules. The
+USL48 profile has 52 positions: 47 guest NIC slots, copper uplink 48
+and four unassigned SFP slots. Profile metadata is not link or client
+evidence. USL48 has no live renderer yet; its versioned pairing with
+Proxmox is accepted only for an offline configuration check.
+
+Unversioned configurations keep their v1 adoption state. The [opt-in
+v2 configuration](CONFIGURATION.md#opt-in-model-profiles) requires a
+fresh state directory bound to the exact controller URL, model and
+source/projection identifiers. It never converts or reuses v1 state.
 
 ## RouterOS collector and telemetry
 

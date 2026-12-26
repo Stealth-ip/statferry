@@ -3,6 +3,81 @@
 Start with the [gateway quick start](../README.md#quick-start). Enable or
 validate one optional feature at a time in the test site.
 
+## Opt-in model profiles
+
+Keep the current unversioned YAML and its existing state volumes unless
+you are testing the new configuration on an isolated UniFi site. There
+is no in-place upgrade to version 2.
+
+The new format selects one source and one projection explicitly. Unknown
+fields, mixed legacy fields, YAML aliases, merge keys and null values
+are rejected. Source and projection IDs are stable operator labels of
+1–63 lowercase letters, numbers or hyphens, without leading or trailing
+hyphens. They must not contain credentials or private identifiers.
+
+| Source | Profile | Stage 3 behavior |
+| --- | --- | --- |
+| `routeros` | `UXGA6AA` | RB5009 automatic mapping, a single Gateway Fiber |
+| `routeros` | `USWED37` | RB5009 switch-only mode, a single Flex 2.5G 8 PoE |
+| `proxmox` | `USL48` | Offline `-check` only; no API requests, informs or adoption |
+
+Example for a new isolated RB5009 switch-only projection:
+
+```yaml
+version: 2
+source:
+  kind: routeros
+  id: lab-source
+  routeros:
+    endpoint: 192.0.2.20:8729
+    ca_file: /run/config/router-ca.pem
+    username_file: /run/secrets/routeros_user
+    password_file: /run/secrets/routeros_password
+projection:
+  id: lab-switch
+  profile: USWED37
+  inform_url: http://192.0.2.10:8080/inform
+  state_dir: /var/lib/statferry-lab-switch
+  switch:
+    wired_clients:
+      untagged_vlan: 1
+```
+
+Omit `projection.switch` for a gateway. Version 2 does not offer explicit
+gateway port mappings, a companion, SNMP, IPFIX, or the legacy synthetic
+and standalone port inspection commands. Those remain available in the
+unversioned configuration. `polling` and `projection.inform_interval`
+retain the existing defaults and bounds. Run `statferry -config FILE
+-check` offline and `statferry -config FILE -doctor` for read-only
+RouterOS preflight.
+
+For a Proxmox profile shape check:
+
+```yaml
+version: 2
+source: {kind: proxmox, id: lab-source}
+projection:
+  id: lab-node
+  profile: USL48
+  inform_url: http://192.0.2.10:8080/inform
+  state_dir: /var/lib/statferry-lab-node
+```
+
+The USL48 layout reserves copper port 48 for the uplink, uses copper
+ports 1–47 as future guest NIC slots, and leaves SFP ports 49–52
+unassigned. This configuration does not enable Proxmox access or create
+a virtual device; startup and `-doctor` return an explicit unsupported
+message until live support is added.
+
+Give each projection a separate, initially empty, owner-controlled state
+directory. On first RouterOS startup, its protected v2 adoption state
+binds the exact `inform_url`, model, source kind, source ID and
+projection ID. Restarting with a different binding or with legacy state
+fails without replacing the record. `-check` and `-doctor` read an
+existing v2 binding but do not create an identity. To roll back to an
+unversioned deployment, use its original YAML and original v1 volume.
+Do not copy an enrolled MAC to another active projection.
+
 ## Automatic RB5009 mapping
 
 On an identified RB5009 UG/UPr, a measured configuration can omit the
