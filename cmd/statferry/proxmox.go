@@ -9,6 +9,7 @@ import (
 	"statferry/internal/config"
 	"statferry/internal/identity"
 	"statferry/internal/projection"
+	"statferry/internal/proxmox"
 	"statferry/internal/unifi"
 )
 
@@ -19,7 +20,20 @@ func runProxmox(ctx context.Context, settings config.Config, logger *slog.Logger
 	}
 	defer adapter.Close()
 	p := settings.Projection
-	state, err := identity.OpenProjection(settings.UniFi.StateDir, settings.UniFi.InformURL, p.Model, "", p.Binding)
+	// A declared physical identity must never inform before a complete,
+	// conflict-free scoped inventory has been established.
+	var initial *proxmox.Inventory
+	if p.Binding.BridgeMAC != "" {
+		inv, err := adapter.Poll(ctx)
+		if err != nil {
+			return err
+		}
+		if err := projection.CheckBridgeIdentity(inv, p.Binding.BridgeMAC); err != nil {
+			return err
+		}
+		initial = &inv
+	}
+	state, err := identity.OpenProjection(settings.UniFi.StateDir, settings.UniFi.InformURL, p.Model, p.Binding.BridgeMAC, p.Binding)
 	if err != nil {
 		return err
 	}
@@ -31,6 +45,11 @@ func runProxmox(ctx context.Context, settings config.Config, logger *slog.Logger
 	layout, err := projection.NewPVE(state, 2*settings.Polling.Interval+settings.Polling.Timeout, parentMAC)
 	if err != nil {
 		return err
+	}
+	if initial != nil {
+		if _, err := layout.Observe(*initial, time.Now()); err != nil {
+			return err
+		}
 	}
 	client, err := unifi.NewPVE(state, p.Uplink, layout.Snapshot)
 	if err != nil {

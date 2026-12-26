@@ -89,6 +89,69 @@ projection:
 	if strings.Contains(out.String(), privateMarker) || strings.Contains(out.String(), "02:00:00:00:00:44") || strings.Contains(out.String(), server.URL) {
 		t.Fatal("doctor output contains private data")
 	}
+	// Explicit identity is local configuration, not a claim that the
+	// real bridge/FDB was observed by the PVE API.
+	bridgeCfg := strings.Replace(yaml, "  profile: USL48", "  profile: USL48\n  bridge_identity: {bridge: vmbr0, mac: '00:00:5e:00:53:77'}", 1)
+	collision := strings.Replace(bridgeCfg, "00:00:5e:00:53:77", "02:00:00:00:00:44", 1)
+	var informs atomic.Int32
+	controller := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		informs.Add(1)
+		w.WriteHeader(500)
+	}))
+	defer controller.Close()
+	collision = strings.Replace(collision, "http://192.0.2.10:8080/inform", controller.URL+"/inform", 1)
+	for _, tc := range []struct {
+		flag, config string
+		code         int
+		message      string
+	}{
+		{"-check", bridgeCfg, 0, "validated"},
+		{"-doctor", bridgeCfg, 0, "actual bridge MAC and parent FDB are operator-verified"},
+		{"-doctor", collision, 1, "conflicts with a visible guest NIC"},
+		{"", collision, 1, "conflicts with a visible guest NIC"},
+	} {
+		p := writeFixture(t, dir, "bridge.yaml", []byte(tc.config))
+		out.Reset()
+		log.Reset()
+		before := requests.Load()
+		args := []string{"-config", p}
+		if tc.flag != "" {
+			args = append(args, tc.flag)
+		}
+		if code := run(t.Context(), args, &out, &log); code != tc.code ||
+			!strings.Contains(out.String()+log.String(), tc.message) {
+			t.Fatalf("bridge identity %q: %d %s %s", tc.flag, code, out.String(), log.String())
+		}
+		if tc.flag == "-check" && requests.Load() != before {
+			t.Fatal("bridge identity check made a network request")
+		}
+		if strings.Contains(out.String()+log.String(), "00:00:5e:00:53:77") || strings.Contains(out.String()+log.String(), "02:00:00:00:00:44") {
+			t.Fatal("bridge diagnostics disclosed a MAC")
+		}
+		if entries, err := os.ReadDir(state); err != nil || len(entries) != 0 || informs.Load() != 0 {
+			t.Fatal("bridge preflight created state or sent an inform")
+		}
+	}
+	for _, invalid := range []string{
+		strings.Replace(bridgeCfg, "mac: '00:00:5e:00:53:77'", "mac: '00:00:00:00:00:00'", 1),
+		strings.Replace(bridgeCfg, "mac: '00:00:5e:00:53:77'", "mac: 'ff:ff:ff:ff:ff:ff'", 1),
+		strings.Replace(bridgeCfg, "00:00:5e:00:53:77", "00:00:5E:00:53:77", 1),
+		strings.Replace(bridgeCfg, "00:00:5e:00:53:77", "00-00-5e-00-53-77", 1),
+		strings.Replace(bridgeCfg, "bridge: vmbr0", "bridge: vmbr1", 1),
+		strings.Replace(bridgeCfg, "bridges: [vmbr0]", "bridges: [vmbr0,vmbr1]", 1),
+		strings.Replace(bridgeCfg, "bridges: [vmbr0]", "bridges: [vmbr0,vmbr0]", 1),
+		strings.Replace(bridgeCfg, "  bridge_identity:", "  uplink: {parent_mac: '00:00:5e:00:53:77', parent_port: 2}\n  bridge_identity:", 1),
+		strings.Replace(bridgeCfg, "bridge_identity: {bridge: vmbr0, mac: '00:00:5e:00:53:77'}", "bridge_identity: {}", 1),
+	} {
+		path := writeFixture(t, dir, "bridge-invalid.yaml", []byte(invalid))
+		out.Reset()
+		log.Reset()
+		before := requests.Load()
+		if code := run(t.Context(), []string{"-config", path, "-check"}, &out, &log); code != 1 ||
+			requests.Load() != before {
+			t.Fatal("invalid declared bridge identity accepted or queried")
+		}
+	}
 	denied.Store(true)
 	out.Reset()
 	log.Reset()

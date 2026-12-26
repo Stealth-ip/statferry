@@ -13,6 +13,23 @@ import (
 )
 
 var ErrInventory = errors.New("invalid or out-of-scope Proxmox inventory")
+var ErrBridgeIdentityConflict = errors.New("configured Proxmox bridge identity conflicts with a visible guest NIC")
+
+// CheckBridgeIdentity checks only the selected, visible NIC inventory. It does
+// not discover the actual host bridge MAC or parent forwarding evidence.
+func CheckBridgeIdentity(inv proxmox.Inventory, mac string) error {
+	if mac == "" {
+		return nil
+	}
+	for _, guest := range inv.Guests {
+		for _, nic := range guest.NICs {
+			if nic.MAC == mac {
+				return ErrBridgeIdentityConflict
+			}
+		}
+	}
+	return nil
+}
 
 // PVESlot describes configuration and guest process state, never measured
 // connectivity. The stable key omits MAC, node and current guest state.
@@ -97,6 +114,9 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 	if inv.SourceID != p.binding.SourceID || inv.Node != p.binding.Node || inv.ObservedAt.IsZero() ||
 		inv.ObservedAt.After(now) || now.Sub(inv.ObservedAt) > p.maxAge || (!previous.IsZero() && inv.ObservedAt.Before(previous)) {
 		return PVEReport{}, ErrInventory
+	}
+	if err := CheckBridgeIdentity(inv, p.binding.BridgeMAC); err != nil {
+		return PVEReport{}, err
 	}
 	current := map[identity.PVENICKey]evidence{}
 	macs := map[string][]identity.PVENICKey{}

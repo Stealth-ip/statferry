@@ -171,3 +171,37 @@ func TestPVENodeUptimeFreshness(t *testing.T) {
 		t.Fatal("missing uptime reused an older value")
 	}
 }
+
+func TestDeclaredBridgeIdentityWithdrawsOnGuestCollision(t *testing.T) {
+	const mac = "00:00:5e:00:53:77"
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := identity.OpenProjection(dir, "http://192.0.2.1/inform", profile.Switch48G2, mac, identity.Binding{SourceKind: "proxmox", SourceID: "lab-source", ProjectionID: "node-a", Node: "node-a", SourceEndpoint: "https://example.invalid:8006/api2/json", Bridge: "vmbr0", BridgeMAC: mac})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	p, err := NewPVE(s, time.Minute, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	inv := proxmox.Inventory{SourceID: "lab-source", Node: "node-a", ObservedAt: now, Guests: []proxmox.Guest{guest(proxmox.QEMU, 100, 0, "02:00:00:00:00:01", proxmox.Running)}}
+	if _, err = p.Observe(inv, now); err != nil {
+		t.Fatal(err)
+	}
+	before := p.Snapshot(now)
+	if !before.Fresh || len(before.Slots) != 1 {
+		t.Fatal("expected fresh slot")
+	}
+	inv.Guests[0].NICs[0].MAC = mac
+	if _, err = p.Observe(inv, now); !errors.Is(err, ErrBridgeIdentityConflict) {
+		t.Fatalf("identity conflict = %v", err)
+	}
+	after := p.Snapshot(now)
+	if after.Fresh || after.Slots[0].Present || after.Slots[0].Key != before.Slots[0].Key {
+		t.Fatal("collision left live observations or changed layout")
+	}
+}

@@ -7,6 +7,7 @@ import (
 
 	"statferry/internal/config"
 	"statferry/internal/identity"
+	"statferry/internal/projection"
 	"statferry/internal/proxmox"
 )
 
@@ -25,7 +26,15 @@ func runProxmoxDoctor(ctx context.Context, settings config.Config, out io.Writer
 		fmt.Fprintln(out, "INFO No complete inventory was established; do not interpret missing guests as absent.")
 		return 1
 	}
+	if err := projection.CheckBridgeIdentity(inventory, settings.Projection.Binding.BridgeMAC); err != nil {
+		fmt.Fprintln(out, "FAIL", err.Error())
+		return 1
+	}
 	fmt.Fprintln(out, "PASS Verified HTTPS and read-only Proxmox API inventory")
+	if settings.Projection.Binding.BridgeMAC != "" {
+		fmt.Fprintln(out, "PASS No configured bridge identity conflict in visible selected NICs")
+		fmt.Fprintln(out, "INFO The actual bridge MAC and parent FDB are operator-verified, not proven by this API.")
+	}
 	if settings.Proxmox.Cluster != "" {
 		fmt.Fprintln(out, "PASS Selected cluster and online node confirmed")
 	}
