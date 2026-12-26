@@ -58,7 +58,7 @@ func runProxmoxDoctor(ctx context.Context, settings config.Config, out io.Writer
 	if unknown > 0 {
 		fmt.Fprintln(out, "WARN Some guest states were uncertain; no active attachment can be inferred.")
 	}
-	fmt.Fprintln(out, "INFO No guest IP, link, or traffic observations were made. No controller connection, inform, adoption, identity write or source change was attempted.")
+	fmt.Fprintln(out, "INFO No guest IP, link, or MAC attachment observations were made; optional QEMU TAP counters are not reported by doctor. No controller connection, inform, adoption, identity write or source change was attempted.")
 	if nics > identity.PVECapacity {
 		fmt.Fprintln(out, "WARN Current NIC count exceeds the 47 guest slots; historical reservations can further reduce available capacity.")
 	}

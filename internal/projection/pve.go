@@ -39,6 +39,7 @@ type PVESlot struct {
 	Present  bool
 	State    proxmox.RunState
 	Conflict bool
+	Traffic  *PVEPortTraffic
 }
 
 func (s PVESlot) Label() string {
@@ -71,22 +72,34 @@ type PVESnapshot struct {
 }
 type PVEReport struct{ Overflow, Conflicts int }
 
+// PVEPortTraffic is scoped to the configured TAP, not an attached client.
+type PVEPortTraffic struct {
+	RXBytes, TXBytes                 uint64
+	HasRates                         bool
+	RXBitsPerSecond, TXBitsPerSecond float64
+}
+
 type evidence struct {
-	state    proxmox.RunState
-	conflict bool
+	state             proxmox.RunState
+	conflict          bool
+	tap               *proxmox.TAPSample
+	configFingerprint [32]byte
+	bridge, mac       string
+	traffic           *PVEPortTraffic
 }
 
 type PVE struct {
-	mu                sync.Mutex
-	state             *identity.Store
-	binding           identity.Binding
-	blockedMACs       []string
-	maxAge            time.Duration
-	keys              []identity.PVENICKey
-	current           map[identity.PVENICKey]evidence
-	observedAt        time.Time
-	nodeUptimeSeconds *uint64
-	uplinkConflict    bool
+	mu                                        sync.Mutex
+	state                                     *identity.Store
+	binding                                   identity.Binding
+	blockedMACs                               []string
+	maxAge                                    time.Duration
+	keys                                      []identity.PVENICKey
+	current                                   map[identity.PVENICKey]evidence
+	observedAt                                time.Time
+	nodeUptimeSeconds                         *uint64
+	nodeStatusStartedAt, nodeStatusObservedAt time.Time
+	uplinkConflict                            bool
 }
 
 func NewPVE(state *identity.Store, maxAge time.Duration, parentMAC string) (*PVE, error) {
@@ -107,10 +120,17 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	previous := p.observedAt
+	prior := p.current
+	priorNodeUptime := p.nodeUptimeSeconds
+	sameNodeEpoch := inv.NodeUptimeSeconds != nil && priorNodeUptime != nil &&
+		!inv.NodeStatusObservedAt.After(inv.ObservedAt) &&
+		now.Sub(inv.NodeStatusStartedAt) <= p.maxAge && now.Sub(p.nodeStatusStartedAt) <= p.maxAge &&
+		uptimeContinuous(inv.NodeStatusStartedAt, inv.NodeStatusObservedAt, p.nodeStatusStartedAt, p.nodeStatusObservedAt, *inv.NodeUptimeSeconds, *priorNodeUptime)
 	p.current = nil
 	p.uplinkConflict = false
 	p.observedAt = time.Time{}
 	p.nodeUptimeSeconds = nil
+	p.nodeStatusStartedAt, p.nodeStatusObservedAt = time.Time{}, time.Time{}
 	if inv.SourceID != p.binding.SourceID || inv.Node != p.binding.Node || inv.ObservedAt.IsZero() ||
 		inv.ObservedAt.After(now) || now.Sub(inv.ObservedAt) > p.maxAge || (!previous.IsZero() && inv.ObservedAt.Before(previous)) {
 		return PVEReport{}, ErrInventory
@@ -144,7 +164,12 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 				macs[nic.MAC] = append(macs[nic.MAC], key)
 			}
 			keys = append(keys, key)
-			current[key] = evidence{state: guest.State}
+			v := evidence{state: guest.State, configFingerprint: nic.ConfigFingerprint, bridge: nic.Bridge, mac: nic.MAC}
+			if guest.Kind == proxmox.QEMU && guest.State == proxmox.Running && !nic.AdministrativelyDown && validTAP(nic.TAP, inv.ObservedAt, now, p.maxAge) {
+				copy := *nic.TAP
+				v.tap = &copy
+			}
+			current[key] = v
 		}
 	}
 	if len(keys) > 4096 {
@@ -159,6 +184,7 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 			for _, key := range owners {
 				v := current[key]
 				v.conflict = true
+				v.tap = nil
 				current[key] = v
 				report.Conflicts++
 			}
@@ -168,12 +194,29 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 	if err != nil {
 		return PVEReport{}, err
 	}
+	// Only keep observations for allocated slots, including rate baselines.
+	// Rebuilding the evidence map each poll clears missing/stopped/conflicting
+	// interfaces and prevents bridging gaps, migration or an outage.
 	p.keys = allocated
-	p.current = current
+	assigned := make(map[identity.PVENICKey]evidence, len(allocated))
+	for _, key := range allocated {
+		v, ok := current[key]
+		if !ok {
+			continue
+		}
+		if v.tap != nil {
+			v.traffic = portTraffic(v, prior[key], sameNodeEpoch, p.maxAge)
+		}
+		assigned[key] = v
+	}
+	p.current = assigned
 	p.observedAt = inv.ObservedAt
 	if inv.NodeUptimeSeconds != nil {
 		uptime := *inv.NodeUptimeSeconds
 		p.nodeUptimeSeconds = &uptime
+		if !inv.NodeStatusObservedAt.After(inv.ObservedAt) && !inv.NodeStatusObservedAt.Before(inv.NodeStatusStartedAt) && !inv.NodeStatusStartedAt.IsZero() {
+			p.nodeStatusStartedAt, p.nodeStatusObservedAt = inv.NodeStatusStartedAt, inv.NodeStatusObservedAt
+		}
 	}
 	report.Overflow = overflow
 	return report, nil
@@ -186,6 +229,7 @@ func (p *PVE) Withdraw() {
 	p.uplinkConflict = false
 	p.observedAt = time.Time{}
 	p.nodeUptimeSeconds = nil
+	p.nodeStatusStartedAt, p.nodeStatusObservedAt = time.Time{}, time.Time{}
 }
 
 func (p *PVE) Snapshot(now time.Time) PVESnapshot {
@@ -197,6 +241,7 @@ func (p *PVE) Snapshot(now time.Time) PVESnapshot {
 		p.current = nil
 		p.observedAt = time.Time{}
 		p.nodeUptimeSeconds = nil
+		p.nodeStatusStartedAt, p.nodeStatusObservedAt = time.Time{}, time.Time{}
 	}
 	result := PVESnapshot{Fresh: fresh, UplinkConflict: fresh && p.uplinkConflict, Slots: make([]PVESlot, 0, len(p.keys))}
 	if fresh && p.nodeUptimeSeconds != nil {
@@ -209,6 +254,10 @@ func (p *PVE) Snapshot(now time.Time) PVESnapshot {
 			entry.Present = true
 			entry.State = observation.state
 			entry.Conflict = observation.conflict
+			if observation.traffic != nil && validTAP(observation.tap, p.observedAt, now, p.maxAge) {
+				traffic := *observation.traffic
+				entry.Traffic = &traffic
+			}
 		}
 		result.Slots = append(result.Slots, entry)
 	}

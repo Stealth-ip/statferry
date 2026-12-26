@@ -58,7 +58,7 @@ func runProxmox(ctx context.Context, settings config.Config, logger *slog.Logger
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	worker := make(chan error, 1)
-	logger.Info("service started", "telemetry", "inventory-only", "mode", "proxmox", "version", version)
+	logger.Info("service started", "telemetry", "inventory+optional-qemu-tap", "mode", "proxmox", "version", version)
 	go func() {
 		failed := false
 		lastReport := projection.PVEReport{}
