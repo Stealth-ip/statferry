@@ -54,8 +54,8 @@ func TestKnownProfileWithoutRendererDoesNotSendInform(t *testing.T) {
 func TestPVEInformDoesNotInventAttachmentOrParentLink(t *testing.T) {
 	record := identity.Record{Model: profile.Switch48G2, MAC: "02:00:00:00:00:99", Binding: identity.Binding{Node: "lab-node"}, Session: identity.Session{Adopted: true, Mode: identity.CBC}}
 	snapshot := projection.PVESnapshot{Fresh: true, Slots: []projection.PVESlot{
-		{Slot: 1, Key: identity.PVENICKey{Kind: "qemu", VMID: 100, Index: 0}, Present: true, State: proxmox.Running},
-		{Slot: 2, Key: identity.PVENICKey{Kind: "lxc", VMID: 101, Index: 0}, Present: true, State: proxmox.Stopped},
+		{Slot: 1, Key: projection.PVENICKey{Kind: "qemu", VMID: 100, Index: 0}, Present: true, State: proxmox.Running},
+		{Slot: 2, Key: projection.PVENICKey{Kind: "lxc", VMID: 101, Index: 0}, Present: true, State: proxmox.Stopped},
 	}}
 	hint := &config.PVEUplink{ParentMAC: "02:00:00:00:00:98", ParentPort: 2}
 	for _, tc := range []struct {
@@ -92,7 +92,7 @@ func TestPVEInformDoesNotInventAttachmentOrParentLink(t *testing.T) {
 			if tc.fresh && stopped["up"] != false {
 				t.Fatal("stopped process not withdrawn")
 			}
-			if !tc.fresh && rows[0].(map[string]any)["name"] != "VM 100 net0 (reserved)" {
+			if !tc.fresh && rows[0].(map[string]any)["name"] != "Port 1" {
 				t.Fatal("stale label")
 			}
 			if (len(fields["lldp_table"].([]any)) > 0) != tc.wantHint {
@@ -102,5 +102,69 @@ func TestPVEInformDoesNotInventAttachmentOrParentLink(t *testing.T) {
 				t.Fatal("invented host uptime")
 			}
 		})
+	}
+}
+
+func TestPVEStaticLogicalMACRowsNoLinkAndDefensiveConflicts(t *testing.T) {
+	record := identity.Record{Model: profile.Switch48G2, MAC: "02:00:00:00:00:99", Binding: identity.Binding{Node: "lab-node"}, Session: identity.Session{Adopted: true, Mode: identity.CBC}}
+	hint := &config.PVEUplink{ParentMAC: "02:00:00:00:00:98", ParentPort: 2}
+	makeSlot := func(i int, mac string, state proxmox.RunState) projection.PVESlot {
+		return projection.PVESlot{Slot: i, Key: projection.PVENICKey{Kind: "lxc", VMID: 99 + i, Index: 0}, Present: true, State: state, LogicalClient: &projection.PVELogicalClient{MAC: mac, VLAN: 20}}
+	}
+	slots := []projection.PVESlot{
+		makeSlot(1, "02:00:00:00:00:01", proxmox.Running),
+		makeSlot(2, "02:00:00:00:00:02", proxmox.Stopped),
+		makeSlot(3, "02:00:00:00:00:03", proxmox.Unknown),
+		makeSlot(4, "02:00:00:00:00:04", proxmox.Running),
+		makeSlot(5, "02:00:00:00:00:99", proxmox.Running),
+		makeSlot(6, "02:00:00:00:00:98", proxmox.Running),
+		makeSlot(7, "02:00:00:00:00:55", proxmox.Running),
+		makeSlot(8, "02:00:00:00:00:55", proxmox.Running),
+		makeSlot(9, "02:00:00:00:00:09", proxmox.Running),
+		makeSlot(10, "ff:ff:ff:ff:ff:ff", proxmox.Running),
+		makeSlot(11, "02:00:00:00:00:11", proxmox.Running),
+	}
+	slots[3].AdministrativelyDown = true
+	slots[8].Conflict = true
+	slots[10].LogicalClient.VLAN = 4095
+	for _, fresh := range []bool{true, false} {
+		payload, err := buildPVEPayload(record, adoptedKey, time.Now(), projection.PVESnapshot{Fresh: fresh, Slots: slots}, hint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if json.Unmarshal(payload, &fields) != nil {
+			t.Fatal("bad payload")
+		}
+		rows := fields["port_table"].([]any)
+		if len(rows) != 52 {
+			t.Fatal("wrong geometry")
+		}
+		for i, raw := range rows {
+			row := raw.(map[string]any)
+			macs := row["mac_table"].([]any)
+			if i == 0 && fresh {
+				if len(macs) != 1 {
+					t.Fatal("valid static logical row absent")
+				}
+				m := macs[0].(map[string]any)
+				if m["mac"] != "02:00:00:00:00:01" || m["static"] != true || m["vlan"] != float64(20) || m["age"] != float64(0) {
+					t.Fatal("incorrect logical row")
+				}
+				if _, ok := m["ip"]; ok {
+					t.Fatal("invented IP")
+				}
+			} else if len(macs) != 0 {
+				t.Fatal("invalid/stale/duplicate logical row")
+			}
+			if row["up"] == true {
+				t.Fatal("positive link fabricated")
+			}
+			for _, key := range []string{"speed", "ip", "rx_bytes", "tx_bytes", "rx_rate", "tx_rate", "rx_packets", "tx_packets"} {
+				if _, ok := row[key]; ok {
+					t.Fatal("fabricated traffic/link fields")
+				}
+			}
+		}
 	}
 }

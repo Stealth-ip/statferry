@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"statferry/internal/identity"
 	"statferry/internal/proxmox"
 )
 
@@ -16,7 +17,7 @@ func trafficInv(at time.Time, nodeUp, vmUp, pid, rx, tx uint64) proxmox.Inventor
 	return proxmox.Inventory{SourceID: "lab-source", Node: "node-a", ObservedAt: at, Guests: []proxmox.Guest{g}, NodeUptimeSeconds: &nodeUp, NodeStatusStartedAt: at.Add(-200 * time.Millisecond), NodeStatusObservedAt: at.Add(-110 * time.Millisecond)}
 }
 
-func newTrafficLayout(t *testing.T) (*PVE, string) {
+func newTrafficLayout(t *testing.T) (*PVE, string, *identity.Store) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "state")
 	if err := os.Mkdir(dir, 0700); err != nil {
@@ -24,11 +25,11 @@ func newTrafficLayout(t *testing.T) (*PVE, string) {
 	}
 	s := pveStore(t, dir, "node-a")
 	t.Cleanup(func() { s.Close() })
-	p, err := NewPVE(s, 10*time.Second, "")
+	p, err := NewPVE(s.Current(), 10*time.Second, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return p, dir
+	return p, dir, s
 }
 
 func observeTraffic(t *testing.T, p *PVE, inv proxmox.Inventory) *PVEPortTraffic {
@@ -36,11 +37,16 @@ func observeTraffic(t *testing.T, p *PVE, inv proxmox.Inventory) *PVEPortTraffic
 	if _, err := p.Observe(inv, inv.ObservedAt); err != nil {
 		t.Fatal(err)
 	}
-	return p.Snapshot(inv.ObservedAt).Slots[0].Traffic
+	for _, slot := range p.Snapshot(inv.ObservedAt).Slots {
+		if slot.Key.VMID == 100 && slot.Key.Index == 0 {
+			return slot.Traffic
+		}
+	}
+	return nil
 }
 
 func TestPVETAPRatesDirectionZeroAndEpoch(t *testing.T) {
-	p, _ := newTrafficLayout(t)
+	p, _, _ := newTrafficLayout(t)
 	now := time.Now()
 	a := trafficInv(now, 3000, 100, 42, 20, 30)
 	first := observeTraffic(t, p, a)
@@ -60,7 +66,7 @@ func TestPVETAPRatesDirectionZeroAndEpoch(t *testing.T) {
 	if zero == nil || !zero.HasRates || zero.RXBitsPerSecond != 0 || zero.TXBitsPerSecond != 0 {
 		t.Fatal("zero measured rate lost")
 	}
-	if p.Snapshot(now.Add(15 * time.Second)).Slots[0].Traffic != nil {
+	if len(p.Snapshot(now.Add(15*time.Second)).Slots) != 0 {
 		t.Fatal("stale counters remained")
 	}
 	d := trafficInv(now.Add(16*time.Second), 3016, 116, 42, 200, 300)
@@ -104,7 +110,7 @@ func TestPVETAPDiscontinuitiesWithdrawBaseline(t *testing.T) {
 		{"missing timestamp", func(i *proxmox.Inventory) { i.Guests[0].NICs[0].TAP.RequestStartedAt = time.Time{} }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p, _ := newTrafficLayout(t)
+			p, _, _ := newTrafficLayout(t)
 			now := time.Now()
 			observeTraffic(t, p, trafficInv(now, 3000, 100, 42, 20, 30))
 			b := trafficInv(now.Add(2*time.Second), 3002, 102, 42, 100, 120)
@@ -130,11 +136,11 @@ func TestPVETAPDiscontinuitiesWithdrawBaseline(t *testing.T) {
 }
 
 func TestPVETAPOutageScopeMismatchAndRestart(t *testing.T) {
-	p, dir := newTrafficLayout(t)
+	p, dir, store := newTrafficLayout(t)
 	now := time.Now()
 	observeTraffic(t, p, trafficInv(now, 3000, 100, 42, 1, 1))
 	p.Withdraw()
-	if x := p.Snapshot(now); x.Slots[0].Traffic != nil || x.Fresh {
+	if x := p.Snapshot(now); len(x.Slots) != 0 || x.Fresh {
 		t.Fatal("outage not withdrawn")
 	}
 	b := trafficInv(now.Add(2*time.Second), 3002, 102, 42, 2, 2)
@@ -145,23 +151,23 @@ func TestPVETAPOutageScopeMismatchAndRestart(t *testing.T) {
 	if _, err := p.Observe(b, b.ObservedAt); err == nil {
 		t.Fatal("out-of-scope node accepted")
 	}
-	if x := p.Snapshot(b.ObservedAt); x.Slots[0].Traffic != nil {
+	if x := p.Snapshot(b.ObservedAt); len(x.Slots) != 0 {
 		t.Fatal("invalid inventory retained counters")
 	}
 	c := trafficInv(now.Add(4*time.Second), 3004, 104, 42, 4, 4)
 	if x := observeTraffic(t, p, c); x == nil || x.HasRates {
 		t.Fatal("scope mismatch bridged")
 	}
-	if err := p.state.Close(); err != nil {
+	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
 	s := pveStore(t, dir, "node-a")
 	defer s.Close()
-	p, err := NewPVE(s, time.Minute, "")
+	p, err := NewPVE(s.Current(), time.Minute, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if x := p.Snapshot(c.ObservedAt); len(x.Slots) != 1 || x.Slots[0].Traffic != nil {
+	if x := p.Snapshot(c.ObservedAt); len(x.Slots) != 0 {
 		t.Fatal("traffic persisted")
 	}
 	d := trafficInv(now.Add(6*time.Second), 3006, 106, 42, math.MaxUint64, 1)
@@ -171,7 +177,7 @@ func TestPVETAPOutageScopeMismatchAndRestart(t *testing.T) {
 }
 
 func TestPVETAPRatesDoNotMixNICs(t *testing.T) {
-	p, _ := newTrafficLayout(t)
+	p, _, _ := newTrafficLayout(t)
 	now := time.Now()
 	a := trafficInv(now, 3000, 100, 42, 10, 20)
 	b := trafficInv(now.Add(2*time.Second), 3002, 102, 42, 50, 100)
@@ -197,5 +203,44 @@ func TestPVETAPRatesDoNotMixNICs(t *testing.T) {
 	}
 	if x := snap.Slots[1].Traffic; x.HasRates || x.RXBytes != 300 || x.TXBytes != 600 {
 		t.Fatal("mixed NIC baseline or bridged gap")
+	}
+}
+
+func TestPVETAPResetOnLogicalSlotRemap(t *testing.T) {
+	p, _, _ := newTrafficLayout(t)
+	now := time.Now()
+	inv := func(seconds int, rx, tx uint64, insert bool) proxmox.Inventory {
+		x := trafficInv(now.Add(time.Duration(seconds)*time.Second), 3000+uint64(seconds), 100+uint64(seconds), 42, rx, tx)
+		x.Guests[0].VMID = 200
+		x.Guests[0].NICs[0].Key.VMID = 200
+		if insert {
+			x.Guests = append(x.Guests, guest(proxmox.LXC, 100, 0, "02:00:00:00:00:99", proxmox.Running))
+		}
+		return x
+	}
+	get := func(x proxmox.Inventory, slot int) *PVEPortTraffic {
+		if _, err := p.Observe(x, x.ObservedAt); err != nil {
+			t.Fatal(err)
+		}
+		s := p.Snapshot(x.ObservedAt).Slots[slot-1]
+		if s.Key.VMID != 200 || s.Slot != slot || s.Traffic == nil {
+			t.Fatal("wrong current slot/cumulative")
+		}
+		return s.Traffic
+	}
+	if v := get(inv(0, 10, 20, false), 1); v.HasRates {
+		t.Fatal("startup rate")
+	}
+	if v := get(inv(2, 20, 30, false), 1); !v.HasRates || v.RXBitsPerSecond != 40 {
+		t.Fatal("continuous rate lost")
+	}
+	if v := get(inv(4, 30, 40, true), 2); v.HasRates || v.RXBytes != 30 || v.TXBytes != 40 {
+		t.Fatal("rate crossed new slot")
+	}
+	if v := get(inv(6, 40, 50, true), 2); !v.HasRates || v.RXBitsPerSecond != 40 {
+		t.Fatal("fresh remapped baseline lost")
+	}
+	if v := get(inv(8, 50, 60, false), 1); v.HasRates || v.RXBytes != 50 {
+		t.Fatal("compaction reused previous slot baseline")
 	}
 }

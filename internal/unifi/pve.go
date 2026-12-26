@@ -46,6 +46,7 @@ func buildPVEPayload(record identity.Record, key string, now time.Time, snapshot
 	fields["lldp_table"] = []map[string]any{}
 	fields["if_table"] = []map[string]any{}
 	bySlot := map[int]projection.PVESlot{}
+	logicalMACCounts := map[string]int{}
 	for _, slot := range snapshot.Slots {
 		port, ok := model.Port(slot.Slot)
 		if !ok || port.Role != profile.Access {
@@ -54,26 +55,32 @@ func buildPVEPayload(record identity.Record, key string, now time.Time, snapshot
 		if _, exists := bySlot[slot.Slot]; exists {
 			return nil, errors.New("duplicate USL48 guest slot")
 		}
-		bySlot[slot.Slot] = slot
+		if snapshot.Fresh && slot.Present {
+			bySlot[slot.Slot] = slot
+			if slot.LogicalClient != nil {
+				logicalMACCounts[slot.LogicalClient.MAC]++
+			}
+		}
 	}
 	rows := make([]map[string]any, 0, model.PortCount)
 	for slot := 1; slot <= model.PortCount; slot++ {
 		port, _ := model.Port(slot)
 		row := modelPortRow(port, model.LogicalUplink)
-		// Configured MAC or a running guest is not a learned client.
-		// Explicitly clear any active client rows; there is no PVE-only
-		// evidence to populate them.
+		// Explicit logical inventory associations, not learned MAC/FDB data.
+		// Unassigned, stopped, uncertain, disabled, conflicting and stale
+		// slots always withdraw their logical rows.
 		row["mac_table"] = []wiredMAC{}
 		if slot == model.LogicalUplink {
 			row["name"] = "Host uplink"
 		}
 		if assigned, ok := bySlot[slot]; ok {
-			if !snapshot.Fresh {
-				assigned.Present = false
-				assigned.Conflict = false
-			}
 			row["name"] = assigned.Label()
-			if traffic := assigned.Traffic; snapshot.Fresh && assigned.Present && !assigned.Conflict && assigned.State == proxmox.Running && assigned.Key.Kind == "qemu" && traffic != nil {
+			if logical := assigned.LogicalClient; assigned.State == proxmox.Running && !assigned.Conflict && !assigned.AdministrativelyDown && logical != nil &&
+				identity.ValidCompanionMAC(logical.MAC) && logical.MAC != record.MAC && (uplink == nil || logical.MAC != uplink.ParentMAC) &&
+				logicalMACCounts[logical.MAC] == 1 && logical.VLAN >= 1 && logical.VLAN <= 4094 {
+				row["mac_table"] = []wiredMAC{{MAC: logical.MAC, VLAN: logical.VLAN, Static: true}}
+			}
+			if traffic := assigned.Traffic; snapshot.Fresh && assigned.Present && !assigned.Conflict && assigned.State == proxmox.Running && !assigned.AdministrativelyDown && assigned.Key.Kind == "qemu" && traffic != nil {
 				row["rx_bytes"], row["tx_bytes"] = traffic.RXBytes, traffic.TXBytes
 				if traffic.HasRates {
 					row["rx_rate"], row["tx_rate"] = traffic.RXBitsPerSecond, traffic.TXBitsPerSecond

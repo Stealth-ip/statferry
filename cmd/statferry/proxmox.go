@@ -42,7 +42,7 @@ func runProxmox(ctx context.Context, settings config.Config, logger *slog.Logger
 	if p.Uplink != nil {
 		parentMAC = p.Uplink.ParentMAC
 	}
-	layout, err := projection.NewPVE(state, 2*settings.Polling.Interval+settings.Polling.Timeout, parentMAC)
+	layout, err := projection.NewPVE(state.Current(), 2*settings.Polling.Interval+settings.Polling.Timeout, parentMAC)
 	if err != nil {
 		return err
 	}
@@ -58,7 +58,7 @@ func runProxmox(ctx context.Context, settings config.Config, logger *slog.Logger
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	worker := make(chan error, 1)
-	logger.Info("service started", "telemetry", "inventory+optional-qemu-tap", "mode", "proxmox", "version", version)
+	logger.Info("service started", "telemetry", "logical-inventory+optional-qemu-tap", "mode", "proxmox", "version", version)
 	go func() {
 		failed := false
 		lastReport := projection.PVEReport{}
@@ -91,13 +91,13 @@ func runProxmox(ctx context.Context, settings config.Config, logger *slog.Logger
 				failed = false
 				if report != lastReport {
 					if report.Overflow > 0 {
-						logger.Warn("Proxmox guest slots exhausted", "unassigned_nics", report.Overflow)
+						logger.Warn("Proxmox current guest slots exhausted", "unassigned_nics", report.Overflow)
 					}
 					if report.Conflicts > 0 {
 						logger.Warn("Proxmox configured MAC conflicts", "conflicting_nics", report.Conflicts)
 					}
 					if report.Overflow == 0 && lastReport.Overflow > 0 {
-						logger.Info("Proxmox guest slot overflow cleared")
+						logger.Info("Proxmox current guest slot overflow cleared")
 					}
 					if report.Conflicts == 0 && lastReport.Conflicts > 0 {
 						logger.Info("Proxmox configured MAC conflicts cleared")

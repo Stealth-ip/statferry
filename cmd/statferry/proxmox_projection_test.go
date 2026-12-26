@@ -91,7 +91,7 @@ func testProxmoxProjectionAdoptionOutageAndRestart(t *testing.T, explicit string
 			body = `{"net0":"name=lxcprivate0,hwaddr=02:00:00:00:00:03,bridge=vmbr0,ip=192.0.2.44/24,type=veth"}`
 		case "/api2/json/nodes/lab-node/lxc/101/interfaces":
 			runtimeReads.Add(1)
-			body = `[{"name":"lxcprivate0","hardware-address":"02:00:00:00:00:03","ip-addresses":[{"ip-address-type":"inet","ip-address":"198.51.100.77","prefix":24}]}]`
+			body = `[{"name":"lxcprivate0","hardware-address":"02:00:00:00:00:03","ip-addresses":[{"ip-address-type":"inet","ip-address":"198.51.100.77","prefix":"24"}]},{"name":"foreign0","hardware-address":"02:00:00:00:00:66","ip-addresses":[{"ip-address-type":"inet","ip-address":"198.51.100.88","prefix":24}]}]`
 		default:
 			t.Errorf("unexpected PVE endpoint %s", r.URL.RequestURI())
 			w.WriteHeader(500)
@@ -123,7 +123,7 @@ func testProxmoxProjectionAdoptionOutageAndRestart(t *testing.T, explicit string
 			w.WriteHeader(500)
 			return
 		}
-		for _, sensitive := range []string{"198.51.100.77", "lxcprivate0", "02:00:00:00:00:03"} {
+		for _, sensitive := range []string{"198.51.100.77", "198.51.100.88", "lxcprivate0", "foreign0", "02:00:00:00:00:66"} {
 			if bytes.Contains(packet.Payload, []byte(sensitive)) {
 				t.Error("runtime namespace evidence leaked to the controller")
 			}
@@ -231,8 +231,36 @@ polling: {interval: 1s, timeout: 500ms}
 				for _, r := range rows {
 					row := r.(map[string]any)
 					idx := int(row["port_idx"].(float64))
-					if row["is_uplink"] != (idx == 48) || len(row["mac_table"].([]any)) != 0 {
-						t.Fatal("invented active client or wrong uplink")
+					if row["is_uplink"] != (idx == 48) {
+						t.Fatal("wrong uplink")
+					}
+					var expectedMAC string
+					vlan := float64(1)
+					switch row["name"] {
+					case "VM 100 net0 (running)", "VM 102 net0 (running)":
+						expectedMAC = "02:00:00:00:00:01"
+					case "VM 100 net2 (running)":
+						expectedMAC = "02:00:00:00:00:02"
+						vlan = 40
+					case "CT 101 net0 (running)":
+						expectedMAC = "02:00:00:00:00:03"
+					}
+					table := row["mac_table"].([]any)
+					if expectedMAC == "" {
+						if len(table) != 0 {
+							t.Fatal("ineligible or stale logical client")
+						}
+					} else {
+						if len(table) != 1 {
+							t.Fatal("missing or duplicate configured logical client")
+						}
+						client := table[0].(map[string]any)
+						if client["mac"] != expectedMAC || client["static"] != true || client["age"] != float64(0) || client["vlan"] != vlan {
+							t.Fatal("wrong logical client or access tag")
+						}
+						if _, ok := client["ip"]; ok {
+							t.Fatal("invented client IP")
+						}
 					}
 					if row["up"] == true {
 						t.Fatal("invented link-up")
@@ -309,30 +337,36 @@ polling: {interval: 1s, timeout: 500ms}
 	phase.Store(1)
 	await(map[int]string{1: "VM 100 net0 (stopped)", 2: "VM 100 net2 (stopped)"}, true)
 	phase.Store(2)
-	await(map[int]string{1: "VM 100 net0 (reserved)", 2: "VM 100 net2 (reserved)", 4: "VM 102 net0 (running)"}, true)
+	await(map[int]string{1: "CT 101 net0 (stopped)", 2: "VM 102 net0 (running)", 3: "Port 3", 4: "Port 4"}, true)
 	phase.Store(3)
-	await(map[int]string{1: "VM 100 net0 (reserved)", 3: "CT 101 net0 (reserved)", 4: "VM 102 net0 (reserved)"}, false)
+	await(map[int]string{1: "Port 1", 2: "Port 2", 3: "Port 3", 4: "Port 4"}, false)
 	phase.Store(4)
-	await(map[int]string{1: "VM 100 net0 (running)", 2: "VM 100 net2 (running)", 4: "VM 102 net0 (reserved)"}, true)
+	await(map[int]string{1: "VM 100 net0 (running)", 2: "VM 100 net2 (running)", 3: "CT 101 net0 (stopped)", 4: "Port 4"}, true)
 	log := end()
 	if strings.Contains(log, privateMarker) || strings.Contains(log, "198.51.100.77") || strings.Contains(log, "lxcprivate0") || strings.Contains(log, "02:00:00:00:00:03") || strings.Contains(log, "02:00:00:00:00:01") || !strings.Contains(log, "inventory unavailable") || !strings.Contains(log, "inventory resumed") {
 		t.Fatal("incorrect source outage/redaction logging")
 	}
 	layoutPath := filepath.Join(state, "pve-slots.json")
-	data, err := os.ReadFile(layoutPath)
+	if _, err := os.Lstat(layoutPath); !os.IsNotExist(err) {
+		t.Fatal("current implementation persisted slots")
+	}
+	identityData, err := os.ReadFile(filepath.Join(state, "identity.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if explicit == "" && strings.Contains(string(data), "vmbr0") {
-		t.Fatal("generated layout began to persist bridge configuration")
-	}
-	for _, secret := range []string{"02:00:00:00:00:01", "running", "192.0.2.44", "198.51.100.77", "lxcprivate0", "02:00:00:00:00:03", sessionKey} {
-		if strings.Contains(string(data), secret) {
-			t.Fatal("telemetry/secret persisted in slot layout")
+	for _, secret := range []string{"02:00:00:00:00:01", "02:00:00:00:00:03", "running", "192.0.2.44", "198.51.100.77", "lxcprivate0"} {
+		if strings.Contains(string(identityData), secret) {
+			t.Fatal("inventory leaked into identity")
 		}
 	}
+	// Simulate an upgrade with an opaque legacy slot artifact. New code must
+	// retain the exact adoption session and neither read nor rewrite it.
+	data := []byte("old layout deliberately opaque")
+	if err = os.WriteFile(layoutPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
 	end = start()
-	await(map[int]string{1: "VM 100 net0 (running)", 4: "VM 102 net0 (reserved)"}, true)
+	await(map[int]string{1: "VM 100 net0 (running)", 3: "CT 101 net0 (stopped)", 4: "Port 4"}, true)
 	if explicit != "" {
 		expectedExit = 1
 		phase.Store(5)
@@ -347,6 +381,6 @@ polling: {interval: 1s, timeout: 500ms}
 	}
 	newData, err := os.ReadFile(layoutPath)
 	if err != nil || !bytes.Equal(data, newData) {
-		t.Fatal("restart rewrote stable slots")
+		t.Fatal("restart rewrote legacy slot artifact")
 	}
 }

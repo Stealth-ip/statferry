@@ -19,7 +19,7 @@ hyphens. They must not contain credentials or private identifiers.
 | --- | --- | --- |
 | `routeros` | `UXGA6AA` | RB5009 automatic mapping, a single Gateway Fiber |
 | `routeros` | `USWED37` | RB5009 switch-only mode, a single Flex 2.5G 8 PoE |
-| `proxmox` | `USL48` | Experimental configuration-only guest-port projection with [PVE settings](PROXMOX.md); no active client/rate/link metrics |
+| `proxmox` | `USL48` | Experimental ordered guest-port and logical client inventory with [PVE settings](PROXMOX.md); optional QEMU TAP measurements; no inferred physical link |
 
 Example for a new isolated RB5009 switch-only projection:
 
@@ -64,18 +64,20 @@ projection:
 ```
 
 The USL48 layout reserves copper port 48 for the uplink, uses copper
-ports 1–47 as stable guest NIC slots, and leaves SFP ports 49–52
+ports 1–47 for current guest NICs sorted by numeric VMID/net index, and leaves SFP ports 49–52
 unassigned. This configuration does not enable Proxmox access or create
 a virtual device. This minimal shape remains offline-only; add the
 [read-only Proxmox settings](PROXMOX.md) for `-doctor` and experimental
-isolated startup. The adopted device labels guest NIC slots without
-asserting live client attachment.
+isolated startup. The adopted device labels current guest NICs and represents eligible
+running configured MACs as logical inventory clients, without asserting
+live physical attachment.
 
 Give each projection a separate, initially empty, owner-controlled state
 directory. On first RouterOS startup, its protected v2 adoption state
 binds the exact `inform_url`, model, source kind, source ID and
 projection ID. A Proxmox projection is additionally bound to its node,
-cluster setting and API origin, with a protected append-only slot layout.
+cluster setting and API origin. Guest port positions are not persisted;
+existing legacy slot artifacts are ignored and left untouched.
 Restarting with a different binding or with legacy state
 fails without replacing the record. `-check` and `-doctor` read an
 existing v2 binding but do not create an identity. To roll back to an

@@ -2,13 +2,15 @@
 
 Stages 4 and 5 of [ADR 0022](adr/0022-compiled-in-source-adapters.md)
 introduce read-only Proxmox VE inventory and its USL48 switch projection.
-The adapter and inform session have been tested with synthetic PVE 9
+[ADR 0023](adr/0023-stateless-proxmox-logical-inventory.md) describes
+the current ordered logical inventory view. The adapter and inform session have been tested with synthetic PVE 9
 responses over verified TLS and a loopback controller. A scoped token
 on a real PVE 9 node also passed the read-only preflight and the
 virtual USW-48-G2 appeared online in an isolated Network 11.1.61 UI
-with measured node uptime. Full ACL, native port-label rendering and
-real downstream attachment acceptance are still pending. Do not deploy
-to a production controller yet.
+with measured node uptime. Isolated synthetic native controller API tests
+also confirmed logical wired-client associations without assigning positive
+link state. These are inventory assignments, not observed physical attachment
+or proof of browser rendering. Do not deploy to a production controller yet.
 
 ## Configuration
 
@@ -141,20 +143,24 @@ monotonic byte counters, same QEMU PID, and node and process uptime
 consistent with the elapsed bounded API request intervals. They are
 omitted for absent epoch information, less than one second between
 samples, counter resets, changes to the bound NIC configuration,
-restart, migration, missing/stale samples or an outage. A new baseline
+restart, migration, reassignment to another virtual slot, missing/stale samples or an outage. A new baseline
 is established after a discontinuity. Values are held in memory only.
 The existing per-response and inventory bounds still apply.
 
 These are TAP measurements, not proof of which MAC transmitted, link
 negotiation, positive link-up, physical port speed, attached clients,
-guest IP, FDB, or packet/error/drop counters. LXC counters and native
-UniFi client/port label presentation are separate work. A real PVE
+guest IP, FDB, or packet/error/drop counters. Logical client inventory is
+separate from the TAP observations; LXC counters are not implemented. A real PVE
 read-only lab poll confirmed the optional TAP keys and increasing byte
 counts on two selected VM NICs; native controller API acceptance of cumulative counters and legacy
 rate fields has been verified in isolated synthetic and scoped real
 QEMU lab runs. The controller derives v2 byte rates from cumulative
 samples; repeated identical counters between source polls can appear
-as zero in those derived fields. Browser rendering is not proven. No new API paths or ACLs are used.
+as zero in those derived fields. Reusing a virtual port for another NIC
+can mix controller-maintained counter history or produce a controller-derived
+rate discontinuity; StatFerry itself never computes a rate across changed
+slot occupants. Browser rendering is not proven. No new API paths or ACLs
+are used.
 
 ## Optional LXC namespace inventory
 
@@ -207,10 +213,10 @@ observed address counts, never actual interface names, MACs or IPs.
 Evidence is kept only for the fresh in-memory inventory, not written
 to disk, logs or the controller. A namespace interface is **not**
 evidence of external bridge forwarding, an active client, link-up,
-reachability or per-port traffic. It does not yet create LXC client
-rows in UniFi. Host-side forwarding evidence remains a separate
-future stage; guest aggregate LXC counters are not used as port
-statistics.
+reachability or per-port traffic. The logical LXC client row described below derives only from configured
+NIC identity and fresh running state; enabling namespace inventory is not
+required and does not add an IP to the row. No host reader or forwarding
+telemetry is used; guest aggregate LXC counters are not port statistics.
 
 ## Experimental USL48 projection
 
@@ -220,45 +226,56 @@ virtual USW-48-G2 identity uses the usual inform/adoption session.
 The device is a virtual inventory view; its inform connectivity does
 not establish that the physical node or any guest is online.
 
-* Copper slots 1–47 are allocated to current non-template VM/LXC NIC
-  configurations on allowed bridges. A guest with two NICs takes two
-  slots. Port labels encode VM/CT, VMID, net index and the fresh guest
-  process status (running, stopped, uncertain or conflict).
-* Slot 48 is reserved for the host uplink. SFP 49–52 are unassigned.
-* A current configuration and running process do **not** prove that
-  a NIC is linked or that its MAC is currently attached. No active
-  wired-client rows, guest IP, speed or positive link-up are fabricated.
-  Optional measured QEMU TAP byte counts and rates are described above.
-  Valid nonnegative integer uptime comes only
-  from the selected node's status response while the inventory is fresh;
-  missing, invalid or stale uptime is omitted. All MAC tables are explicitly
-  empty. A confirmed stopped guest is negative evidence only.
-  Independently confirmed downstream attachment would be needed for
-  client rows in a later change. Port labels, not online client icons,
-  are the current PVE-only representation; actual controller rendering
-  still needs verification.
-* Source failure immediately withdraws fresh labels to reserved status;
-  stale observations expire in memory. A missing/migrated guest retains
-  its reserved slot, not a live attachment. Duplicate configured MACs
-  (including a local/parent identity conflict) produce a warning and
-  conflict labels, never duplicate clients. An explicitly declared bridge
+* Copper slots 1–47 are assigned from the current allowed,
+  non-template VM/LXC NICs, sorted numerically by VMID, then net index.
+  A guest with two NICs occupies two slots. Current stopped or uncertain
+  guests occupy a labeled slot but do not receive a logical client.
+  Missing, migrated, excluded or no-longer-visible guests are removed
+  from the next complete inventory; remaining positions compact
+  automatically. Slot 48 is the host uplink; SFP 49–52 are unassigned.
+  Only the first 47 current NICs fit, with a warning for overflow.
+* A fresh running guest with a unique, configured unicast MAC on an
+  allowed, non-disabled NIC gets a **logical inventory wired client**.
+  The controller receives a static MAC table row to represent the guest
+  under the virtual switch, not a learned FDB entry, physical link,
+  activity, or measured reachability. The row reflects a singular
+  configured access tag if applicable; the conventional VLAN 1 value
+  for untagged/trunk-ambiguous configurations is only a protocol filler,
+  not a measured VLAN or confirmed network association.
+  No guest IP, positive link-up, speed, client traffic, or packet/error/drop
+  counters are invented. Optional real QEMU TAP byte counts and rates
+  remain separate port telemetry. LXC namespace IP observations are
+  never forwarded, logged or persisted.
+* Duplicate configured MACs are checked across the whole current scoped
+  inventory, including stopped NICs and overflow, before choosing the
+  first 47. Self/parent identity conflicts suppress the corresponding
+  logical client and the parent hint. An explicitly declared bridge
   identity is stricter: a visible selected guest NIC using that identity
-  MAC fails the preflight or stops an active session.
+  fails the preflight or stops the active session.
+* Source failure or stale observations immediately clear all logical
+  MAC rows, guest labels, node uptime, and TAP observations. At the next
+  complete poll, the current sorted layout returns. If a guest stops or
+  disappears, StatFerry stops reporting its MAC immediately. UniFi's
+  client-history/aging logic can continue displaying the old association
+  for a time. Isolated Network 11.1.61 tests confirmed correct client
+  associations on reallocated ports while the prior clients' last-seen
+  times stopped updating but their native active records lingered for
+  at least 30 seconds. Do not interpret these records or native port
+  history as proof of current attachment; no controller-side database
+  updates or fabricated link-down are used to force expiration.
 
 The protected `identity.json` binds the exact controller URL, model,
 source ID, projection ID, selected PVE node, optional cluster and API
-origin, and optional declared bridge identity. Use a different initial state directory for a different node
-or source endpoint. The owner-only `pve-slots.json` contains only
-stable append-only assignments (kind, VMID and net index in the bound
-namespace), plus the enclosing immutable identity binding. It stores
-no guest MACs, status, IP, traffic or history. Preserve both
-files together. Reordering inventory, changing a guest MAC, restarting
-the service or stopping a guest keeps its slot. Slots are never freed
-automatically after disappearance: the token may have lost access or
-a guest may return. At most 47 keys can be assigned, including reserved
-keys. Overflow reports unassigned NICs explicitly without renumbering.
-A missing or invalid slot file for an adopted identity is a startup
-failure, not permission to reallocate. Do not edit the slots file.
+origin, and optional declared bridge identity. Preserve that identity
+and volume to retain adoption and use separate initial state for a
+different node/source/controller. Positions are **not saved**: each
+complete poll derives a sorted layout anew. An old `pve-slots.json`
+artifact from earlier experimental builds is intentionally neither read,
+created, modified nor removed. It is unnecessary to remove it when
+upgrading an enrolled identity. Old versions that still require a
+persistent layout cannot restore these newly assigned positions; do not
+downgrade by generating or editing a slot file. Never delete an enrolled
+identity to compact port numbers.
 
 Optional logical parent hint: if the designated parent is a USWED37
 (Flex 2.5G 8 PoE) with a known MAC and copper access slot 1–8, add
