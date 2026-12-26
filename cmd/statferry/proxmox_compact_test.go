@@ -258,8 +258,8 @@ sources:
 	s := compactSupervisor{config: cfg.Compact, coord: projection.NewDynamicPVEMulti(), active: map[compactNodeKey]*compactInformWorker{}, indexes: map[compactNodeKey]int{}, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	defer func() {
 		s.stopWorkers(ctx, nil, false)
-		if s.lock != nil {
-			s.lock.Close()
+		if s.root != nil {
+			s.root.close()
 		}
 	}()
 	step := func() {
@@ -393,7 +393,7 @@ sources:
 	if err = s.reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.active) != 0 || len(s.indexes) != 0 || s.lock != nil || forbidden.Load() != 0 || listed.Load() != 18 {
+	if len(s.active) != 0 || len(s.indexes) != 0 || s.root != nil && s.root.lock != nil || forbidden.Load() != 0 || listed.Load() != 18 {
 		t.Fatal("overflow chose subset or performed an inventory/state operation")
 	}
 	if _, err = os.Stat(state); !os.IsNotExist(err) {
@@ -497,8 +497,8 @@ sources:
 	s := compactSupervisor{config: cfg.Compact, coord: projection.NewDynamicPVEMulti(), active: map[compactNodeKey]*compactInformWorker{}, indexes: map[compactNodeKey]int{}, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	defer func() {
 		s.stopWorkers(t.Context(), nil, false)
-		if s.lock != nil {
-			s.lock.Close()
+		if s.root != nil {
+			s.root.close()
 		}
 	}()
 	if err = s.reconcile(t.Context()); err != nil {

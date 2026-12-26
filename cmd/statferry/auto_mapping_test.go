@@ -268,7 +268,7 @@ func automaticRouterFixtureWithInventory(t *testing.T, missing *atomic.Bool, ful
 	return mappingRouterFixture(t, missing, full, "", false, "")
 }
 
-func mappingRouterFixture(t *testing.T, missing *atomic.Bool, full bool, bridgedPort string, bridgedDefault bool, fault string) (string, []byte) {
+func mappingRouterFixture(t *testing.T, missing *atomic.Bool, full bool, bridgedPort string, bridgedDefault bool, fault string, observed ...func([]string)) (string, []byte) {
 	t.Helper()
 	return routerTLSFixture(t, func(conn net.Conn) {
 		reader := bufio.NewReader(conn)
@@ -282,6 +282,9 @@ func mappingRouterFixture(t *testing.T, missing *atomic.Bool, full bool, bridged
 			request, err := readFixtureSentence(reader)
 			if err != nil {
 				return
+			}
+			for _, observe := range observed {
+				observe(request)
 			}
 			steps := []routerStep{
 				{[]string{"/system/resource/print", "=.proplist=cpu-load,total-memory,free-memory,uptime,board-name"}, [][]string{{"!re", "=cpu-load=41", "=total-memory=2048", "=free-memory=512", "=uptime=2m53s", "=board-name=RB5009UPr+S+IN"}, {"!done"}}},
@@ -318,6 +321,14 @@ func mappingRouterFixture(t *testing.T, missing *atomic.Bool, full bool, bridged
 				steps[1].replies = append(rows, []string{"!done"})
 				steps[2].replies = append(inventory, []string{"!done"})
 				steps = append(steps, routerStep{[]string{"/interface/ethernet/monitor", "=numbers=*1", "=once=", "=.proplist=name,status,rate,full-duplex,sfp-module-present,sfp-rx-power,sfp-tx-power,sfp-temperature,sfp-vendor-name"}, [][]string{{"!re", "=name=wan-test", "=status=link-ok", "=rate=1Gbps", "=full-duplex=true", "=sfp-module-present=true", "=sfp-rx-power=-21", "=sfp-tx-power=-6", "=sfp-temperature=42", "=sfp-vendor-name=Fixture"}, {"!done"}}})
+			}
+			if full && bridgedPort == "" && len(observed) > 0 {
+				// The compact source doctor uses the same optional physical capability
+				// probes as the existing standalone doctor; never imply wired clients.
+				steps = append(steps,
+					routerStep{[]string{"/interface/ethernet/monitor", "=numbers=*B,*D,*E,*F,*10,*11,*12,*2,*1", "=once=", "=.proplist=name,status,rate,full-duplex,sfp-module-present,sfp-rx-power,sfp-tx-power,sfp-temperature,sfp-vendor-name"}, [][]string{{"!done"}}},
+					routerStep{[]string{"/interface/ethernet/poe/print", "=.proplist=.id,name,poe-out"}, [][]string{{"!done"}}},
+				)
 			}
 			if bridgedPort != "" {
 				if !missing.Load() {

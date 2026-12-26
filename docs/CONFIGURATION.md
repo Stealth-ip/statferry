@@ -7,9 +7,10 @@ validate one optional feature at a time in the test site.
 
 A new [compact version 3 schema](COMPACT_CONFIG.md) combines a shared
 controller with named sources and generic mounted-file authentication.
-Proxmox-only compact sources support scoped auto-discovery, runtime and
-read-only `-doctor`. RouterOS/mixed sources and ownership policy remain
-offline `-check` only. Existing formats and adoption state are unchanged;
+Compact RouterOS and Proxmox sources support independent runtime and
+source-only read-only `-doctor`, including scoped PVE auto-discovery.
+The compact RouterOS primary is switch or aggregate gateway only, with
+no implicit wired clients. Ownership policy remains offline `-check` only. Existing formats and adoption state are unchanged;
 use a fresh dedicated state root for the preview.
 
 ## Opt-in model profiles

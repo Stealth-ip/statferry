@@ -44,6 +44,7 @@ type Config struct {
 const PoEProfileRB5009UPr48V = "rb5009upr-48v"
 
 type RouterOS struct {
+	inlineUsername       string // compact auth.id only; not a legacy YAML field
 	PoECapabilityProfile string `yaml:"poe_capability_profile"`
 	Endpoint             string `yaml:"endpoint"`
 	CAFile               string `yaml:"ca_file"`
@@ -293,7 +294,10 @@ func (r RouterOS) TrustRoots() (*x509.CertPool, error) {
 
 // Credentials reads the mounted secrets and removes an optional line ending.
 func (r RouterOS) Credentials() (username, password string, err error) {
-	username, ok := readSecretFile(r.UsernameFile)
+	username, ok := r.inlineUsername, r.inlineUsername != ""
+	if !ok {
+		username, ok = readSecretFile(r.UsernameFile)
+	}
 	if !ok {
 		return "", "", errors.New("routeros.username_file must be an absolute path to a readable, nonempty secret file of at most 16 KiB")
 	}

@@ -10,6 +10,8 @@ import (
 	"syscall"
 
 	"statferry/internal/identity"
+	"statferry/internal/profile"
+	"statferry/internal/source"
 )
 
 var ErrCompactState = errors.New("compact state root or projection path is unsafe, unavailable or contains conflicting saved identity; use a dedicated state root")
@@ -164,7 +166,20 @@ func (c CompactConfig) CompactStatePreflight() (CompactStateMetadata, error) {
 		if len(rows) == 0 {
 			continue
 		}
-		if rows[0].Name() != "nodes" || !rows[0].IsDir() {
+		if !rows[0].IsDir() {
+			return m, ErrCompactState
+		}
+		kind := rows[0].Name()
+		if configured, ok := c.Sources[s.Name()]; ok && (kind == "nodes" && configured.Kind != source.Proxmox || kind == "routeros" && configured.Kind != source.RouterOS) {
+			return m, ErrCompactState
+		}
+		if kind == "routeros" {
+			if err := m.scanRouterState(sourceDir, s.Name()); err != nil {
+				return m, err
+			}
+			continue
+		}
+		if kind != "nodes" {
 			return m, ErrCompactState
 		}
 		nodes := filepath.Join(sourceDir, "nodes")
@@ -224,6 +239,56 @@ func (c CompactConfig) CompactStatePreflight() (CompactStateMetadata, error) {
 	return m, nil
 }
 
+func (m *CompactStateMetadata) scanRouterState(sourceDir, sourceKey string) error {
+	base := filepath.Join(sourceDir, "routeros")
+	if err := m.addDirectory(base); err != nil {
+		return err
+	}
+	entries, err := readBoundedDir(base, 1)
+	if err != nil {
+		return ErrCompactState
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	if entries[0].Name() != "primary" || !entries[0].IsDir() {
+		return ErrCompactState
+	}
+	dir := filepath.Join(base, "primary")
+	if err = m.addDirectory(dir); err != nil {
+		return err
+	}
+	model, b, mac, err := identity.CompactProjectionIdentityMetadata(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		rows, e := readBoundedDir(dir, 1)
+		if e != nil || len(rows) > 0 && rows[0].Name() != ".identity.lock" {
+			return ErrCompactState
+		}
+		return nil
+	}
+	if err != nil || b.SourceKind != "routeros" || b.Node != "" || model != profile.GatewayFiber && model != profile.Flex25G8PoE ||
+		b.SourceID != compactDerivedID("router", sourceKey, "primary") || b.ProjectionID != compactDerivedID("primary", sourceKey, "routeros") || m.macDir[mac] != "" {
+		return ErrCompactState
+	}
+	canonical, e := compactRouterOrigin(RouterOS{Endpoint: strings.TrimPrefix(b.SourceEndpoint, "routeros+tls://")})
+	if e != nil || b.SourceEndpoint != "routeros+tls://"+canonical {
+		return ErrCompactState
+	}
+	originNode := b.SourceEndpoint + "\x00"
+	if old := m.origins[originNode]; old != "" && old != dir {
+		return ErrCompactState
+	}
+	m.origins[originNode] = dir
+	alias := sourceKey + "\x00"
+	if old := m.aliases[alias]; old != "" && old != dir {
+		return ErrCompactState
+	}
+	m.aliases[alias] = dir
+	m.dirMAC[dir] = mac
+	m.macDir[mac] = dir
+	return nil
+}
+
 func (m CompactStateMetadata) ReservedMACs() []string {
 	out := make([]string, 0, len(m.macDir))
 	for mac := range m.macDir {
@@ -264,7 +329,17 @@ func (m *CompactStateMetadata) InspectInstance(s Config) (PVEInstanceMetadata, e
 		m.macDir[mac] = s.UniFi.StateDir
 		m.dirMAC[s.UniFi.StateDir] = mac
 	}
-	origin, err := s.Proxmox.CanonicalOrigin()
+	var origin string
+	if p.IsProxmox() {
+		origin, err = s.Proxmox.CanonicalOrigin()
+	} else {
+		var endpoint string
+		endpoint, err = compactRouterOrigin(s.RouterOS)
+		origin = "routeros+tls://" + endpoint
+		if origin != p.Binding.SourceEndpoint {
+			return PVEInstanceMetadata{}, ErrCompactState
+		}
+	}
 	if err != nil {
 		return PVEInstanceMetadata{}, err
 	}
