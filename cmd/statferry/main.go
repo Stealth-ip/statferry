@@ -79,6 +79,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		logger.Error("configuration rejected", "reason", err.Error())
 		return 1
 	}
+	if settings.Compact != nil {
+		if !*check {
+			logger.Error("compact version 3 runtime is not implemented; use -check only")
+			return 1
+		}
+		fmt.Fprintln(stdout, "Compact version 3 local configuration validated; runtime and doctor are not implemented.")
+		return 0
+	}
 	if *check {
 		fmt.Fprintln(stdout, "Configuration and local mounts are valid.")
 		if len(settings.Instances) > 0 {

@@ -73,6 +73,18 @@ stage has a separate review and does not change a production deployment.
    both parent and child port numbers and no duplicate clients. Then
    repeat with a scoped real Proxmox API before claiming support.
 
+## Compact configuration evolution
+
+1. Strict compact v3 schema with shared controller, named sources and
+   generic auth; offline validation only.
+2. Read-only Proxmox automatic discovery with exact node audit scope.
+3. Independent mixed RouterOS and Proxmox runtime in one process.
+4. Opt-in cross-source logical ownership coordination.
+5. Explicit existing-state/adoption migration, compatibility review
+   and isolated controller acceptance.
+
+See [compact configuration preview](docs/COMPACT_CONFIG.md).
+
 ## Later
 
 - **TP-Link:** evaluate one specific model and firmware using the
