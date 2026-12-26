@@ -40,7 +40,7 @@ func TestProxmoxProjectionAdoptionOutageAndRestart(t *testing.T) {
 		case "/api2/json/version":
 			body = `{"version":"9.3.1"}`
 		case "/api2/json/nodes/lab-node/status":
-			body = `{"pveversion":"pve-manager/9.3.1/example"}`
+			body = `{"pveversion":"pve-manager/9.3.1/example","uptime":86421}`
 		case "/api2/json/nodes/lab-node/qemu":
 			switch current {
 			case 1:
@@ -218,6 +218,9 @@ polling: {interval: 1s, timeout: 500ms}
 				lldp := msg["lldp_table"].([]any)
 				if (len(lldp) > 0) != hint {
 					continue
+				}
+				if v, ok := msg["uptime"]; hint && (!ok || v != float64(86421)) || !hint && ok {
+					t.Fatalf("incorrect fresh/stale node uptime: %v", v)
 				}
 				if hint {
 					link := lldp[0].(map[string]any)

@@ -4,8 +4,9 @@
 coverage, the built-in RouterOS registry, built-in model profiles and
 opt-in configuration are implemented. Proxmox read-only inventory and
 doctor and the USL48 inventory-only projection are implemented with
-synthetic verification; real controller, node and ACL acceptance remains
-pending.
+synthetic verification and a scoped, real-node read-only preflight and
+isolated-controller online display. Broader ACL, port-label and real
+downstream attachment acceptance remains pending.
 
 ## Context
 

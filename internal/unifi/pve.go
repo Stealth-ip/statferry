@@ -35,6 +35,9 @@ func buildPVEPayload(record identity.Record, key string, now time.Time, snapshot
 	fields := informIdentity(record, key, now)
 	applyModelProfile(fields, model)
 	fields["hostname"] = record.Binding.Node
+	if snapshot.Fresh && snapshot.NodeUptimeSeconds != nil {
+		fields["uptime"] = *snapshot.NodeUptimeSeconds
+	}
 	if !record.Session.Adopted {
 		return json.Marshal(fields)
 	}

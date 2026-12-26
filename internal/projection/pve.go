@@ -47,9 +47,10 @@ func (s PVESlot) Label() string {
 }
 
 type PVESnapshot struct {
-	Fresh          bool
-	UplinkConflict bool
-	Slots          []PVESlot
+	Fresh             bool
+	UplinkConflict    bool
+	Slots             []PVESlot
+	NodeUptimeSeconds *uint64
 }
 type PVEReport struct{ Overflow, Conflicts int }
 
@@ -59,15 +60,16 @@ type evidence struct {
 }
 
 type PVE struct {
-	mu             sync.Mutex
-	state          *identity.Store
-	binding        identity.Binding
-	blockedMACs    []string
-	maxAge         time.Duration
-	keys           []identity.PVENICKey
-	current        map[identity.PVENICKey]evidence
-	observedAt     time.Time
-	uplinkConflict bool
+	mu                sync.Mutex
+	state             *identity.Store
+	binding           identity.Binding
+	blockedMACs       []string
+	maxAge            time.Duration
+	keys              []identity.PVENICKey
+	current           map[identity.PVENICKey]evidence
+	observedAt        time.Time
+	nodeUptimeSeconds *uint64
+	uplinkConflict    bool
 }
 
 func NewPVE(state *identity.Store, maxAge time.Duration, parentMAC string) (*PVE, error) {
@@ -91,6 +93,7 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 	p.current = nil
 	p.uplinkConflict = false
 	p.observedAt = time.Time{}
+	p.nodeUptimeSeconds = nil
 	if inv.SourceID != p.binding.SourceID || inv.Node != p.binding.Node || inv.ObservedAt.IsZero() ||
 		inv.ObservedAt.After(now) || now.Sub(inv.ObservedAt) > p.maxAge || (!previous.IsZero() && inv.ObservedAt.Before(previous)) {
 		return PVEReport{}, ErrInventory
@@ -148,6 +151,10 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 	p.keys = allocated
 	p.current = current
 	p.observedAt = inv.ObservedAt
+	if inv.NodeUptimeSeconds != nil {
+		uptime := *inv.NodeUptimeSeconds
+		p.nodeUptimeSeconds = &uptime
+	}
 	report.Overflow = overflow
 	return report, nil
 }
@@ -158,6 +165,7 @@ func (p *PVE) Withdraw() {
 	p.current = nil
 	p.uplinkConflict = false
 	p.observedAt = time.Time{}
+	p.nodeUptimeSeconds = nil
 }
 
 func (p *PVE) Snapshot(now time.Time) PVESnapshot {
@@ -168,8 +176,13 @@ func (p *PVE) Snapshot(now time.Time) PVESnapshot {
 	if !fresh {
 		p.current = nil
 		p.observedAt = time.Time{}
+		p.nodeUptimeSeconds = nil
 	}
 	result := PVESnapshot{Fresh: fresh, UplinkConflict: fresh && p.uplinkConflict, Slots: make([]PVESlot, 0, len(p.keys))}
+	if fresh && p.nodeUptimeSeconds != nil {
+		uptime := *p.nodeUptimeSeconds
+		result.NodeUptimeSeconds = &uptime
+	}
 	for i, key := range p.keys {
 		entry := PVESlot{Slot: i + 1, Key: key}
 		if observation, ok := p.current[key]; fresh && ok {

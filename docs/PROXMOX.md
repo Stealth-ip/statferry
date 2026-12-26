@@ -3,11 +3,12 @@
 Stages 4 and 5 of [ADR 0022](adr/0022-compiled-in-source-adapters.md)
 introduce read-only Proxmox VE inventory and its USL48 switch projection.
 The adapter and inform session have been tested with synthetic PVE 9
-responses over verified TLS and a loopback controller. The earlier
-isolated controller model test did not contact Proxmox. A real node,
-its ACLs, and actual UI rendering of this implementation still need
-isolated acceptance before claiming support. Do not deploy to a
-production controller yet.
+responses over verified TLS and a loopback controller. A scoped token
+on a real PVE 9 node also passed the read-only preflight and the
+virtual USW-48-G2 appeared online in an isolated Network 11.1.61 UI
+with measured node uptime. Full ACL, native port-label rendering and
+real downstream attachment acceptance are still pending. Do not deploy
+to a production controller yet.
 
 ## Configuration
 
@@ -129,8 +130,10 @@ not establish that the physical node or any guest is online.
 * Slot 48 is reserved for the host uplink. SFP 49–52 are unassigned.
 * A current configuration and running process do **not** prove that
   a NIC is linked or that its MAC is currently attached. No active
-  wired-client rows, guest IP, rate, byte counts, host uptime, speed or
-  positive link-up are fabricated. All MAC tables are explicitly
+  wired-client rows, guest IP, rate, byte counts, speed or positive
+  link-up are fabricated. Valid nonnegative integer uptime comes only
+  from the selected node's status response while the inventory is fresh;
+  missing, invalid or stale uptime is omitted. All MAC tables are explicitly
   empty. A confirmed stopped guest is negative evidence only.
   Independently confirmed downstream attachment would be needed for
   client rows in a later change. Port labels, not online client icons,

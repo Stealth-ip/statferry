@@ -130,3 +130,44 @@ func TestProjectionConflictAndNodeMismatch(t *testing.T) {
 		t.Fatal("wrong node left stale observation")
 	}
 }
+
+func TestPVENodeUptimeFreshness(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	store := pveStore(t, dir, "node-a")
+	defer store.Close()
+	p, err := NewPVE(store, time.Second, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	var zero uint64
+	inv := proxmox.Inventory{SourceID: "lab-source", Node: "node-a", ObservedAt: now, NodeUptimeSeconds: &zero}
+	if _, err := p.Observe(inv, now); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := p.Snapshot(now)
+	if snapshot.NodeUptimeSeconds == nil || *snapshot.NodeUptimeSeconds != 0 {
+		t.Fatal("measured zero was lost")
+	}
+	zero = 5
+	*snapshot.NodeUptimeSeconds = 6
+	if next := p.Snapshot(now); next.NodeUptimeSeconds == nil || *next.NodeUptimeSeconds != 0 {
+		t.Fatal("observation unexpectedly mutable")
+	}
+	if p.Snapshot(now.Add(2*time.Second)).NodeUptimeSeconds != nil {
+		t.Fatal("expired uptime survived")
+	}
+	if _, err := p.Observe(inv, now); err != nil {
+		t.Fatal(err)
+	}
+	inv.NodeUptimeSeconds = nil
+	if _, err := p.Observe(inv, now); err != nil {
+		t.Fatal(err)
+	}
+	if p.Snapshot(now).NodeUptimeSeconds != nil {
+		t.Fatal("missing uptime reused an older value")
+	}
+}
