@@ -55,9 +55,9 @@ func TestProjectionBindingIsImmutableAcrossRestart(t *testing.T) {
 	}{
 		{"model", informURL, profile.Flex25G8PoE, binding, ErrInvalid},
 		{"controller", "https://other.example.invalid/inform", profile.Switch48G2, binding, ErrBound},
-		{"projection id", informURL, profile.Switch48G2, Binding{"proxmox", "lab-cluster", "other-node"}, ErrProjectionBound},
-		{"source id", informURL, profile.Switch48G2, Binding{"proxmox", "other-cluster", "lab-node"}, ErrProjectionBound},
-		{"source kind", informURL, profile.Switch48G2, Binding{"routeros", "lab-cluster", "lab-node"}, ErrProjectionBound},
+		{"projection id", informURL, profile.Switch48G2, Binding{SourceKind: "proxmox", SourceID: "lab-cluster", ProjectionID: "other-node"}, ErrProjectionBound},
+		{"source id", informURL, profile.Switch48G2, Binding{SourceKind: "proxmox", SourceID: "other-cluster", ProjectionID: "lab-node"}, ErrProjectionBound},
+		{"source kind", informURL, profile.Switch48G2, Binding{SourceKind: "routeros", SourceID: "lab-cluster", ProjectionID: "lab-node"}, ErrProjectionBound},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if err := check(tt.url, tt.model, tt.binding); !errors.Is(err, tt.want) {

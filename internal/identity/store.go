@@ -65,10 +65,11 @@ var (
 // Store holds the directory lock until Close. Do not copy a Store or log its
 // Record, which contains the state credential and controller destination.
 type Store struct {
-	mu   sync.Mutex
-	dir  *os.File
-	lock *os.File
-	data Record
+	mu        sync.Mutex
+	dir       *os.File
+	lock      *os.File
+	data      Record
+	pveLayout *pveLayout
 }
 
 // Open uses the already validated inform URL as the exact controller binding.
@@ -123,6 +124,12 @@ func open(dir, informURL, model, explicitMAC string, binding Binding) (*Store, e
 	}
 	record, err := readRecord(filepath.Join(dir, recordName), explicitMAC != "")
 	if errors.Is(err, os.ErrNotExist) {
+		if binding.Node != "" {
+			if _, statErr := os.Lstat(filepath.Join(dir, pveLayoutName)); !errors.Is(statErr, os.ErrNotExist) {
+				store.Close()
+				return nil, ErrInvalid
+			}
+		}
 		record = newRecord(informURL, model)
 		if binding != (Binding{}) {
 			record.Version, record.Binding = projectionVersion, binding
@@ -250,7 +257,8 @@ func (s *Store) SaveSession(next Session) error {
 		return errUnavailable
 	}
 	if !next.valid() || (s.data.Session.Adopted && !next.Adopted) ||
-		(s.data.Version == projectionVersion && s.data.Model != Model && next.VirtualWANSlot != 0) {
+		(s.data.Version == projectionVersion && s.data.Model != Model && next.VirtualWANSlot != 0) ||
+		(s.data.Binding.Node != "" && next.Adopted && s.pveLayout == nil) {
 		return ErrInvalid
 	}
 	record := s.data

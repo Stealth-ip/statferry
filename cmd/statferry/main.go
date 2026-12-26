@@ -81,19 +81,31 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if *check {
 		fmt.Fprintln(stdout, "Configuration and local mounts are valid.")
-		if settings.Projection != nil && settings.Projection.OfflineOnly() {
-			fmt.Fprintln(stdout, "USL48 configuration is offline-only; live Proxmox support is not available.")
+		if settings.Projection != nil && settings.Projection.IsProxmox() {
+			if settings.Proxmox == nil {
+				fmt.Fprintln(stdout, "USL48 configuration is offline-only; Proxmox source settings are required.")
+			} else {
+				fmt.Fprintln(stdout, "USL48 inventory projection configuration validated; run -doctor for read-only API preflight.")
+			}
 		}
 		return 0
 	}
 	if settings.Projection != nil {
-		if settings.Projection.OfflineOnly() {
-			if settings.Proxmox != nil {
-				logger.Error("live Proxmox projection is not available; use -doctor")
+		if settings.Projection.IsProxmox() {
+			if settings.Proxmox == nil {
+				logger.Error("live Proxmox support is not available without source settings; use -check")
 				return 1
 			}
-			logger.Error("live Proxmox support is not available; use -check")
-			return 1
+			if *synthetic || *initCompanion || *compareSNMP || *reportWANMedia || *tracePortSpeed {
+				logger.Error("selected option requires a RouterOS configuration")
+				return 1
+			}
+			if err := runProxmox(ctx, settings, logger, version); err != nil {
+				logger.Error("bridge stopped", "reason", err.Error(), "version", version)
+				return 1
+			}
+			logger.Info("service stopped", "version", version)
+			return 0
 		}
 		if *synthetic || *initCompanion || *compareSNMP || *reportWANMedia {
 			logger.Error("selected option requires unversioned configuration")

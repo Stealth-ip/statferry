@@ -78,7 +78,7 @@ projection:
 	if code := run(t.Context(), []string{"-config", path, "-check"}, &out, &log); code != 0 || requests.Load() != 0 {
 		t.Fatalf("check: %d %s", code, log.String())
 	}
-	if code := run(t.Context(), []string{"-config", path}, &out, &log); code != 1 || requests.Load() != 0 || !strings.Contains(log.String(), "live Proxmox projection") {
+	if code := run(t.Context(), []string{"-config", path, "-synthetic"}, &out, &log); code != 1 || requests.Load() != 0 || !strings.Contains(log.String(), "requires a RouterOS configuration") {
 		t.Fatalf("startup: %d %s", code, log.String())
 	}
 	out.Reset()

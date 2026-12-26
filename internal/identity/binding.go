@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"statferry/internal/profile"
@@ -16,13 +17,26 @@ var ErrProjectionBound = errors.New("identity state is bound to a different sour
 // Binding is the logical owner of a versioned projection state directory.
 // It records operator-chosen stable identifiers, never acquisition data.
 type Binding struct {
-	SourceKind   string `json:"source_kind"`
-	SourceID     string `json:"source_id"`
-	ProjectionID string `json:"projection_id"`
+	SourceKind     string `json:"source_kind"`
+	SourceID       string `json:"source_id"`
+	ProjectionID   string `json:"projection_id"`
+	Node           string `json:"node,omitempty"`
+	Cluster        string `json:"cluster,omitempty"`
+	SourceEndpoint string `json:"source_endpoint,omitempty"`
 }
 
+var pveBindingName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$`)
+
 func (b Binding) Valid() bool {
-	return validID(b.SourceKind) && validID(b.SourceID) && validID(b.ProjectionID)
+	if !validID(b.SourceKind) || !validID(b.SourceID) || !validID(b.ProjectionID) {
+		return false
+	}
+	if b.Node == "" {
+		return b.Cluster == "" && b.SourceEndpoint == ""
+	}
+	return b.SourceKind == "proxmox" && pveBindingName.MatchString(b.Node) &&
+		(b.Cluster == "" || pveBindingName.MatchString(b.Cluster)) &&
+		strings.HasPrefix(b.SourceEndpoint, "https://") && len(b.SourceEndpoint) <= 512
 }
 
 func validID(id string) bool {
@@ -49,16 +63,34 @@ func CheckProjection(dir, informURL, model, explicitMAC string, binding Binding)
 	}
 	record, err := readRecord(filepath.Join(dir, recordName), explicitMAC != "")
 	if errors.Is(err, os.ErrNotExist) {
+		if binding.Node != "" {
+			if _, statErr := os.Lstat(filepath.Join(dir, pveLayoutName)); !errors.Is(statErr, os.ErrNotExist) {
+				return ErrInvalid
+			}
+		}
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	return matchRecord(record, informURL, model, explicitMAC, binding)
+	if err := matchRecord(record, informURL, model, explicitMAC, binding); err != nil {
+		return err
+	}
+	if binding.Node != "" {
+		_, err = readPVELayout(dir, record)
+		if errors.Is(err, os.ErrNotExist) {
+			if !record.Session.Adopted {
+				return nil
+			}
+			return ErrInvalid
+		}
+		return err
+	}
+	return nil
 }
 
 func validateProjectionRequest(model, explicitMAC string, binding Binding) error {
-	if _, known := profile.Lookup(model); !known || !binding.Valid() ||
+	if _, known := profile.Lookup(model); !known || !binding.Valid() || binding.Node != "" && model != profile.Switch48G2 ||
 		explicitMAC != "" && (model != CompanionModel || !ValidCompanionMAC(explicitMAC)) {
 		return ErrInvalid
 	}

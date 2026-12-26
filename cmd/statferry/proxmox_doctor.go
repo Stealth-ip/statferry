@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"statferry/internal/config"
+	"statferry/internal/identity"
 	"statferry/internal/proxmox"
 )
 
@@ -49,6 +50,9 @@ func runProxmoxDoctor(ctx context.Context, settings config.Config, out io.Writer
 		fmt.Fprintln(out, "WARN Some guest states were uncertain; no active attachment can be inferred.")
 	}
 	fmt.Fprintln(out, "INFO No guest IP, link, or traffic observations were made. No controller connection, inform, adoption, identity write or source change was attempted.")
-	fmt.Fprintln(out, "PASS Read-only Proxmox preflight passed; live USL48 projection is not available yet.")
+	if nics > identity.PVECapacity {
+		fmt.Fprintln(out, "WARN Current NIC count exceeds the 47 guest slots; historical reservations can further reduce available capacity.")
+	}
+	fmt.Fprintln(out, "PASS Read-only Proxmox preflight passed; controller and live attachment acceptance are not proven.")
 	return 0
 }

@@ -1,11 +1,13 @@
-# Proxmox inventory preflight (experimental)
+# Proxmox inventory projection (experimental)
 
-Stage 4 of [ADR 0022](adr/0022-compiled-in-source-adapters.md) introduces
-the read-only Proxmox VE inventory adapter. It **does not create or adopt
-a UniFi device**. The isolated controller test from stage 3 did not
-contact Proxmox. This adapter has been tested with synthetic PVE 9 API
-responses over verified TLS and checked against upstream API source;
-a real node and its ACLs remain to be verified before claiming support.
+Stages 4 and 5 of [ADR 0022](adr/0022-compiled-in-source-adapters.md)
+introduce read-only Proxmox VE inventory and its USL48 switch projection.
+The adapter and inform session have been tested with synthetic PVE 9
+responses over verified TLS and a loopback controller. The earlier
+isolated controller model test did not contact Proxmox. A real node,
+its ACLs, and actual UI rendering of this implementation still need
+isolated acceptance before claiming support. Do not deploy to a
+production controller yet.
 
 ## Configuration
 
@@ -110,5 +112,62 @@ explicit administrative link-down flag. It is not evidence of a live
 physical link, client IP, or traffic. Missing or conflicting guest status
 remains uncertain; QEMU running requires matching list/current status
 and QMP running, not only a running process. Stopped guests keep their
-configuration evidence. Guest migration, capacity and stable slot
-allocation are the next stage; the actual projection is disabled.
+configuration evidence.
+
+## Experimental USL48 projection
+
+After the read-only preflight, run `statferry -config FILE` on an
+isolated controller with the versioned settings above. A separate
+virtual USW-48-G2 identity uses the usual inform/adoption session.
+The device is a virtual inventory view; its inform connectivity does
+not establish that the physical node or any guest is online.
+
+* Copper slots 1–47 are allocated to current non-template VM/LXC NIC
+  configurations on allowed bridges. A guest with two NICs takes two
+  slots. Port labels encode VM/CT, VMID, net index and the fresh guest
+  process status (running, stopped, uncertain or conflict).
+* Slot 48 is reserved for the host uplink. SFP 49–52 are unassigned.
+* A current configuration and running process do **not** prove that
+  a NIC is linked or that its MAC is currently attached. No active
+  wired-client rows, guest IP, rate, byte counts, host uptime, speed or
+  positive link-up are fabricated. All MAC tables are explicitly
+  empty. A confirmed stopped guest is negative evidence only.
+  Independently confirmed downstream attachment would be needed for
+  client rows in a later change. Port labels, not online client icons,
+  are the current PVE-only representation; actual controller rendering
+  still needs verification.
+* Source failure immediately withdraws fresh labels to reserved status;
+  stale observations expire in memory. A missing/migrated guest retains
+  its reserved slot, not a live attachment. Duplicate configured MACs
+  (including a local/parent identity conflict) produce a warning and
+  conflict labels, never duplicate clients.
+
+The protected `identity.json` binds the exact controller URL, model,
+source ID, projection ID, selected PVE node, optional cluster and API
+origin. Use a different initial state directory for a different node
+or source endpoint. The owner-only `pve-slots.json` contains only
+stable append-only assignments (kind, VMID and net index in the bound
+namespace), not MACs, status, IP, traffic or history. Preserve both
+files together. Reordering inventory, changing a guest MAC, restarting
+the service or stopping a guest keeps its slot. Slots are never freed
+automatically after disappearance: the token may have lost access or
+a guest may return. At most 47 keys can be assigned, including reserved
+keys. Overflow reports unassigned NICs explicitly without renumbering.
+A missing or invalid slot file for an adopted identity is a startup
+failure, not permission to reallocate. Do not edit the slots file.
+
+Optional logical parent hint: if the designated parent is a USWED37
+(Flex 2.5G 8 PoE) with a known MAC and copper access slot 1–8, add
+under `projection`:
+
+```yaml
+  uplink: {parent_mac: '02:00:00:00:00:ff', parent_port: 2}
+```
+
+This is an operator-confirmed child-side LLDP-shaped hint from slot 48
+to the specified parent position, not observed physical LLDP or an
+up-link measurement. It is withdrawn on a stale/failed inventory or
+identity conflict. No parent device or controller configuration is
+changed, no reciprocal observation is invented, and the controller
+may need independent parent evidence to place this link. Actual
+parent/child placement is a stage 6 acceptance gate.

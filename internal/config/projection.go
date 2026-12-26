@@ -12,15 +12,22 @@ import (
 	"statferry/internal/source"
 )
 
-// The Proxmox projection remains disabled until stage 5.
+// Proxmox uses its own versioned projection.
 const ProxmoxSource = source.Proxmox
 
 type Projection struct {
 	Model   string
 	Binding identity.Binding
+	Uplink  *PVEUplink
 }
 
-func (p Projection) OfflineOnly() bool { return p.Binding.SourceKind == string(ProxmoxSource) }
+func (p Projection) IsProxmox() bool { return p.Binding.SourceKind == string(ProxmoxSource) }
+
+// PVEUplink is an optional operator-confirmed logical parent hint, not link telemetry.
+type PVEUplink struct {
+	ParentMAC  string `yaml:"parent_mac"`
+	ParentPort int    `yaml:"parent_port"`
+}
 
 type versionedConfig struct {
 	Version    int                 `yaml:"version"`
@@ -43,6 +50,7 @@ type versionedProjection struct {
 	InformInterval time.Duration   `yaml:"inform_interval"`
 	StateDir       string          `yaml:"state_dir"`
 	Switch         *SwitchSettings `yaml:"switch"`
+	Uplink         *PVEUplink      `yaml:"uplink"`
 }
 
 func (v versionedConfig) translate() (Config, error) {
@@ -61,7 +69,7 @@ func (v versionedConfig) translate() (Config, error) {
 	}
 	switch v.Source.Kind {
 	case source.RouterOS:
-		if v.Source.RouterOS == nil || v.Source.Proxmox != nil {
+		if v.Source.RouterOS == nil || v.Source.Proxmox != nil || projected.Uplink != nil {
 			return Config{}, errors.New("a RouterOS source requires source.routeros and excludes source.proxmox")
 		}
 		settings.RouterOS = *v.Source.RouterOS
@@ -79,6 +87,27 @@ func (v versionedConfig) translate() (Config, error) {
 		}
 	case ProxmoxSource:
 		settings.Proxmox = v.Source.Proxmox
+		if settings.Proxmox != nil {
+			origin, err := settings.Proxmox.APIURL()
+			if err != nil {
+				return Config{}, err
+			}
+			settings.Projection.Binding.Node = settings.Proxmox.Node
+			settings.Projection.Binding.Cluster = settings.Proxmox.Cluster
+			settings.Projection.Binding.SourceEndpoint = origin.String()
+			if !settings.Projection.Binding.Valid() {
+				return Config{}, errors.New("invalid Proxmox node binding")
+			}
+		}
+		if projected.Uplink != nil {
+			// Initially only a known Flex parent copper access port is supported.
+			flex, _ := profile.Lookup(profile.Flex25G8PoE)
+			port, ok := flex.Port(projected.Uplink.ParentPort)
+			if settings.Proxmox == nil || !identity.ValidCompanionMAC(projected.Uplink.ParentMAC) || !ok || port.Role != profile.Access {
+				return Config{}, errors.New("projection.uplink requires a canonical parent MAC and USWED37 access port")
+			}
+			settings.Projection.Uplink = projected.Uplink
+		}
 		if projected.Profile != profile.Switch48G2 || v.Source.RouterOS != nil || projected.Switch != nil {
 			return Config{}, errors.New("a Proxmox source requires the USL48 profile and no RouterOS settings")
 		}
