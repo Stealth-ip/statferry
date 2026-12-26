@@ -79,8 +79,66 @@ live download/upload rates even while offline. Stopping the process alone
 does not remove that controller behavior. See [limitations](../README.md).
 Compact RouterOS sources do not enable wired-client/FDB reads, other
 optional source features or a companion by default. Wired clients are
-opt-in for switch mode only. Other source types are not
+opt-in for switch mode or the explicitly configured gateway companion. Other source types are not
 accepted. Legacy formats retain their existing explicit options.
+
+### Optional gateway LAN companion (post-RC1 SHA builds)
+
+The original v0.2.0-rc.1 image does not support this option. A newer
+verified build can use the same read-only RB5009 poll for the gateway WAN
+and a separate USWED37 LAN projection rather than an aggregate LAN
+counter. The source key, gateway profile, binding and adoption identity
+stay unchanged. Example (use your verified bridge MAC, not this example):
+
+```yaml
+sources:
+  mikrotik:
+    kind: routeros
+    endpoint: 192.0.2.1:8729
+    ca_file: /secrets/routeros-ca.pem
+    auth: {id: statferry, secret_file: /secrets/routeros-secret}
+    mode: gateway
+    companion:
+      identity_mac: '02:00:00:00:00:31'
+      wired_clients: {untagged_vlan: 1}
+```
+
+`companion` requires gateway mode and an explicit, unique operator-verified
+unicast bridge MAC. Verify that no other active/adopted device claims it;
+StatFerry does not retire controller records. Omit `wired_clients` or use
+`false` to disable extra client reads; its semantics are the same as for
+switch-only. The two adopted identities get a **logical** reciprocal
+UXG port 6 / Flex port 10 link, not a measured physical connection or
+speed. A saved WAN on port 6 or an adopted gateway without a valid saved
+WAN slot/default layout proof fails read-only preflight and is never
+reassigned automatically to resolve the conflict. The paired LAN projection
+uses fresh verified physical bridge-member slots, FDB, and LLDP where
+available, not guessed neighbors. Missing evidence is omitted. Native
+controller topology and cache behavior still require acceptance at the
+actual site; the synthetic test proves wire behavior, not a particular
+physical network. The original gateway-only configuration remains valid.
+
+With PVE guests, the explicit same-site `client_ownership: pve-preferred`
+option prevents upstream forwarding observations from competing with the
+logical guest association, with the same accepted-omission safeguards.
+An operator-verified actual PVE bridge identity can let a native upstream
+switch correlate the real MAC; it does not prove any particular parent or
+port. Do not guess an uplink hint. Existing compact explicit parent hints cannot
+reference a managed StatFerry device identity (including the companion);
+that relation is rejected during preflight regardless of startup order.
+A generated adopted PVE identity cannot
+be changed in place to a physical bridge MAC. For a deliberate offline
+cutover preserve the entire old state, stop the old publisher, and copy
+only the unchanged compact gateway's private `identity.json` and
+`.automatic-wan-layout` (if present) to the same relative primary path
+under a **new empty private root**, while holding the old state locks.
+Do not copy PVE stores or runtime lock files; do not copy the gateway
+record to a different binding/profile/controller. Run source-only
+`-doctor`, verify the primary identity/layout, then explicitly retire
+only obsolete virtual records before fresh companion/PVE adoption.
+Do not run both publishers. Keep the old root intact for rollback; native
+controller session rotations/cache may require manual reconciliation.
+The original root is never rewritten by this procedure or by StatFerry.
 
 ### Optional switch compatibility settings
 
@@ -193,7 +251,7 @@ retains the existing stationary scope semantics.
 
 ## Optional wired clients and ownership
 
-In a compact RouterOS **switch** source (not gateway or Proxmox), opt in:
+In a compact RouterOS **switch** source (or under the gateway's optional `companion` object), opt in:
 
 ```yaml
 sources:
@@ -314,7 +372,10 @@ Each compact RouterOS primary must prove its existing RB5009 mapping
 before state activation. It uses a generated locally administered MAC
 by default and an immutable source/profile/controller binding to the
 canonical API-SSL origin. Its fixed state path is
-`state_root/sources/<source-key>/routeros/primary`. Renaming a source,
+`state_root/sources/<source-key>/routeros/primary`. An opt-in paired
+LAN companion has its own immutable identity at
+`state_root/sources/<source-key>/routeros/companion`, sharing the same
+verified source and root lock. Renaming a source,
 changing its verified endpoint or switching its mode is not an identity
 migration and is rejected for an existing saved binding. A single
 state-root lock protects local activation across source kinds; existing
@@ -343,7 +404,7 @@ without logging the controller's reply, device key, endpoint or raw
 configuration. Rejected replies do not commit a session or WAN slot;
 do not bypass these guards to force adoption.
 
-A compact RouterOS primary without explicit `wired_clients` still
+A compact RouterOS switch or paired companion without explicit `wired_clients` still
 does not publish client rows or query client inventory. With opt-in,
 the same state-root and ownership coordinator reserves device identities
 across source kinds. A declared physical PVE bridge learned on RouterOS
@@ -384,9 +445,11 @@ For a controlled switch-only to gateway cutover:
    to switch-only behavior. Preserve the backup and never assume controller
    key changes can be rolled back automatically.
 
-An actual gateway-plus-Flex legacy deployment also cannot be imported
-as one compact gateway. Use the existing legacy format for that layout,
-or a separate verified profile-change cutover.
+An actual gateway-plus-Flex legacy deployment cannot be imported as
+compact paired state by the existing importer. Use the existing legacy
+format, or a separate verified offline cutover. The optional paired
+compact path uses distinct immutable state without converting legacy
+gateway or companion sessions.
 
 ## Offline import of compatible existing identities
 

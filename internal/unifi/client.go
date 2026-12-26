@@ -86,7 +86,7 @@ func NewSwitchOnly(state *identity.Store, ports []config.LANPort, uplinkSlot int
 // The hook supplies one already-filtered captured snapshot; legacy clients
 // and the existing PVE callback retain their previous behavior.
 func (c *Client) ConfigureCompactRouterOwnership(prepare func(time.Time) (telemetry.Snapshot, func(bool))) error {
-	if c.switchUplinkSlot == 0 || !c.wiredClients || prepare == nil || c.pvePrepare != nil {
+	if c.state.Current().Model != identity.CompanionModel || !c.wiredClients || prepare == nil || c.pvePrepare != nil {
 		return errEncode
 	}
 	c.routerPrepare = prepare
@@ -196,14 +196,16 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 	canReassign := c.canReassignWAN(record, measured)
 	wanSlot := c.virtualWANPort.Slot
 	storedSlot := record.Session.VirtualWANSlot
-	if record.Model == identity.CompanionModel && c.switchUplinkSlot != 0 {
+	if record.Model == identity.CompanionModel {
 		if record.Session.Adopted && c.routerPrepare != nil {
 			measured, ownershipFinish = c.routerPrepare(now)
 			snapshot = func(time.Time) telemetry.Snapshot { return measured }
 		}
-		payload, err = buildSwitchOnlyPayload(record, key, c.lanPorts, c.wiredClients, c.switchUplinkSlot, c.started, now, snapshot)
-	} else if record.Model == identity.CompanionModel {
-		payload, err = buildCompanionPayload(record, key, c.lanPorts, c.wiredClients, c.started, now, snapshot, peerMAC)
+		if c.switchUplinkSlot != 0 {
+			payload, err = buildSwitchOnlyPayload(record, key, c.lanPorts, c.wiredClients, c.switchUplinkSlot, c.started, now, snapshot)
+		} else {
+			payload, err = buildCompanionPayload(record, key, c.lanPorts, c.wiredClients, c.started, now, snapshot, peerMAC)
+		}
 	} else if record.Model == identity.Model {
 		ports := c.ports
 		virtualWAN := wanSlot != 0 && (canReassign || storedSlot != 0)

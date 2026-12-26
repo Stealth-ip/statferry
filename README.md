@@ -294,8 +294,9 @@ isolated controller with scoped real two-node inventory; see the
 A separate [compact v3 configuration preview](docs/COMPACT_CONFIG.md)
 supports RouterOS and scoped Proxmox auto-discovery in one process,
 independent reconciliation and source-only read-only `-doctor`.
-Compact RouterOS is a single switch or gateway primary; switch wired
-clients are explicit opt-in. Default disputed client suppression and
+Compact RouterOS defaults to a single switch or gateway primary; newer
+post-RC1 SHA builds support an [explicit paired LAN companion](docs/COMPACT_CONFIG.md#optional-gateway-lan-companion-post-rc1-sha-builds).
+Switch/companion wired clients are explicit opt-in. Default disputed client suppression and
 optional same-site PVE-preferred ownership wait for verified prior
 omission. Use a fresh state root and isolated lab. For compatible
 existing switch/PVE records, an explicit [offline identity import](docs/COMPACT_CONFIG.md#offline-import-of-compatible-existing-identities)

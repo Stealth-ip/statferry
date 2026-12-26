@@ -44,3 +44,24 @@ func EligibleSwitchClientRows(snapshot telemetry.Snapshot, ports []config.LANPor
 	}
 	return out
 }
+
+// EligibleCompanionClientRows uses the fresh automatic LAN layout, never
+// fallback names or stale bridge observations, for coordinated client claims.
+func EligibleCompanionClientRows(snapshot telemetry.Snapshot) []SwitchClientRow {
+	if snapshot.Freshness != telemetry.Fresh || snapshot.CompanionLAN == nil {
+		return nil
+	}
+	counts := map[string]int{}
+	for _, name := range snapshot.CompanionLAN {
+		if name != "" {
+			counts[name]++
+		}
+	}
+	var ports []config.LANPort
+	for i, name := range snapshot.CompanionLAN {
+		if name != "" && counts[name] == 1 {
+			ports = append(ports, config.LANPort{Slot: i + 1, CounterSource: name})
+		}
+	}
+	return EligibleSwitchClientRows(snapshot, ports, 10)
+}

@@ -17,7 +17,7 @@ import (
 
 // One lifecycle per configured RouterOS source. Initial read-only mapping
 // failures are retried independently; the immutable-state gate is shared.
-func runCompactRouterOSWorker(ctx context.Context, settings config.Config, root *compactIdentityRoot, logger *slog.Logger, version string) error {
+func runCompactRouterOSWorker(ctx context.Context, settings config.Config, companion *config.Config, root *compactIdentityRoot, logger *slog.Logger, version string) error {
 	for ctx.Err() == nil {
 		var identityErr error
 		opener := func(settings config.Config, mac string, mappedAt time.Time) (*identity.Store, error) {
@@ -40,9 +40,12 @@ func runCompactRouterOSWorker(ctx context.Context, settings config.Config, root 
 		if settings.Mode == config.ModeSwitchOnly {
 			err = runSwitchOnlyWithOpener(ctx, settings, logger, false, version, opener, root.coord)
 		} else {
-			err = runCompactRouterGateway(ctx, settings, logger, version, opener)
+			err = runCompactRouterGateway(ctx, settings, companion, root.coord, logger, version, opener)
 		}
 		root.coord.MarkRouterAttempt(settings.Projection.Binding.SourceID)
+		if companion != nil {
+			root.coord.MarkRouterAttempt(companion.Projection.Binding.SourceID)
+		}
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -64,20 +67,37 @@ func runCompactRouterOSWorker(ctx context.Context, settings config.Config, root 
 	return nil
 }
 
-func runCompactRouterGateway(ctx context.Context, settings config.Config, logger *slog.Logger, version string, opener func(config.Config, string, time.Time) (*identity.Store, error)) (resultErr error) {
+func runCompactRouterGateway(ctx context.Context, settings config.Config, companion *config.Config, coord *projection.PVEMulti, logger *slog.Logger, version string, opener func(config.Config, string, time.Time) (*identity.Store, error)) (resultErr error) {
 	discovery, err := openRouterOS(settings.RouterOS, settings.Polling, nil, nil)
 	if err != nil {
 		return err
 	}
-	mapping, err := discovery.DiscoverAutoMapping(ctx, "")
+	bridge := ""
+	if settings.Companion != nil && settings.Companion.WiredClients != nil {
+		bridge = settings.Companion.WiredClients.Bridge
+	}
+	mapping, err := discovery.DiscoverAutoMapping(ctx, bridge)
 	mappedAt := time.Now()
 	discovery.Close()
 	if err != nil {
 		return err
 	}
-	// The minimal compact gateway is the existing UXGA6AA with a single
-	// aggregate LAN representation. There is deliberately no companion.
-	settings.Ports = mapping.Ports(false)
+	if companion != nil {
+		if settings.Companion == nil {
+			return config.ErrCompactState
+		}
+		copy := *settings.Companion
+		settings.Companion = &copy
+		if copy.WiredClients != nil {
+			w := *copy.WiredClients
+			w.Bridge = mapping.Bridge()
+			settings.Companion.WiredClients = &w
+		}
+		if err := mapping.ValidateCompanion(settings.Companion.Ports); err != nil {
+			return err
+		}
+	}
+	settings.Ports = mapping.Ports(companion != nil)
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -86,10 +106,24 @@ func runCompactRouterGateway(ctx context.Context, settings config.Config, logger
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, state.Close()) }()
+	if companion != nil {
+		settings.Companion.LogicalUplink = &config.LogicalUplink{GatewayMAC: state.Current().MAC, CompanionMAC: companion.Projection.Binding.DeviceMAC}
+	}
 	if err = selectAutomaticWANSlot(state, &settings); err != nil {
 		return errors.Join(config.ErrCompactState, err)
 	}
-	return runMeasured(ctx, settings, state, logger, false, &mapping, version)
+	if companion == nil {
+		return runMeasured(ctx, settings, state, logger, false, &mapping, version)
+	}
+	companionState, err := opener(*companion, companion.Projection.Binding.DeviceMAC, mappedAt)
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, companionState.Close()) }()
+	if companionState.Current().MAC != settings.Companion.MAC || companionState.Current().MAC == state.Current().MAC {
+		return config.ErrCompactState
+	}
+	return runMeasuredPrepared(ctx, settings, state, companionState, coord, logger, false, &mapping, version)
 }
 
 func runCompactRuntime(ctx context.Context, c *config.CompactConfig, logger *slog.Logger, version string) error {
@@ -104,17 +138,30 @@ func runCompactRuntime(ctx context.Context, c *config.CompactConfig, logger *slo
 	// Translate every static source before any worker contacts its API, and
 	// keep the global state gate available to dynamically discovered PVE nodes.
 	var routers []config.Config
+	var companions []*config.Config
 	for _, id := range c.RouterOSSourceIDs() {
 		s, err := c.RouterOSInstance(id)
 		if err != nil {
 			return err
 		}
 		routers = append(routers, s)
+		var companion *config.Config
+		if s.Companion != nil {
+			p, err := c.RouterOSCompanionInstance(id, s)
+			if err != nil {
+				return err
+			}
+			companion = &p
+		}
+		companions = append(companions, companion)
 	}
 	var wiredSources []string
-	for _, r := range routers {
+	for i, r := range routers {
 		if r.Switch != nil && r.Switch.WiredClients != nil {
 			wiredSources = append(wiredSources, r.Projection.Binding.SourceID)
+		}
+		if r.Companion != nil && r.Companion.WiredClients != nil {
+			wiredSources = append(wiredSources, companions[i].Projection.Binding.SourceID)
 		}
 	}
 	if err := root.coord.ConfigureClientOwnership(c.PreferPVEClients(), wiredSources, len(c.PVESourceIDs()) > 0); err != nil {
@@ -133,7 +180,7 @@ func runCompactRuntime(ctx context.Context, c *config.CompactConfig, logger *slo
 	}
 	for i, s := range routers {
 		go func(i int, s config.Config) {
-			results <- runCompactRouterOSWorker(child, s, root, logger.With("source_kind", "routeros", "source_index", i+1), version)
+			results <- runCompactRouterOSWorker(child, s, companions[i], root, logger.With("source_kind", "routeros", "source_index", i+1), version)
 		}(i, s)
 	}
 	var err error
@@ -189,7 +236,7 @@ func runCompactDoctor(ctx context.Context, c *config.CompactConfig, out io.Write
 				return
 			}
 			defer collector.Close()
-			if settings.Switch != nil && settings.Switch.WiredClients != nil {
+			if settings.Switch != nil && settings.Switch.WiredClients != nil || settings.Companion != nil && settings.Companion.WiredClients != nil {
 				collector.UseBridgeClientEvidenceOnly()
 			}
 			fmt.Fprintf(&r.out, "INFO RouterOS source %d\n", i+1)
