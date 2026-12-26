@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,6 +22,13 @@ import (
 
 func TestProxmoxProjectionAdoptionOutageAndRestart(t *testing.T) {
 	t.Parallel()
+	testProxmoxProjectionAdoptionOutageAndRestart(t, "")
+}
+func TestProxmoxDeclaredBridgeIdentityWireAndRestart(t *testing.T) {
+	t.Parallel()
+	testProxmoxProjectionAdoptionOutageAndRestart(t, "00:00:5e:00:53:77")
+}
+func testProxmoxProjectionAdoptionOutageAndRestart(t *testing.T, explicit string) {
 	const sessionKey = "0123456789abcdef0123456789abcdef"
 	var phase atomic.Int32
 	pve := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -60,6 +68,9 @@ func TestProxmoxProjectionAdoptionOutageAndRestart(t *testing.T) {
 			}
 		case "/api2/json/nodes/lab-node/qemu/100/config?current=1":
 			body = `{"net0":"virtio=02:00:00:00:00:01,bridge=vmbr0","net2":"virtio=02:00:00:00:00:02,bridge=vmbr0,tag=40"}`
+			if current == 5 {
+				body = strings.Replace(body, "02:00:00:00:00:01", explicit, 1)
+			}
 		case "/api2/json/nodes/lab-node/qemu/102/status/current":
 			body = `{"vmid":102,"status":"running","qmpstatus":"running"}`
 		case "/api2/json/nodes/lab-node/qemu/102/config?current=1":
@@ -104,6 +115,9 @@ func TestProxmoxProjectionAdoptionOutageAndRestart(t *testing.T) {
 			t.Error("invalid inform")
 			w.WriteHeader(500)
 			return
+		}
+		if explicit != "" && (info["mac"] != explicit || info["serial"] != strings.ReplaceAll(explicit, ":", "") || net.HardwareAddr(body[8:14]).String() != explicit) {
+			t.Error("declared bridge MAC/serial not used on wire")
 		}
 		if info["model"] != "USL48" || info["version"] != "7.5.15.17146" || info["hostname"] != "lab-node" {
 			t.Error("unexpected profile metadata")
@@ -155,9 +169,13 @@ projection:
   uplink: {parent_mac: '02:00:00:00:00:ff', parent_port: 2}
 polling: {interval: 1s, timeout: 500ms}
 `, pve.URL, ca, id, secret, controllerURL.Load().(string), state)
+	if explicit != "" {
+		cfg = strings.Replace(cfg, "  profile: USL48", "  profile: USL48\n  bridge_identity: {bridge: vmbr0, mac: '"+explicit+"'}", 1)
+	}
 	path := writeFixture(t, dir, "config.yaml", []byte(cfg))
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
+	var expectedExit int
 	start := func() func() string {
 		runCtx, stop := context.WithCancel(ctx)
 		var out, log bytes.Buffer
@@ -166,8 +184,10 @@ polling: {interval: 1s, timeout: 500ms}
 		var stopped bool
 		end := func() string {
 			if !stopped {
-				stop()
-				if code := <-done; code != 0 {
+				if expectedExit == 0 {
+					stop()
+				}
+				if code := <-done; code != expectedExit {
 					t.Errorf("service exit %d: %s", code, log.String())
 				}
 				stopped = true
@@ -257,14 +277,25 @@ polling: {interval: 1s, timeout: 500ms}
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"02:00:00:00:00:01", "running", "192.0.2.44", "vmbr0", sessionKey} {
+	if explicit == "" && strings.Contains(string(data), "vmbr0") {
+		t.Fatal("generated layout began to persist bridge configuration")
+	}
+	for _, secret := range []string{"02:00:00:00:00:01", "running", "192.0.2.44", sessionKey} {
 		if strings.Contains(string(data), secret) {
 			t.Fatal("telemetry/secret persisted in slot layout")
 		}
 	}
 	end = start()
 	await(map[int]string{1: "VM 100 net0 (running)", 4: "VM 102 net0 (reserved)"}, true)
-	end()
+	if explicit != "" {
+		expectedExit = 1
+		phase.Store(5)
+		if log := end(); !strings.Contains(log, "configured Proxmox bridge identity conflicts with a visible guest NIC") || strings.Contains(log, explicit) {
+			t.Fatal("a newly observed collision did not stop the declared identity session without disclosure")
+		}
+	} else {
+		end()
+	}
 	if adoptions.Load() != 1 {
 		t.Fatalf("readoption occurred: %d", adoptions.Load())
 	}

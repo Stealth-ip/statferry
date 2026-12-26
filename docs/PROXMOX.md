@@ -143,14 +143,17 @@ not establish that the physical node or any guest is online.
   stale observations expire in memory. A missing/migrated guest retains
   its reserved slot, not a live attachment. Duplicate configured MACs
   (including a local/parent identity conflict) produce a warning and
-  conflict labels, never duplicate clients.
+  conflict labels, never duplicate clients. An explicitly declared bridge
+  identity is stricter: a visible selected guest NIC using that identity
+  MAC fails the preflight or stops an active session.
 
 The protected `identity.json` binds the exact controller URL, model,
 source ID, projection ID, selected PVE node, optional cluster and API
-origin. Use a different initial state directory for a different node
+origin, and optional declared bridge identity. Use a different initial state directory for a different node
 or source endpoint. The owner-only `pve-slots.json` contains only
 stable append-only assignments (kind, VMID and net index in the bound
-namespace), not MACs, status, IP, traffic or history. Preserve both
+namespace), plus the enclosing immutable identity binding. It stores
+no guest MACs, status, IP, traffic or history. Preserve both
 files together. Reordering inventory, changing a guest MAC, restarting
 the service or stopping a guest keeps its slot. Slots are never freed
 automatically after disappearance: the token may have lost access or
@@ -174,3 +177,67 @@ identity conflict. No parent device or controller configuration is
 changed, no reciprocal observation is invented, and the controller
 may need independent parent evidence to place this link. Actual
 parent/child placement is a stage 6 acceptance gate.
+
+### Optional operator-verified bridge identity
+
+By default USL48 uses a generated, locally administered device MAC.
+A separate opt-in mode lets the virtual device use the actual LAN bridge
+MAC that the designated upstream switch learns for the Proxmox node.
+This mode is only for configurations whose `source.proxmox.bridges`
+contains **exactly one** bridge. For example, before initial adoption,
+the following **documentation-only** MAC illustrates the configuration
+under `projection`:
+
+```yaml
+  bridge_identity: {bridge: vmbr0, mac: '00:00:5e:00:53:77'}
+  uplink: {parent_mac: '02:00:00:00:00:ff', parent_port: 2}
+```
+
+The operator must verify the actual node and runtime bridge MAC locally
+(for example, `ip link show dev vmbr0` on the selected node) and compare
+it with the known live parent forwarding database (FDB) on the expected
+port before selecting the option. Use a canonical lowercase,
+colon-separated, nonzero unicast Ethernet MAC. Never copy the example MAC
+into a real deployment. Do not use an arbitrary guest NIC, another
+bridge/host identity or an identity already used by another adopted
+device. If the bridge attachment or MAC is ambiguous (including duplicate
+MACs or a mismatch with the live upstream evidence), keep generated mode.
+Multi-bridge inventories can retain generated mode; the explicit mode
+does not guess an upstream bridge or split the inventory automatically.
+
+The Proxmox API queries used here **do not** discover or verify the
+runtime bridge MAC or the parent FDB. Neither the API endpoint nor guest
+inventory is used to infer the bridge identity. StatFerry reads no new
+endpoint, does not SSH to the node, and does not change node or controller
+configuration. Its doctor checks that the declared MAC does not collide
+with a visible selected guest NIC's configured MAC. A matching parent MAC
+in the configuration is rejected. This scoped check is not a global MAC
+audit: unselected/ACL-hidden guests, other nodes or bridges, or other
+devices on the LAN are not proven conflict-free. With explicit mode, a
+successful complete conflict-free scoped inventory is required before
+opening identity state or emitting inform, and a subsequently observed
+collision with a guest NIC stops the session.
+
+Both bridge name and MAC are part of the immutable versioned identity
+binding. Use a fresh dedicated state directory and arrange a clean initial
+adoption in an isolated site. A change to the configured MAC/bridge, or
+switching between generated and declared identity modes for an existing
+state, is rejected rather than silently adopting, replacing or resetting
+the saved device. Do not delete or edit an adopted state to work around
+the check. The operator must separately plan any retirement or migration
+of an old representation.
+
+The optional `projection.uplink` is still only an explicit child-side
+logical hint; bridge identity alone does not select a parent or prove
+physical attachment. In an isolated Network 11.1.61 experiment with
+**synthetic-only** USWED37 and USL48 identities, the controller's native
+device API resolved the child to parent port 2 (child slot 48) with
+a matching parent FDB MAC plus the child hint, even without reciprocal
+parent LLDP. Child hint alone, or a different FDB MAC, did not resolve
+the parent; the different MAC appeared as a wired client in addition to
+the separately adopted switch. A reciprocal LLDP plus matching FDB
+control case also resolved the parent. This is evidence of the native API
+behavior in that synthetic fixture, not proof of real-node parent
+placement, actual bridge MAC or topology browser rendering. No reciprocal
+parent observation, guest client activity, IP or link-up is synthesized
+by this option.

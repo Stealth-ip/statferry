@@ -23,6 +23,8 @@ type Binding struct {
 	Node           string `json:"node,omitempty"`
 	Cluster        string `json:"cluster,omitempty"`
 	SourceEndpoint string `json:"source_endpoint,omitempty"`
+	Bridge         string `json:"bridge,omitempty"`
+	BridgeMAC      string `json:"bridge_mac,omitempty"`
 }
 
 var pveBindingName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$`)
@@ -32,11 +34,12 @@ func (b Binding) Valid() bool {
 		return false
 	}
 	if b.Node == "" {
-		return b.Cluster == "" && b.SourceEndpoint == ""
+		return b.Cluster == "" && b.SourceEndpoint == "" && b.Bridge == "" && b.BridgeMAC == ""
 	}
 	return b.SourceKind == "proxmox" && pveBindingName.MatchString(b.Node) &&
 		(b.Cluster == "" || pveBindingName.MatchString(b.Cluster)) &&
-		strings.HasPrefix(b.SourceEndpoint, "https://") && len(b.SourceEndpoint) <= 512
+		strings.HasPrefix(b.SourceEndpoint, "https://") && len(b.SourceEndpoint) <= 512 &&
+		(b.Bridge == "" && b.BridgeMAC == "" || pveBindingName.MatchString(b.Bridge) && ValidCompanionMAC(b.BridgeMAC))
 }
 
 func validID(id string) bool {
@@ -91,7 +94,8 @@ func CheckProjection(dir, informURL, model, explicitMAC string, binding Binding)
 
 func validateProjectionRequest(model, explicitMAC string, binding Binding) error {
 	if _, known := profile.Lookup(model); !known || !binding.Valid() || binding.Node != "" && model != profile.Switch48G2 ||
-		explicitMAC != "" && (model != CompanionModel || !ValidCompanionMAC(explicitMAC)) {
+		explicitMAC != "" && (model != CompanionModel && model != profile.Switch48G2 || !ValidCompanionMAC(explicitMAC)) ||
+		model == profile.Switch48G2 && explicitMAC != binding.BridgeMAC {
 		return ErrInvalid
 	}
 	return nil
@@ -112,6 +116,9 @@ func matchRecord(record Record, informURL, model, explicitMAC string, binding Bi
 		return ErrProjectionBound
 	}
 	if explicitMAC != "" && record.MAC != explicitMAC {
+		if model == profile.Switch48G2 {
+			return errors.New("projection.bridge_identity.mac does not match the saved USL48 identity")
+		}
 		return errors.New("companion.mac does not match the saved Flex identity")
 	}
 	return nil

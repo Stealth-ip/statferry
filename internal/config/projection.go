@@ -23,6 +23,12 @@ type Projection struct {
 
 func (p Projection) IsProxmox() bool { return p.Binding.SourceKind == string(ProxmoxSource) }
 
+// PVEBridgeIdentity is explicitly operator-verified, not acquisition data.
+type PVEBridgeIdentity struct {
+	Bridge string `yaml:"bridge"`
+	MAC    string `yaml:"mac"`
+}
+
 // PVEUplink is an optional operator-confirmed logical parent hint, not link telemetry.
 type PVEUplink struct {
 	ParentMAC  string `yaml:"parent_mac"`
@@ -44,13 +50,14 @@ type versionedSource struct {
 }
 
 type versionedProjection struct {
-	ID             string          `yaml:"id"`
-	Profile        string          `yaml:"profile"`
-	InformURL      string          `yaml:"inform_url"`
-	InformInterval time.Duration   `yaml:"inform_interval"`
-	StateDir       string          `yaml:"state_dir"`
-	Switch         *SwitchSettings `yaml:"switch"`
-	Uplink         *PVEUplink      `yaml:"uplink"`
+	ID             string             `yaml:"id"`
+	Profile        string             `yaml:"profile"`
+	InformURL      string             `yaml:"inform_url"`
+	InformInterval time.Duration      `yaml:"inform_interval"`
+	StateDir       string             `yaml:"state_dir"`
+	Switch         *SwitchSettings    `yaml:"switch"`
+	Uplink         *PVEUplink         `yaml:"uplink"`
+	BridgeIdentity *PVEBridgeIdentity `yaml:"bridge_identity"`
 }
 
 func (v versionedConfig) translate() (Config, error) {
@@ -69,7 +76,7 @@ func (v versionedConfig) translate() (Config, error) {
 	}
 	switch v.Source.Kind {
 	case source.RouterOS:
-		if v.Source.RouterOS == nil || v.Source.Proxmox != nil || projected.Uplink != nil {
+		if v.Source.RouterOS == nil || v.Source.Proxmox != nil || projected.Uplink != nil || projected.BridgeIdentity != nil {
 			return Config{}, errors.New("a RouterOS source requires source.routeros and excludes source.proxmox")
 		}
 		settings.RouterOS = *v.Source.RouterOS
@@ -107,6 +114,21 @@ func (v versionedConfig) translate() (Config, error) {
 				return Config{}, errors.New("projection.uplink requires a canonical parent MAC and USWED37 access port")
 			}
 			settings.Projection.Uplink = projected.Uplink
+		}
+		if declared := projected.BridgeIdentity; declared != nil {
+			if settings.Proxmox == nil || len(settings.Proxmox.Bridges) != 1 ||
+				declared.Bridge != settings.Proxmox.Bridges[0] || !pveName.MatchString(declared.Bridge) ||
+				!identity.ValidCompanionMAC(declared.MAC) {
+				return Config{}, errors.New("projection.bridge_identity requires the sole allowed Proxmox bridge and a canonical nonzero unicast MAC")
+			}
+			if projected.Uplink != nil && declared.MAC == projected.Uplink.ParentMAC {
+				return Config{}, errors.New("projection.bridge_identity conflicts with the configured parent MAC")
+			}
+			settings.Projection.Binding.Bridge = declared.Bridge
+			settings.Projection.Binding.BridgeMAC = declared.MAC
+			if !settings.Projection.Binding.Valid() {
+				return Config{}, errors.New("invalid Proxmox bridge identity binding")
+			}
 		}
 		if projected.Profile != profile.Switch48G2 || v.Source.RouterOS != nil || projected.Switch != nil {
 			return Config{}, errors.New("a Proxmox source requires the USL48 profile and no RouterOS settings")
@@ -163,7 +185,7 @@ func (c Config) validateProjectionMount(directoryCheck func(string) bool) error 
 		c.Polling.Timeout < 100*time.Millisecond || c.Polling.Timeout > c.Polling.Interval {
 		return errors.New("polling must use an interval of 1s to 1h and a timeout of 100ms to that interval")
 	}
-	var explicitMAC string
+	explicitMAC := c.Projection.Binding.BridgeMAC
 	if c.Switch != nil {
 		explicitMAC = c.Switch.MAC
 	}

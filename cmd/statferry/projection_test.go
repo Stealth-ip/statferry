@@ -127,6 +127,7 @@ func TestVersionedConfigRejectsInvalidShapesWithoutDisclosure(t *testing.T) {
 		{"unknown model", strings.Replace(base, "USWED37", privateMarker, 1)},
 		{"invalid projection id", strings.Replace(base, "id: lab-device", "id: /"+privateMarker, 1)},
 		{"conflicting projection identity", strings.Replace(base, "projection:\n", "projection:\n  id: duplicate\n", 1)},
+		{"Proxmox bridge identity on RouterOS", strings.Replace(base, "projection:\n", "projection:\n  bridge_identity: {bridge: vmbr0, mac: '00:00:5e:00:53:77'}\n", 1)},
 		{"invalid switch MAC", strings.Replace(base, "projection:\n", "projection:\n  switch: {mac: 'ff:ff:ff:ff:ff:ff'}\n", 1)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
