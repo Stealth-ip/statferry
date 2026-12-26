@@ -309,6 +309,9 @@ func mappingRouterFixture(t *testing.T, missing *atomic.Bool, full bool, bridged
 				emptyLLDPStep(), emptySTPStep(),
 				{[]string{"/system/health/print", "=.proplist=name,value,type"}, [][]string{{"!done"}}},
 			}
+			if fault == "ownership-fixture" {
+				steps[5].replies = append(steps[5].replies[:1], []string{"!re", "=bridge=lan-test", "=on-interface=renamed-lan", "=mac-address=02:00:00:00:00:27", "=dynamic=true"}, []string{"!done"})
+			}
 			if full {
 				steps[2].replies[0][3] = "=default-name=sfp-sfpplus1"
 				rows := steps[1].replies[:len(steps[1].replies)-1]

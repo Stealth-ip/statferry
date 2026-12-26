@@ -25,26 +25,27 @@ var (
 )
 
 type Collector struct {
-	autoMapping        *AutoMapping
-	switchOnly         bool
-	companion          *companionLAN
-	lldp               *lldpMapping
-	stpGateway         []config.Port
-	wanMonitor         *wanMonitor
-	wanLeaseSource     string
-	wanOperatorDB      *iptoasn.Database
-	wanOperatorSources []string
-	wanSources         []string
-	reportWANMedia     bool
-	router             config.RouterOS
-	polling            config.Polling
-	tls                *tls.Config
-	wiredClients       config.WiredClients
-	portSpeedSources   []string
-	poeSources         []string
-	poeExtendedSources []string
-	pollGate           chan struct{}
-	connection         *pollConnection
+	autoMapping              *AutoMapping
+	switchOnly               bool
+	companion                *companionLAN
+	lldp                     *lldpMapping
+	stpGateway               []config.Port
+	wanMonitor               *wanMonitor
+	wanLeaseSource           string
+	wanOperatorDB            *iptoasn.Database
+	wanOperatorSources       []string
+	wanSources               []string
+	reportWANMedia           bool
+	router                   config.RouterOS
+	polling                  config.Polling
+	tls                      *tls.Config
+	wiredClients             config.WiredClients
+	bridgeClientEvidenceOnly bool
+	portSpeedSources         []string
+	poeSources               []string
+	poeExtendedSources       []string
+	pollGate                 chan struct{}
+	connection               *pollConnection
 }
 
 func New(router config.RouterOS, polling config.Polling) (*Collector, error) {
@@ -85,6 +86,11 @@ func NewWithPortTelemetry(router config.RouterOS, polling config.Polling, wiredC
 	}
 	return collector, nil
 }
+
+// UseBridgeClientEvidenceOnly restricts compact coordinated client rows
+// to measured bridge forwarding evidence. Legacy routed-ARP representation
+// remains unchanged. Existing optional IPv4 enrichment never creates a row.
+func (c *Collector) UseBridgeClientEvidenceOnly() { c.bridgeClientEvidenceOnly = true }
 
 // ObservePoEOn configures the mapped physical sources to monitor when PoE
 // inventory is enabled. Call it before starting the collector.

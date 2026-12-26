@@ -3,8 +3,10 @@
 The compact format is opt-in. Local `-check` validates the complete
 schema; `-doctor` and ordinary startup now support RouterOS and
 Proxmox sources in one process, including either source kind alone.
-The optional client ownership policy is still offline-only; live commands
-reject it before API or state operations, rather than silently ignoring it.
+Optional RouterOS switch wired-client reporting and coordinated
+cross-source client ownership are supported; both are explicitly scoped
+to eligible observations. Existing identity migration and live acceptance
+remain separate from this preview.
 
 The existing unversioned RouterOS, version 2 and version 3
 `instances` formats continue to work as before. Use a fresh, dedicated
@@ -53,7 +55,8 @@ aggregate LAN is represented, with no implicit companion or extra
 gateway adoption. The known native Wi-Fi live-rate limitation still
 applies in gateway mode (see [limitations](../README.md)).
 Compact RouterOS sources do not enable wired-client/FDB reads, optional
-source features or a companion by default. Other source types are not
+source features or a companion by default. Wired clients are opt-in for
+switch mode only. Other source types are not
 accepted. Legacy formats retain their existing explicit options.
 
 Use dedicated CA files and least-privilege credentials. Both sources
@@ -129,12 +132,69 @@ and null values are rejected. An omitted `guest_ids` will use
 ACL-visible guests. An explicit allowlist
 retains the existing stationary scope semantics.
 
-A future mixed-source policy is represented as an optional
-`controller.client_ownership: pve-preferred`, accepted only with both
-RouterOS and Proxmox sources. It is an offline intent only. Before
-activation, it must be verified that the projections are on the same
-intended UniFi site and that ownership handoff suppresses stale or
-conflicting rows without modifying controller records.
+## Optional wired clients and ownership
+
+In a compact RouterOS **switch** source (not gateway or Proxmox), opt in:
+
+```yaml
+sources:
+  mikrotik:
+    kind: routeros
+    endpoint: 192.0.2.1:8729
+    ca_file: /secrets/routeros-ca.pem
+    auth: {id: statferry, secret_file: /secrets/routeros-secret}
+    mode: switch
+    wired_clients: {untagged_vlan: 1}
+```
+
+Omission or `false` disables all additional client inventory reads.
+`true` enables existing automatic bridge selection without an untagged
+VLAN fallback. An object may supply `bridge` and `untagged_vlan`
+(0–4094; 0 means no fallback). The example's explicit VLAN 1 is an
+operator-provided native VLAN assumption, not measured PVID. Without
+a fallback, unknown VID rows are omitted. Only fresh, unambiguous
+measured bridge FDB rows on mapped downstream link-up ports can be
+reported. Existing optional IPv4 enrichment may associate a current
+binding; an ARP or DHCP entry alone never creates a compact client row.
+Legacy routed-client behavior and explicit settings remain unchanged.
+
+By default, an unambiguous eligible client from one source can be
+published; a competing eligible RouterOS and PVE row for the same MAC
+is suppressed on both. Multiple eligible RouterOS rows or duplicate
+current configured PVE MAC/guest owners remain ambiguous under all
+policies, including configured stopped or overflow PVE NICs. A single
+stopped, disabled, or uncertain PVE guest without an eligible logical
+row is not a competing current client.
+
+To prefer PVE logical placement when exactly one eligible RouterOS
+and one eligible PVE row compete, add:
+
+```yaml
+controller:
+  inform_url: http://unifi.example.invalid:8080/inform
+  client_ownership: pve-preferred
+```
+
+This is an explicit operator assertion that all the participating
+projections are adopted into the same intended UniFi site; the
+controller's site assignment is not independently proven by inform.
+Both source kinds are required. No policy is needed to enable measured
+wired clients. The preferred PVE row waits until the previous RouterOS
+owner's exact omission is accepted; the reverse fallback to RouterOS
+also waits for any previously published PVE row to be omitted. A verified
+adopted HTTP 200 response acknowledges the precise sent revision;
+HTTP 404/204, timeout or unknown response does not. Only the disputed
+MAC is withheld when old ownership cannot be confirmed withdrawn.
+Independent source port stats and unrelated clients continue.
+
+The bounded initial first-attempt barrier prevents client-bearing
+adopted frames until opt-in RouterOS first polls/failed attempts and
+PVE discovery cohort have completed. It does not block device
+adoption or unrelated measurements. Claims are bounded and retained
+in process memory across failed responses and worker restarts, but not
+across process restart; native controller history/cache may persist
+beyond confirmation. These are wire publication guarantees, not
+physical attachment, reachability or controller database guarantees.
 
 ## Proxmox discovery and lifecycle
 
@@ -217,14 +277,21 @@ RouterOS checks and scoped PVE doctor, with no controller connection,
 state lock, state creation or inform. Counts and diagnostic status are
 reported independently, with no private credentials or config dumps.
 
-The compact RouterOS primary currently does **not** publish wired client
-rows or query FDB/ARP/DHCP client inventory. PVE logical clients remain
-independent; no cross-source ownership policy is implied. Do not use this
-preview to convert a live legacy deployment yet.
+A compact RouterOS primary without explicit `wired_clients` still
+does not publish client rows or query client inventory. With opt-in,
+the same state-root and ownership coordinator reserves device identities
+across source kinds. A declared physical PVE bridge learned on RouterOS
+is omitted as a client; the PVE device waits for any outstanding
+RouterOS client claim to be acknowledged withdrawn, without pretending
+the physical learning proves a parent port. Generated virtual identities
+with conflicting current client evidence are deferred, not replaced.
+Opt-in doctor reports a count of eligible downstream forwarding
+candidates (or an optional warning); no client identifiers, adoption
+or ownership acceptance are proven. Do not use this preview to convert
+a live legacy deployment yet.
 
 ## Remaining stages
 
-Optional same-site PVE-preferred ownership, explicit wired-client
-options, existing identity migration and real lab acceptance remain to
-be completed before a release. Neither TP-Link nor Docker source
+Explicit existing identity migration and real lab acceptance remain
+to be completed before a release. Neither TP-Link nor Docker source
 support is part of this preview.

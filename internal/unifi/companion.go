@@ -9,6 +9,7 @@ import (
 	"statferry/internal/config"
 	"statferry/internal/identity"
 	"statferry/internal/profile"
+	"statferry/internal/projection"
 	"statferry/internal/telemetry"
 )
 
@@ -83,13 +84,24 @@ func buildFlexPayload(record identity.Record, key string, ports []config.LANPort
 		copy(sources, measured.CompanionLAN[:])
 	}
 	clients := make(map[string][]wiredMAC)
+	standaloneClients := make(map[int][]wiredMAC)
+	asWire := func(client telemetry.WiredClient) wiredMAC {
+		row := wiredMAC{MAC: client.MAC, VLAN: client.VLAN}
+		if client.IPv4.Is4() {
+			row.IP = client.IPv4.String()
+		}
+		return row
+	}
 	if wiredClients && measured.Freshness == telemetry.Fresh {
-		for _, client := range measured.WiredClients {
-			row := wiredMAC{MAC: client.MAC, VLAN: client.VLAN}
-			if client.IPv4.Is4() {
-				row.IP = client.IPv4.String()
+		if standalone {
+			for _, row := range projection.EligibleSwitchClientRows(measured, ports, switchUplink) {
+				standaloneClients[row.Slot] = append(standaloneClients[row.Slot], asWire(row.Client))
 			}
-			clients[client.Interface] = append(clients[client.Interface], row)
+		} else {
+			// Legacy gateway companion retains its existing dynamic mapping.
+			for _, client := range measured.WiredClients {
+				clients[client.Interface] = append(clients[client.Interface], asWire(client))
+			}
 		}
 	}
 	uplinkSlot := flexProfile.LogicalUplink
@@ -179,7 +191,11 @@ func buildFlexPayload(record identity.Record, key string, ports []config.LANPort
 							row["poe_power"] = strconv.FormatFloat(*stats.PoE.Watts, 'f', -1, 64)
 						}
 					}
-					if stats.LinkState == telemetry.LinkUp && (!standalone || slot != switchUplink) && len(clients[source]) > 0 {
+					if standalone {
+						if len(standaloneClients[slot]) > 0 {
+							row["mac_table"] = standaloneClients[slot]
+						}
+					} else if stats.LinkState == telemetry.LinkUp && len(clients[source]) > 0 {
 						row["mac_table"] = clients[source]
 					}
 				}

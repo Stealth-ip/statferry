@@ -47,6 +47,7 @@ type Client struct {
 	pveSnapshot            func(time.Time) projection.PVESnapshot
 	pvePrepare             func(time.Time) (projection.PVESnapshot, func(bool))
 	pveUplink              *config.PVEUplink
+	routerPrepare          func(time.Time) (telemetry.Snapshot, func(bool))
 }
 
 func New(state *identity.Store, ports []config.Port) *Client {
@@ -78,6 +79,18 @@ func NewSwitchOnly(state *identity.Store, ports []config.LANPort, uplinkSlot int
 	client.switchUplinkSlot = uplinkSlot
 	client.wiredClients = wiredClients
 	return client
+}
+
+// ConfigureCompactRouterOwnership installs the exact-row preparation hook
+// only on compact standalone switches with explicitly enabled client reads.
+// The hook supplies one already-filtered captured snapshot; legacy clients
+// and the existing PVE callback retain their previous behavior.
+func (c *Client) ConfigureCompactRouterOwnership(prepare func(time.Time) (telemetry.Snapshot, func(bool))) error {
+	if c.switchUplinkSlot == 0 || !c.wiredClients || prepare == nil || c.pvePrepare != nil {
+		return errEncode
+	}
+	c.routerPrepare = prepare
+	return nil
 }
 
 // ConfigureLogicalUplink binds reciprocal hints to the configured pair of
@@ -152,11 +165,11 @@ func (c *Client) Run(ctx context.Context, logger *slog.Logger, informInterval ti
 }
 
 func (c *Client) exchange(ctx context.Context, now time.Time) error {
-	var pveFinish func(bool)
+	var ownershipFinish func(bool)
 	accepted := false
 	defer func() {
-		if pveFinish != nil {
-			pveFinish(accepted)
+		if ownershipFinish != nil {
+			ownershipFinish(accepted)
 		}
 	}()
 	record := c.state.Current()
@@ -184,6 +197,10 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 	wanSlot := c.virtualWANPort.Slot
 	storedSlot := record.Session.VirtualWANSlot
 	if record.Model == identity.CompanionModel && c.switchUplinkSlot != 0 {
+		if record.Session.Adopted && c.routerPrepare != nil {
+			measured, ownershipFinish = c.routerPrepare(now)
+			snapshot = func(time.Time) telemetry.Snapshot { return measured }
+		}
 		payload, err = buildSwitchOnlyPayload(record, key, c.lanPorts, c.wiredClients, c.switchUplinkSlot, c.started, now, snapshot)
 	} else if record.Model == identity.CompanionModel {
 		payload, err = buildCompanionPayload(record, key, c.lanPorts, c.wiredClients, c.started, now, snapshot, peerMAC)
@@ -200,7 +217,7 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 	} else if record.Model == profile.Switch48G2 && c.pveSnapshot != nil {
 		var snap projection.PVESnapshot
 		if c.pvePrepare != nil && record.Session.Adopted {
-			snap, pveFinish = c.pvePrepare(now)
+			snap, ownershipFinish = c.pvePrepare(now)
 		} else {
 			snap = c.pveSnapshot(now)
 		}

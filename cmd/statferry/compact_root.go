@@ -103,11 +103,14 @@ func (r *compactIdentityRoot) open(settings config.Config, extras []config.Confi
 	}
 	// A RouterOS primary must not start if its identity MAC is already a
 	// current or potentially outstanding PVE logical guest association.
-	if !p.IsProxmox() {
-		if err = r.coord.ReserveDeviceMAC(state.Current().MAC); err != nil {
-			state.Close()
-			return nil, config.PVEInstanceMetadata{}, errors.Join(errCompactDeviceAdmission, err)
-		}
+	if p.IsProxmox() {
+		err = r.coord.ReservePVEDeviceMAC(state.Current().MAC, p.Binding)
+	} else {
+		err = r.coord.ReserveDeviceMAC(state.Current().MAC)
+	}
+	if err != nil {
+		state.Close()
+		return nil, config.PVEInstanceMetadata{}, errors.Join(errCompactDeviceAdmission, err)
 	}
 	if !fresh() {
 		state.Close()
