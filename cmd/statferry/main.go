@@ -67,10 +67,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if len(migrationPlan) > 0 {
-		return runCompactMigration(*path, migrationPlan, false, stdout)
+		return runCompactMigration(ctx, *path, migrationPlan, false, stdout)
 	}
 	if len(migrationImport) > 0 {
-		return runCompactMigration(*path, migrationImport, true, stdout)
+		return runCompactMigration(ctx, *path, migrationImport, true, stdout)
 	}
 	if *doctor {
 		return runDoctor(ctx, *path, stdout)

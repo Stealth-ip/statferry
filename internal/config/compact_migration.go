@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -18,6 +19,7 @@ const MaxMigrationConfigs = 16
 
 var (
 	ErrMigrationScope      = errors.New("migration requires complete exact compatible switch-only RouterOS and PVE scope; keep unsupported legacy configurations unchanged")
+	ErrMigrationWiredScope = errors.New("legacy automatic switch wired clients may include routed-only clients; compact ownership requires confirmed bridge forwarding; retain legacy or validate an explicit compatible uplink before import")
 	ErrMigrationTarget     = errors.New("migration target must be a dedicated empty compact state root with no existing sources")
 	ErrMigrationPath       = errors.New("migration state paths must be secure, distinct, non-nested and disjoint from the old stores")
 	ErrMigrationCommit     = errors.New("migration could not publish the complete no-overwrite state tree")
@@ -135,6 +137,13 @@ func migrationSpecs(old, target Config) (identity.MigrationSpec, identity.Migrat
 		if target.Switch != nil {
 			after = *target.Switch
 		}
+		// Legacy automatic switch mode may include direct routed clients
+		// from ARP, while compact coordinated mode intentionally uses only
+		// current bridge forwarding. Equal settings cannot prove equal scope
+		// without a source poll; refuse an offline silent narrowing.
+		if before.WiredClients != nil && before.Uplink == "" {
+			return identity.MigrationSpec{}, identity.MigrationSpec{}, ErrMigrationWiredScope
+		}
 		oldMAC, newMAC = before.MAC, newBinding.DeviceMAC
 		if before.MAC != after.MAC || before.MAC != newMAC || before.Uplink != after.Uplink ||
 			(before.WiredClients == nil) != (after.WiredClients == nil) || before.WiredClients != nil && *before.WiredClients != *after.WiredClients ||
@@ -167,6 +176,20 @@ func validateMigrationPaths(root string, entries []migrationEntry) error {
 		info, err := os.Lstat(path)
 		if err != nil || !info.IsDir() {
 			return ErrMigrationPath
+		}
+		// A bind mount alias of only an old store's child could otherwise
+		// bypass ancestor-inode checks. Dedicated identity stores are flat;
+		// reject subdirectories, symlinks and nonregular children rather than
+		// trying to infer arbitrary mount topology.
+		children, err := readBoundedDir(path, 128)
+		if err != nil {
+			return ErrMigrationPath
+		}
+		for _, child := range children {
+			info, e := child.Info()
+			if e != nil || !info.Mode().IsRegular() {
+				return ErrMigrationPath
+			}
 		}
 		loc := stateLocation{canonical: path, info: info}
 		for _, other := range locations {
@@ -321,10 +344,16 @@ func PlanCompactMigration(target *CompactConfig, oldConfigs []Config) (*CompactM
 // are existing/non-creating; all target records publish together with a
 // single no-replace rename. It never writes old identity files.
 func ApplyCompactMigration(plan *CompactMigrationPlan) error {
+	return ApplyCompactMigrationContext(context.Background(), plan)
+}
+
+// Cancellation is honored until publication begins. Once the atomic rename
+// succeeds, sync and report its actual outcome even if canceled meanwhile.
+func ApplyCompactMigrationContext(ctx context.Context, plan *CompactMigrationPlan) error {
 	if !migrationPublishSupported {
 		return ErrMigrationCommit
 	}
-	return applyCompactMigration(plan, publishMigrationTree)
+	return applyCompactMigrationWithContext(ctx, plan, publishMigrationTree, func(root *os.File) error { return root.Sync() })
 }
 
 type migrationPublisher func(root *os.File, oldRelative string) error
@@ -333,6 +362,15 @@ func applyCompactMigration(plan *CompactMigrationPlan, publish migrationPublishe
 	return applyCompactMigrationWithSync(plan, publish, func(root *os.File) error { return root.Sync() })
 }
 func applyCompactMigrationWithSync(plan *CompactMigrationPlan, publish migrationPublisher, syncRoot func(*os.File) error) error {
+	return applyCompactMigrationWithContext(context.Background(), plan, publish, syncRoot)
+}
+func applyCompactMigrationWithContext(ctx context.Context, plan *CompactMigrationPlan, publish migrationPublisher, syncRoot func(*os.File) error) error {
+	return applyCompactMigrationWithIO(ctx, plan, publish, syncRoot, syncMigrationParentPaths)
+}
+func applyCompactMigrationWithIO(ctx context.Context, plan *CompactMigrationPlan, publish migrationPublisher, syncRoot func(*os.File) error, syncParents func([]string) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if plan == nil || !compactPath(plan.root) || len(plan.entries) == 0 {
 		return ErrMigrationScope
 	}
@@ -351,11 +389,21 @@ func applyCompactMigrationWithSync(plan *CompactMigrationPlan, publish migration
 		}
 	}()
 	for _, e := range plan.entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		lock, err := identity.LockMigrationSource(e.old, e.oldRecord)
 		if err != nil {
 			return err
 		}
 		oldLocks = append(oldLocks, lock)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	parents, err := migrationParentPaths(rootPath)
+	if err != nil {
+		return err
 	}
 	lock, err := target.LockCompactRoot()
 	if err != nil {
@@ -367,6 +415,12 @@ func applyCompactMigrationWithSync(plan *CompactMigrationPlan, publish migration
 	}
 	if err = validateMigrationPaths(rootPath, plan.entries); err != nil {
 		return err
+	}
+	// MkdirAll may have created the root and several ancestors. Persist each
+	// newly created directory entry (and the root parent) before we publish
+	// any imported identity. A root fsync alone cannot make its own name durable.
+	if err = syncParents(parents); err != nil {
+		return ErrMigrationCommit
 	}
 	// Revalidate records while all old/new locks remain held.
 	for i, e := range plan.entries {
@@ -398,6 +452,9 @@ func applyCompactMigrationWithSync(plan *CompactMigrationPlan, publish migration
 		return ErrMigrationCommit
 	}
 	for _, e := range plan.entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		relative, err := filepath.Rel(rootPath, e.target.Dir)
 		if err != nil || !strings.HasPrefix(relative, "sources"+string(os.PathSeparator)) || strings.HasPrefix(relative, "..") {
 			return ErrMigrationPath
@@ -416,6 +473,9 @@ func applyCompactMigrationWithSync(plan *CompactMigrationPlan, publish migration
 	if err = syncRoot(root); err != nil {
 		return ErrMigrationCommit
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	// No blind overwrite fallback: the complete sources subtree is the only
 	// public commit, and a prior destination causes an atomic rejection.
 	if err = publish(root, filepath.Join(filepath.Base(stage), "sources")); err != nil {
@@ -430,6 +490,42 @@ func applyCompactMigrationWithSync(plan *CompactMigrationPlan, publish migration
 	}
 	if err = syncRoot(root); err != nil {
 		return ErrMigrationDurability
+	}
+	return nil
+}
+
+// Sync all target ancestors, including already-existing directory entries:
+// a previously interrupted import may have created a parent without making
+// it durable. Capture the complete bounded path before MkdirAll and sync
+// deepest-to-root before publication.
+func migrationParentPaths(root string) ([]string, error) {
+	var paths []string
+	for p := filepath.Dir(root); ; p = filepath.Dir(p) {
+		if len(paths) >= 64 {
+			return nil, ErrMigrationPath
+		}
+		_, err := os.Lstat(p)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, ErrMigrationPath
+		}
+		paths = append(paths, p)
+		if p == "/" {
+			break
+		}
+	}
+	return paths, nil
+}
+func syncMigrationParentPaths(paths []string) error {
+	for _, p := range paths {
+		f, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		syncErr := f.Sync()
+		closeErr := f.Close()
+		if syncErr != nil || closeErr != nil {
+			return ErrMigrationCommit
+		}
 	}
 	return nil
 }

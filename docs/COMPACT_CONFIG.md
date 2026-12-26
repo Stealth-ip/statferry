@@ -336,8 +336,12 @@ configurations are unversioned/version-2 RouterOS **switch-only** with a
 compatible automatic or explicit factory uplink, and version-2/version-3
 `instances` Proxmox configurations. Existing gateway/manual or
 gateway-plus-companion deployment state is deliberately unsupported
-by this importer (it retains its existing runtime). A PVE source with
-a nonempty legacy cluster guard is also unsupported; the guard is never
+by this importer (it retains its existing runtime). An old automatic
+switch with wired clients and no explicit uplink may also have routed
+ARP-only clients, which compact ownership deliberately excludes; this
+combination is refused rather than silently narrowing the client scope.
+Validate a compatible explicit uplink separately, or keep the old
+deployment. A PVE source with a nonempty legacy cluster guard is also unsupported; the guard is never
 silently discarded. Unsupported options/scopes are rejected; keep the
 legacy deployment instead of silently downgrading it.
 
@@ -356,7 +360,10 @@ legacy deployment instead of silently downgrading it.
 2. Choose a dedicated target `state_root` with no existing `sources`
    tree or legacy identity. Keep all old state directories mounted in
    their original trusted, disjoint locations and accessible under
-   the current process owner. Do not nest the root inside an old store.
+   the current process owner. Old identity stores must be dedicated flat
+   directories (no child directories, symlinks or nonregular entries);
+   do not nest the root or use a mount alias of an old store or descendant.
+   Parent directories must be readable and support filesystem sync.
 3. Run the read-only plan. Repeat the option to include separate old
    deployments in one atomic target (for example, an old RouterOS YAML
    and a separate old PVE YAML):
@@ -380,9 +387,15 @@ legacy deployment instead of silently downgrading it.
 
    The complete new hierarchy is staged privately, its identity files
    and directories synced, and the entire `sources` subtree published
-   by a single Linux atomic no-replace directory rename. Linux amd64/
+   by a single Linux atomic no-replace directory rename. The root ancestor
+   chain is synced before publication, including previously created
+   parents, so a successful import does not depend on unsynced directory
+   entries from an earlier failed attempt. Linux amd64/
    arm64 and a filesystem supporting this operation are required;
-   no ordinary overwrite fallback is used. A failed pre-commit import
+   no ordinary overwrite fallback is used. Cancellation before atomic
+   publication removes only the transaction's private staging directory;
+   if publication has succeeded, the tool completes sync and reports
+   the actual commit result. A failed pre-commit import
    leaves no imported identities (the dedicated root and its lock may
    remain). Existing old identity/lock bytes are never rewritten or
    deleted. Imported MAC, serial, model, exact controller URL and full

@@ -373,3 +373,43 @@ sources:
 		t.Fatalf("compact explicit switch exited %d: %s", code, logs.String())
 	}
 }
+
+func TestCompactMigrationRefusesLegacyAutoWiredScopeEvenWithEqualSettings(t *testing.T) {
+	dir, legacy := configFixture(t)
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	oldPath := writeFixture(t, dir, "old.yaml", []byte(withoutPortMappings(legacy)+"mode: switch-only\nswitch: {wired_clients: {untagged_vlan: 1}}\n"))
+	old, err := config.LoadDoctor(oldPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := identity.OpenCompanion(old.UniFi.StateDir, old.UniFi.InformURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+	root := filepath.Join(dir, "target")
+	body := fmt.Sprintf(`version: 3
+state_root: %s
+controller: {inform_url: %s}
+sources:
+  router:
+    kind: routeros
+    endpoint: %s
+    ca_file: %s
+    auth: {id_file: %s, secret_file: %s}
+    mode: switch
+    wired_clients: {untagged_vlan: 1}
+`, root, old.UniFi.InformURL, old.RouterOS.Endpoint, old.RouterOS.CAFile, old.RouterOS.UsernameFile, old.RouterOS.PasswordFile)
+	path := writeFixture(t, dir, "new.yaml", []byte(body))
+	for _, mode := range []string{"-migration-plan", "-migration-import"} {
+		var out, logs bytes.Buffer
+		if code := run(t.Context(), []string{"-config", path, mode, oldPath}, &out, &logs); code != 1 || !strings.Contains(out.String(), "legacy automatic switch wired clients may include routed-only clients") {
+			t.Fatalf("silent narrowing %d %s", code, out.String())
+		}
+		if _, err = os.Stat(root); !os.IsNotExist(err) {
+			t.Fatal("unsupported wired scope created target")
+		}
+	}
+}

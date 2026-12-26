@@ -2,10 +2,12 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -292,5 +294,81 @@ func TestCompactMigrationPostCommitDurabilityErrorRetainsCompleteTree(t *testing
 	actual, err := os.ReadFile(filepath.Join(old.UniFi.StateDir, "identity.json"))
 	if err != nil || !bytes.Equal(actual, oldBytes) {
 		t.Fatal("old state changed on uncertain commit")
+	}
+}
+
+func TestCompactMigrationParentChainDurabilityAndCancellation(t *testing.T) {
+	target, old, _, oldBytes := migrationPVEFixture(t)
+	// Nest the absent root several levels to ensure parent entries are
+	// captured before MkdirAll; a failed parent sync cannot publish a tree.
+	base := string(target.StateRoot)
+	target.StateRoot = compactText(filepath.Join(base, "new-parent", "root"))
+	plan, err := PlanCompactMigration(target, []Config{old})
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths, err := migrationParentPaths(string(target.StateRoot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for p := filepath.Dir(string(target.StateRoot)); ; p = filepath.Dir(p) {
+		want = append(want, p)
+		if p == "/" {
+			break
+		}
+	}
+	if !slices.Equal(paths, want) {
+		t.Fatal("missing parent durability chain")
+	}
+	err = applyCompactMigrationWithIO(context.Background(), plan, publishMigrationTree, func(f *os.File) error { return f.Sync() }, func(paths []string) error {
+		if !slices.Equal(paths, want) {
+			t.Fatal("root creation hid parent entries")
+		}
+		return errors.New("injected parent sync failure")
+	})
+	if !errors.Is(err, ErrMigrationCommit) {
+		t.Fatalf("parent sync failure accepted: %v", err)
+	}
+	if _, err = os.Stat(filepath.Join(string(target.StateRoot), "sources")); !os.IsNotExist(err) {
+		t.Fatal("parent sync failure published identities")
+	}
+	// Cancellation prior to publication, even after private files are
+	// staged and synced, removes only our stage and preserves old state.
+	ctx, cancel := context.WithCancel(context.Background())
+	err = applyCompactMigrationWithContext(ctx, plan, publishMigrationTree, func(f *os.File) error {
+		if err := f.Sync(); err != nil {
+			return err
+		}
+		cancel()
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel did not stop commit: %v", err)
+	}
+	entries, err := os.ReadDir(string(target.StateRoot))
+	if err != nil || len(entries) != 1 || entries[0].Name() != ".compact.lock" {
+		t.Fatal("cancel left partial state")
+	}
+	actual, err := os.ReadFile(filepath.Join(old.UniFi.StateDir, "identity.json"))
+	if err != nil || !bytes.Equal(actual, oldBytes) {
+		t.Fatal("old state changed")
+	}
+}
+
+func TestCompactMigrationRejectsOldStoreDescendantAliasRisk(t *testing.T) {
+	target, old, _, _ := migrationPVEFixture(t)
+	child := filepath.Join(old.UniFi.StateDir, "subdirectory")
+	if err := os.Mkdir(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PlanCompactMigration(target, []Config{old}); !errors.Is(err, ErrMigrationPath) {
+		t.Fatal("old store containing an aliasable child accepted")
+	}
+	if _, err := os.Stat(string(target.StateRoot)); !os.IsNotExist(err) {
+		t.Fatal("unsafe old hierarchy caused destination write")
+	}
+	if _, err := os.Stat(child); err != nil {
+		t.Fatal("old child removed")
 	}
 }

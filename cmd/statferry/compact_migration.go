@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -23,7 +24,7 @@ func (p *migrationPaths) Set(value string) error {
 	return nil
 }
 
-func runCompactMigration(targetPath string, oldPaths []string, apply bool, out io.Writer) int {
+func runCompactMigration(ctx context.Context, targetPath string, oldPaths []string, apply bool, out io.Writer) int {
 	settings, err := config.LoadDoctor(targetPath)
 	if err != nil || settings.Compact == nil {
 		fmt.Fprintln(out, "FAIL Migration requires a valid new compact -config and compatible old configs.")
@@ -49,7 +50,7 @@ func runCompactMigration(targetPath string, oldPaths []string, apply bool, out i
 		fmt.Fprintln(out, "INFO No state writes, locks, network requests or controller access; this does not prove old processes are stopped. Stop all old and new deployments before explicit import.")
 		return 0
 	}
-	if err = config.ApplyCompactMigration(plan); err != nil {
+	if err = config.ApplyCompactMigrationContext(ctx, plan); err != nil {
 		if errors.Is(err, identity.ErrInUse) {
 			fmt.Fprintln(out, "FAIL An old identity lock is in use; stop the old deployment before import.")
 		} else {
