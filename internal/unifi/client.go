@@ -175,7 +175,7 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 		payload, err = buildSwitchOnlyPayload(record, key, c.lanPorts, c.wiredClients, c.switchUplinkSlot, c.started, now, snapshot)
 	} else if record.Model == identity.CompanionModel {
 		payload, err = buildCompanionPayload(record, key, c.lanPorts, c.wiredClients, c.started, now, snapshot, peerMAC)
-	} else {
+	} else if record.Model == identity.Model {
 		ports := c.ports
 		virtualWAN := wanSlot != 0 && (canReassign || storedSlot != 0)
 		if virtualWAN {
@@ -185,6 +185,9 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 			ports = c.virtualWANLayout(wanSlot)
 		}
 		payload, err = buildGatewayPayload(record, key, ports, c.started, now, snapshot, peerMAC, virtualWAN, canReassign)
+	} else {
+		// Registered metadata alone does not enable a live renderer.
+		return errEncode
 	}
 	if err != nil {
 		return errEncode

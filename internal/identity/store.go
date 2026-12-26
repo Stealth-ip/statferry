@@ -15,11 +15,13 @@ import (
 	"sync"
 	"syscall"
 	"unicode"
+
+	"statferry/internal/profile"
 )
 
 const (
-	Model          = "UXGA6AA"
-	CompanionModel = "USWED37"
+	Model          = profile.GatewayFiber
+	CompanionModel = profile.Flex25G8PoE
 	recordName     = "identity.json"
 	lockName       = ".identity.lock"
 	version        = 1
@@ -48,6 +50,7 @@ type Record struct {
 	Model     string  `json:"model"`
 	InformURL string  `json:"inform_url"`
 	Session   Session `json:"session"`
+	Binding   Binding `json:"binding,omitzero"`
 }
 
 var (
@@ -71,7 +74,7 @@ type Store struct {
 // Open uses the already validated inform URL as the exact controller binding.
 // It allocates a new identity only when no identity record exists.
 func Open(dir, informURL string) (*Store, error) {
-	return open(dir, informURL, Model, "")
+	return open(dir, informURL, Model, "", Binding{})
 }
 
 // OpenCompanion locks a separate state directory for the Flex 2.5G 8 PoE.
@@ -89,10 +92,10 @@ func OpenCompanionWithMAC(dir, informURL, mac string) (*Store, error) {
 	if mac != "" && !ValidCompanionMAC(mac) {
 		return nil, ErrInvalid
 	}
-	return open(dir, informURL, CompanionModel, mac)
+	return open(dir, informURL, CompanionModel, mac, Binding{})
 }
 
-func open(dir, informURL, model, explicitMAC string) (*Store, error) {
+func open(dir, informURL, model, explicitMAC string, binding Binding) (*Store, error) {
 	if informURL == "" || len(informURL) > 2048 {
 		return nil, ErrInvalid
 	}
@@ -121,6 +124,9 @@ func open(dir, informURL, model, explicitMAC string) (*Store, error) {
 	record, err := readRecord(filepath.Join(dir, recordName), explicitMAC != "")
 	if errors.Is(err, os.ErrNotExist) {
 		record = newRecord(informURL, model)
+		if binding != (Binding{}) {
+			record.Version, record.Binding = projectionVersion, binding
+		}
 		if explicitMAC != "" {
 			record.MAC = explicitMAC
 			record.Serial = strings.ReplaceAll(explicitMAC, ":", "")
@@ -131,17 +137,9 @@ func open(dir, informURL, model, explicitMAC string) (*Store, error) {
 		store.Close()
 		return nil, err
 	}
-	if record.Model != model {
+	if err := matchRecord(record, informURL, model, explicitMAC, binding); err != nil {
 		store.Close()
-		return nil, ErrInvalid
-	}
-	if record.InformURL != informURL {
-		store.Close()
-		return nil, ErrBound
-	}
-	if explicitMAC != "" && record.MAC != explicitMAC {
-		store.Close()
-		return nil, errors.New("companion.mac does not match the saved Flex identity")
+		return nil, err
 	}
 	store.data = record
 	return store, nil
@@ -207,9 +205,17 @@ func newRecord(informURL, model string) Record {
 }
 
 func (r Record) valid(explicitCompanion bool) bool {
+	_, supported := profile.Lookup(r.Model)
+	if r.Version == version {
+		supported = (r.Model == Model || r.Model == CompanionModel) && r.Binding == (Binding{})
+	} else if r.Version == projectionVersion {
+		supported = supported && r.Binding.Valid()
+	} else {
+		supported = false
+	}
 	mac, err := net.ParseMAC(r.MAC)
-	return err == nil && len(mac) == 6 && (mac[0]&3 == 2 || (explicitCompanion && r.Model == CompanionModel && ValidCompanionMAC(r.MAC))) && mac.String() == r.MAC &&
-		r.Serial == hex.EncodeToString(mac) && (r.Model == Model || r.Model == CompanionModel) && r.Version == version &&
+	return supported && err == nil && len(mac) == 6 && (mac[0]&3 == 2 || (explicitCompanion && r.Model == CompanionModel && ValidCompanionMAC(r.MAC))) && mac.String() == r.MAC &&
+		r.Serial == hex.EncodeToString(mac) &&
 		r.InformURL != "" && len(r.InformURL) <= 2048 && r.Session.valid() && (r.Model == Model || r.Session.VirtualWANSlot == 0)
 }
 
@@ -243,7 +249,8 @@ func (s *Store) SaveSession(next Session) error {
 	if s.lock == nil {
 		return errUnavailable
 	}
-	if !next.valid() || (s.data.Session.Adopted && !next.Adopted) {
+	if !next.valid() || (s.data.Session.Adopted && !next.Adopted) ||
+		(s.data.Version == projectionVersion && s.data.Model != Model && next.VirtualWANSlot != 0) {
 		return ErrInvalid
 	}
 	record := s.data

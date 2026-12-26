@@ -23,6 +23,7 @@ import (
 const ModeSwitchOnly = "switch-only"
 
 type Config struct {
+	Projection     *Projection     `yaml:"-"`
 	Mode           string          `yaml:"mode"`
 	Switch         *SwitchSettings `yaml:"switch"`
 	RouterOS       RouterOS        `yaml:"routeros"`
@@ -96,6 +97,9 @@ func loadWithDirectoryCheck(path string, directoryCheck func(string) bool) (Conf
 // The collector validates the endpoint, trust, credentials and polling limits.
 func LoadRouterOS(path string) (RouterOS, Polling, error) {
 	parsed, err := readConfig(path)
+	if err == nil && parsed.Projection != nil {
+		err = errors.New("standalone RouterOS diagnostics require unversioned configuration")
+	}
 	return parsed.RouterOS, parsed.Polling, err
 }
 
@@ -104,17 +108,33 @@ func readConfig(path string) (Config, error) {
 	if err != nil {
 		return Config{}, errors.New("configuration must be a readable regular file of at most 64 KiB")
 	}
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	decoder.KnownFields(true)
-	parsed := Config{
-		UniFi:   UniFi{InformInterval: 10 * time.Second},
-		Polling: Polling{Interval: 15 * time.Second, Timeout: 5 * time.Second},
+	var document yaml.Node
+	shape := yaml.NewDecoder(bytes.NewReader(data))
+	if err := shape.Decode(&document); err != nil {
+		return Config{}, errors.New("configuration must be valid YAML with known fields")
 	}
-	if err := decoder.Decode(&parsed); err != nil {
+	options := yaml.NewDecoder(bytes.NewReader(data))
+	options.KnownFields(true)
+	polling := Polling{Interval: 15 * time.Second, Timeout: 5 * time.Second}
+	parsed := Config{UniFi: UniFi{InformInterval: 10 * time.Second}, Polling: polling}
+	if version := explicitVersion(document); version != nil {
+		if version.Kind != yaml.ScalarNode || version.Tag != "!!int" || version.Value != "2" || !directYAML(&document) {
+			return Config{}, errors.New("versioned configuration requires version: 2 and no YAML aliases, merge keys or null fields")
+		}
+		v := versionedConfig{Polling: polling, Projection: versionedProjection{InformInterval: 10 * time.Second}}
+		if err := options.Decode(&v); err != nil {
+			return Config{}, errors.New("version 2 configuration must use known fields and cannot mix legacy settings")
+		}
+		var err error
+		parsed, err = v.translate()
+		if err != nil {
+			return Config{}, err
+		}
+	} else if err := options.Decode(&parsed); err != nil {
 		return Config{}, errors.New("configuration must be valid YAML with known fields")
 	}
 	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
+	if err := options.Decode(&extra); err != io.EOF {
 		return Config{}, errors.New("configuration must contain exactly one YAML document")
 	}
 	return parsed, nil
@@ -125,6 +145,17 @@ func (c Config) validate() error {
 }
 
 func (c Config) validateWithDirectoryCheck(directoryCheck func(string) bool) error {
+	if c.Projection != nil {
+		if err := c.validateProjectionMount(directoryCheck); err != nil {
+			return err
+		}
+		if c.Projection.OfflineOnly() {
+			return nil
+		}
+		// The already-checked versioned mount shares legacy RouterOS
+		// validation without repeating its temporary write probe.
+		directoryCheck = func(string) bool { return true }
+	}
 	if c.Mode != "" && c.Mode != "gateway" && c.Mode != ModeSwitchOnly {
 		return errors.New("mode must be gateway or switch-only")
 	}

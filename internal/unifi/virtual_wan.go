@@ -12,9 +12,6 @@ import (
 // Network 11 places WAN remapping in the gateway's usg_caps mask.
 const wanReassignmentCapability = 1 << 21
 
-// The Gateway Fiber presents its dedicated SFP WAN as eth6.
-const gatewaySFPWANSlot = 7
-
 // ConfigureVirtualWAN prepares the eligible layout for a measured gateway.
 // The inform exchange decides whether its current WAN observation can offer
 // reassignment. Call before Run.
@@ -54,7 +51,7 @@ func (c *Client) ConfigureVirtualWAN(reserveUplink bool) {
 
 func (c *Client) canReassignWAN(record identity.Record, measured telemetry.Snapshot) bool {
 	if c.virtualWANPort.Slot == 0 || !record.Session.Adopted || record.Session.Mode != identity.GCM ||
-		measured.Freshness != telemetry.Fresh || !c.validVirtualWANSlot(gatewaySFPWANSlot) {
+		measured.Freshness != telemetry.Fresh || !c.validVirtualWANSlot(gatewayProfile.SFPWAN) {
 		return false
 	}
 	wan, ok := measured.Interface(c.virtualWANPort.CounterSource)
@@ -76,7 +73,7 @@ func (c *Client) virtualWANLayout(slot int) []config.Port {
 }
 
 func (c *Client) validVirtualWANSlot(slot int) bool {
-	if slot < 1 || slot > 7 || slot == c.virtualWANLAN.Slot || c.reserveUplink && slot == gatewayUplinkSlot {
+	if slot < 1 || slot > gatewayProfile.PortCount || slot == c.virtualWANLAN.Slot || c.reserveUplink && slot == gatewayProfile.LogicalUplink {
 		return false
 	}
 	for _, port := range c.ports {

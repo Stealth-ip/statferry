@@ -21,6 +21,10 @@ func runDoctor(ctx context.Context, path string, stdout io.Writer) int {
 		return 1
 	}
 	fmt.Fprintln(stdout, "PASS Configuration and local file/access checks (no state write probe)")
+	if settings.Projection != nil && settings.Projection.OfflineOnly() {
+		fmt.Fprintln(stdout, "FAIL Live Proxmox diagnostics are not available; use -check for offline validation.")
+		return 1
+	}
 	failed := false
 	collector, err := openRouterOS(settings.RouterOS, settings.Polling, nil, nil)
 	if err != nil {

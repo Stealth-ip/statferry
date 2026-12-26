@@ -1,9 +1,9 @@
 # ADR 0022 — Compiled-in source adapters and UniFi model profiles
 
 **Status** — Accepted design, staged implementation. Legacy compatibility
-coverage and the built-in registry/RouterOS construction boundary are
-implemented. Normalized inventory, new configuration format and model
-profiles are not implemented.
+coverage, the built-in RouterOS registry, built-in model profiles and
+opt-in configuration are implemented. Proxmox inventory and projection
+are still pending. USL48 is available for offline configuration validation only.
 
 ## Context
 

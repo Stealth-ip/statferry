@@ -81,7 +81,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if *check {
 		fmt.Fprintln(stdout, "Configuration and local mounts are valid.")
+		if settings.Projection != nil && settings.Projection.OfflineOnly() {
+			fmt.Fprintln(stdout, "USL48 configuration is offline-only; live Proxmox support is not available.")
+		}
 		return 0
+	}
+	if settings.Projection != nil {
+		if settings.Projection.OfflineOnly() {
+			logger.Error("live Proxmox support is not available; use -check")
+			return 1
+		}
+		if *synthetic || *initCompanion || *compareSNMP || *reportWANMedia {
+			logger.Error("selected option requires unversioned configuration")
+			return 1
+		}
 	}
 	if settings.Mode == config.ModeSwitchOnly {
 		if *synthetic || *initCompanion || *reportWANMedia || *compareSNMP {
@@ -141,7 +154,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		autoMapping = &mapping
 		logger.Info("automatic WAN and LAN mapping resolved")
 	}
-	state, err := identity.Open(settings.UniFi.StateDir, settings.UniFi.InformURL)
+	state, err := openGatewayState(settings)
 	if err != nil {
 		logger.Error("identity state rejected", "reason", err.Error())
 		return 1
@@ -180,6 +193,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	logger.Info("service stopped", "version", version)
 	return 0
+}
+
+func openGatewayState(settings config.Config) (*identity.Store, error) {
+	if p := settings.Projection; p != nil {
+		return identity.OpenProjection(settings.UniFi.StateDir, settings.UniFi.InformURL, p.Model, "", p.Binding)
+	}
+	return identity.Open(settings.UniFi.StateDir, settings.UniFi.InformURL)
 }
 
 // For an existing adopted layout the saved controller slot wins. The
