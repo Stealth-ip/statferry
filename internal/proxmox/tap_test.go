@@ -85,3 +85,80 @@ func TestOptionalTAPParsingRejectsAmbiguousOrMalformedEvidence(t *testing.T) {
 		t.Fatal("valid zero not preserved without process epoch")
 	}
 }
+
+func TestQEMUTAPConfigBracketRejectsMidPollReassignment(t *testing.T) {
+	for _, tc := range []struct {
+		name, before, after string
+		postStatus          int
+		wantNICs            int
+		wantState           RunState
+		wantTAP             bool
+	}{
+		{"same current scope", `{"net0":"virtio=02:00:00:00:00:01,bridge=vmbr0"}`, `{"net0":"virtio=02:00:00:00:00:01,bridge=vmbr0"}`, 200, 1, Running, true},
+		{"old excluded to new included", `{"net0":"virtio=02:00:00:00:00:01,bridge=excluded"}`, `{"net0":"virtio=02:00:00:00:00:02,bridge=vmbr0"}`, 200, 0, Running, false},
+		{"same TAP new MAC", `{"net0":"virtio=02:00:00:00:00:01,bridge=vmbr0"}`, `{"net0":"virtio=02:00:00:00:00:02,bridge=vmbr0"}`, 200, 1, Unknown, false},
+		{"same TAP new bridge", `{"net0":"virtio=02:00:00:00:00:01,bridge=vmbr0"}`, `{"net0":"virtio=02:00:00:00:00:01,bridge=vmbr1"}`, 200, 0, Unknown, false},
+		{"optional recheck denied", `{"net0":"virtio=02:00:00:00:00:01,bridge=vmbr0"}`, "", 403, 1, Running, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			responses := fixtureResponses()
+			responses[nodePath+"/qemu/100/status/current"] = `{"vmid":100,"status":"running","qmpstatus":"running","pid":42,"uptime":10,"nics":{"tap100i0":{"netout":10,"netin":20}}}`
+			var sequence []string
+			s, p := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+				path := r.URL.RequestURI()
+				if r.Method != "GET" || r.Header.Get("Authorization") != authHeader {
+					t.Error("unexpected request")
+				}
+				if path == nodePath+"/qemu/100/config?current=1" {
+					data := tc.before
+					if len(sequence) > 0 {
+						if tc.postStatus != 200 {
+							sequence = append(sequence, "config")
+							w.WriteHeader(tc.postStatus)
+							return
+						}
+						data = tc.after
+					}
+					sequence = append(sequence, "config")
+					fmt.Fprintf(w, `{"data":%s}`, data)
+					return
+				}
+				if path == nodePath+"/qemu/100/status/current" {
+					sequence = append(sequence, "status")
+				}
+				data, ok := responses[path]
+				if !ok {
+					t.Error("unexpected endpoint")
+					w.WriteHeader(500)
+					return
+				}
+				fmt.Fprintf(w, `{"data":%s}`, data)
+			})
+			a, err := New("lab-source", s, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			inv, err := a.Poll(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := inv.Guests[0]
+			if len(g.NICs) != tc.wantNICs || g.State != tc.wantState {
+				t.Fatal("mid-poll reassignment not withheld or base inventory invalidated")
+			}
+			expectedSequence := "config,status,config"
+			if tc.name == "old excluded to new included" {
+				expectedSequence = "config,status"
+			}
+			if strings.Join(sequence, ",") != expectedSequence {
+				t.Fatal("status not bracketed by required and optional config checks")
+			}
+			for _, n := range g.NICs {
+				if (n.TAP != nil) != tc.wantTAP {
+					t.Fatal("unconfirmed counter attribution")
+				}
+			}
+		})
+	}
+}

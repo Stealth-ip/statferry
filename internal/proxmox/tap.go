@@ -2,8 +2,10 @@ package proxmox
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -84,6 +86,51 @@ func attachTAPSamples(raw json.RawMessage, nics []NIC, vmid int, startedAt, obse
 			RXBytes: rx, TXBytes: tx,
 			RequestStartedAt: startedAt, ObservedAt: observedAt,
 			PID: pid, UptimeSeconds: uptime, HasUptime: validUptime && uptime <= (1<<53)-1,
+		}
+	}
+}
+
+// A successful recheck of the same current config bounds the optional TAP
+// observation by two matching configurations. It is not an atomic read:
+// a denied/unavailable recheck drops optional counters, and a confirmed
+// config change makes the guest uncertain until another complete poll.
+type tapRevalidation struct {
+	guestIndex int
+	path       string
+}
+
+func sameConfiguredNICs(a, b []NIC) bool {
+	return slices.EqualFunc(a, b, func(x, y NIC) bool {
+		return x.Key == y.Key && x.ConfigFingerprint == y.ConfigFingerprint
+	})
+}
+func withdrawUncertainGuest(g *Guest, current []NIC) {
+	g.State = Unknown
+	g.NICs = current
+	for i := range g.NICs {
+		g.NICs[i].TAP = nil
+		g.NICs[i].lxcRuntime = nil
+	}
+}
+func (a *Adapter) revalidateTAPConfigs(ctx context.Context, guests []Guest, plans []tapRevalidation) {
+	for _, plan := range plans {
+		g := &guests[plan.guestIndex]
+		var raw json.RawMessage
+		if ctx.Err() != nil || a.get(ctx, plan.path+"/config", true, &raw) != nil {
+			for i := range g.NICs {
+				g.NICs[i].TAP = nil
+			}
+			continue
+		}
+		current, template, locked, err := parseConfig(raw, a.sourceID, QEMU, g.VMID, a.settings.Bridges)
+		if err != nil {
+			for i := range g.NICs {
+				g.NICs[i].TAP = nil
+			}
+			continue
+		}
+		if template || locked || !sameConfiguredNICs(g.NICs, current) {
+			withdrawUncertainGuest(g, current)
 		}
 	}
 }

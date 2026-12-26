@@ -62,6 +62,13 @@ connectivity. Only identity/adoption state persists; guest positions
 are never written or restored. See [ADR 0023](adr/0023-stateless-proxmox-logical-inventory.md). The existing inform session is reused; the optional configured
 parent hint is not a measured or reciprocal link.
 See [Proxmox preflight](PROXMOX.md) for the bounded API and ACL scope.
+Version 3 supervises up to eight PVE instances with independent pollers,
+v2 identity stores and inform clients. A process-local coordinator
+commits validated inventory facts and reserves exact outgoing logical
+claims under one mutex; no network I/O occurs under that lock. Duplicate
+MAC/VMID evidence and unacknowledged migration handoffs suppress both
+logical rows and traffic while healthy siblings continue. No persisted
+guest state or slot allocations. See [ADR 0024](adr/0024-coordinate-proxmox-instances.md).
 
 Unversioned configurations keep their v1 adoption state. The [opt-in
 v2 configuration](CONFIGURATION.md#opt-in-model-profiles) requires a

@@ -255,6 +255,27 @@ func parseLXCRows(raw json.RawMessage) []lxcRuntimeRow {
 	return rows
 }
 
+func lxcRuntimeMACContradiction(raw json.RawMessage, claims []lxcClaim) bool {
+	rows := parseLXCRows(raw)
+	for _, claim := range claims {
+		count := 0
+		different := false
+		for _, row := range rows {
+			if row.name != claim.name {
+				continue
+			}
+			count++
+			if row.valid && row.mac != "" && row.mac != claim.mac {
+				different = true
+			}
+		}
+		if count == 1 && different {
+			return true
+		}
+	}
+	return false
+}
+
 func matchLXCRuntime(raw json.RawMessage, claims []lxcClaim, startedAt, observedAt time.Time) map[int]*LXCRuntimeSample {
 	rows := parseLXCRows(raw)
 	if rows == nil {
@@ -383,7 +404,11 @@ func (a *Adapter) readLXCRuntime(ctx context.Context, g *Guest, plan lxcRuntimeP
 		return
 	}
 	current, template, locked, err := parseConfig(configRaw, a.sourceID, LXC, g.VMID, a.settings.Bridges)
-	if err != nil || template || locked {
+	if err != nil {
+		return
+	}
+	if template || locked || !sameConfiguredNICs(g.NICs, current) {
+		withdrawUncertainGuest(g, current)
 		return
 	}
 	verified := eligibleLXCClaims(configRaw, current)
@@ -391,15 +416,30 @@ func (a *Adapter) readLXCRuntime(ctx context.Context, g *Guest, plan lxcRuntimeP
 		return
 	}
 	var status guestStatus
-	if json.Unmarshal(statusRaw, &status) != nil || status.VMID != g.VMID || status.Status != "running" || status.Lock != "" || bool(status.Template) {
+	if json.Unmarshal(statusRaw, &status) != nil {
+		return
+	}
+	if status.VMID != g.VMID || status.Status != "running" || status.Lock != "" || bool(status.Template) {
+		withdrawUncertainGuest(g, g.NICs)
 		return
 	}
 	postPID, validPID := lxcStatusPID(statusRaw)
-	if !validPID || plan.initialPID != postPID || optional.Err() != nil {
+	if !validPID || optional.Err() != nil {
+		return
+	}
+	if plan.initialPID != postPID {
+		withdrawUncertainGuest(g, g.NICs)
 		return
 	}
 	// Confirm the same allowed NIC, name, MAC, and full config fingerprint.
 	claims = slices.DeleteFunc(claims, func(c lxcClaim) bool { return !slices.Contains(verified, c) })
+	// A recognized, unique live interface with a different valid MAC
+	// contradicts its configured logical identity. Malformed or absent
+	// namespace evidence is only unavailable, not a positive contradiction.
+	if lxcRuntimeMACContradiction(raw, claims) {
+		withdrawUncertainGuest(g, g.NICs)
+		return
+	}
 	matches := matchLXCRuntime(raw, claims, plan.startedAt, observed)
 	for i := range g.NICs {
 		g.NICs[i].lxcRuntime = matches[g.NICs[i].Key.Index]

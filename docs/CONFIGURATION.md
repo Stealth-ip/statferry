@@ -84,6 +84,17 @@ existing v2 binding but do not create an identity. To roll back to an
 unversioned deployment, use its original YAML and original v1 volume.
 Do not copy an enrolled MAC to another active projection.
 
+### Multiple Proxmox instances
+
+Version 3 is opt-in and PVE-only. Nest one to eight complete version 2
+Proxmox instances under `instances`, using distinct IDs/state directories
+and API origin/node pairs. See [the complete example and constraints](PROXMOX.md#multiple-nodes-in-one-process-version-3).
+Local validation detects known cross-instance collisions before write
+probes, and each source/inform session runs independently. Existing
+unversioned and version 2 configurations retain their behavior. The
+version 2 identity binding does not change. Multi-host coordination is
+in memory only and does not introduce new Proxmox permissions.
+
 ## Automatic RB5009 mapping
 
 On an identified RB5009 UG/UPr, a measured configuration can omit the

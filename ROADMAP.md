@@ -63,7 +63,12 @@ stage has a separate review and does not change a production deployment.
    as logical inventory clients, not learned forwarding evidence. Suppress
    stopped/disabled/conflicting clients and withdraw stale observations.
    See [ADR 0023](docs/adr/0023-stateless-proxmox-logical-inventory.md).
-6. **Isolated controller acceptance.** Verify adoption, restart, reordered
+6. **Multi-host coordinator (implemented, synthetic validation).**
+   Opt-in PVE-only version 3, independent per-node sessions, shared
+   current ownership validation and acknowledged migration handoff.
+   Preserve version 2 identity bindings and stateless ordered slots.
+   See [ADR 0024](docs/adr/0024-coordinate-proxmox-instances.md).
+7. **Isolated controller acceptance.** Verify adoption, restart, reordered
    inventory, VLANs, start/stop, migration and outage recovery. Confirm
    both parent and child port numbers and no duplicate clients. Then
    repeat with a scoped real Proxmox API before claiming support.

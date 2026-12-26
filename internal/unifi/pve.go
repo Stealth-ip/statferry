@@ -30,6 +30,21 @@ func NewPVE(state *identity.Store, uplink *config.PVEUplink, snapshot func(time.
 	return client, nil
 }
 
+// NewCoordinatedPVE reserves exact outgoing inventory ownership through
+// prepare and reports an explicit adopted inform acceptance. It is used
+// only by multi-host PVE; legacy and single-host inform behavior is unchanged.
+func NewCoordinatedPVE(state *identity.Store, uplink *config.PVEUplink, discovery func(time.Time) projection.PVESnapshot, prepare func(time.Time) (projection.PVESnapshot, func(bool))) (*Client, error) {
+	if discovery == nil || prepare == nil {
+		return nil, errors.New("missing coordinated USL48 snapshot")
+	}
+	c, err := NewPVE(state, uplink, discovery)
+	if err != nil {
+		return nil, err
+	}
+	c.pvePrepare = prepare
+	return c, nil
+}
+
 func buildPVEPayload(record identity.Record, key string, now time.Time, snapshot projection.PVESnapshot, uplink *config.PVEUplink) ([]byte, error) {
 	model, _ := profile.Lookup(profile.Switch48G2)
 	fields := informIdentity(record, key, now)

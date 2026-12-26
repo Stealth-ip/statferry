@@ -61,19 +61,29 @@ func OpenProjection(dir, informURL, model, explicitMAC string, binding Binding) 
 // CheckProjection reads existing state without locking or creating a
 // record. This cannot prove a later writer will obtain the lock.
 func CheckProjection(dir, informURL, model, explicitMAC string, binding Binding) error {
+	_, err := InspectProjectionMAC(dir, informURL, model, explicitMAC, binding)
+	return err
+}
+
+// InspectProjectionMAC verifies the immutable saved identity without a lock,
+// write, or exposure of adoption credentials. A missing record returns an
+// empty MAC; an invalid/mismatched record remains a hard error.
+func InspectProjectionMAC(dir, informURL, model, explicitMAC string, binding Binding) (string, error) {
 	if err := validateProjectionRequest(model, explicitMAC, binding); err != nil {
-		return err
+		return "", err
 	}
 	record, err := readRecord(filepath.Join(dir, recordName), explicitMAC != "")
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return "", nil
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
-	// Current PVE port positions are computed from each fresh inventory.
-	// Legacy slot artifacts are intentionally not opened or modified.
-	return matchRecord(record, informURL, model, explicitMAC, binding)
+	if err := matchRecord(record, informURL, model, explicitMAC, binding); err != nil {
+		return "", err
+	}
+	// Legacy Proxmox slot artifacts are never opened or modified.
+	return record.MAC, nil
 }
 
 func validateProjectionRequest(model, explicitMAC string, binding Binding) error {

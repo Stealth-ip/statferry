@@ -57,6 +57,112 @@ is not listed, the poll fails closed: it may be hidden by ACLs or
 no longer on the node. Templates are excluded. A successful empty
 list does not prove a node has no guests.
 
+## Multiple nodes in one process (version 3)
+
+Version 3 accepts one to eight complete Proxmox/USL48 instances. A
+single instance is exactly the version 2 source, projection and optional
+polling block, nested under `instances`. Each node needs its own stable
+source ID, projection ID, state directory and switch identity. For a
+cluster, use a common verified API origin so guest VMIDs share a
+namespace. The same scoped token and CA files may be reused if their
+effective permissions cover the intended nodes and guests.
+
+```yaml
+version: 3
+instances:
+  - source:
+      kind: proxmox
+      id: node-a-source
+      proxmox:
+        endpoint: https://pve.example.invalid:8006
+        ca_file: /run/config/pve-ca.pem
+        token_id_file: /run/secrets/pve_token_id
+        token_secret_file: /run/secrets/pve_token_secret
+        node: node-a
+        bridges: [vmbr0]
+    projection:
+      id: node-a-switch
+      profile: USL48
+      inform_url: http://192.0.2.10:8080/inform
+      state_dir: /var/lib/statferry-node-a
+    polling: {interval: 30s, timeout: 15s}
+  - source:
+      kind: proxmox
+      id: node-b-source
+      proxmox:
+        endpoint: https://pve.example.invalid:8006
+        ca_file: /run/config/pve-ca.pem
+        token_id_file: /run/secrets/pve_token_id
+        token_secret_file: /run/secrets/pve_token_secret
+        node: node-b
+        bridges: [vmbr0]
+    projection:
+      id: node-b-switch
+      profile: USL48
+      inform_url: http://192.0.2.10:8080/inform
+      state_dir: /var/lib/statferry-node-b
+    polling: {interval: 30s, timeout: 15s}
+```
+
+Precreate distinct, non-nested state directories with appropriate access.
+The existing version 2 binding is unchanged: to move an already
+adopted instance into version 3, copy its configuration blocks unchanged
+and reuse only its own state directory. Stop the previous process first;
+do not run two processes against the same identity. Explicit bridge
+identities and parent uplinks can be configured as below. Known device
+MAC collisions, duplicate API origin/node pairs, conflicting parent
+ports, and shared or nested state directories are rejected before
+local write probes. The optional `cluster` validation remains optional;
+there is no additional API endpoint or ACL for multi-host coordination.
+
+Omit source `guest_ids` for migration-aware inventory. It enumerates
+only guests visible to the audit token; an explicit `guest_ids` list
+remains a strict stationary scope and is not automatically relocated.
+Independent API origins use separate VMID namespaces. Canonical origin
+comparison recognizes case and default-port equivalence but does not
+guess DNS aliases; configure the same origin consistently for cluster nodes.
+
+Initial source polls complete as a bounded cohort, then independent
+source-poll and controller-inform workers maintain each switch. An
+unavailable node does not stop healthy siblings. An explicitly declared
+bridge identity is not activated until its own complete conflict-free
+inventory is freshly read. An initial observation which expires while
+waiting for a slower sibling is discarded and retried. A later confirmed collision with its bridge identity
+stops that instance rather than impersonating a conflicting device.
+The healthy instances continue.
+
+Each node still assigns slots 1–47 in current numeric order and retains
+only identity state. Current duplicate configured MACs anywhere in the
+visible selected inventory, including stopped and overflow NICs, are
+suppressed across all instances. If a guest VMID is visible on multiple
+nodes of the same API origin, its logical rows and port traffic are
+suppressed until the overlap clears. Projected identities and configured
+parent MACs are also reserved. Scope failures or expired evidence
+withdraw that node's logical rows and counters independently.
+
+For a migration the new owner does not advertise the guest/MAC while
+another instance might still have an accepted claim. An adopted inform
+reserves its exact outgoing claims before network transmission. Only an
+accepted omission from the old owner releases them: a verified nonempty
+200 inform reply accepted by the session handler. A 204, 404, empty 200,
+failed response validation, cancellation or network
+error does not release that reservation. Unrelated guests keep updating.
+Reservations are process-local and bounded; if a node accumulates too
+many unresolved claims, it withdraws its inventory until an accepted
+response reconciles the set. Cross-host rate baselines are cleared on
+ambiguity or handoff. No slot positions, ownership claims or guest data
+are persisted.
+
+This is a conservative **wire-level** ownership guarantee during one
+process lifetime, not a controller database transaction. UniFi may
+retain historic client records after an omission, and the application
+cannot prove that they are removed from browser views. After a service
+restart the initial cohort re-establishes current evidence, but prior
+controller caches are outside the process-local handoff guarantee.
+There is no SSH, guest agent, host reader, database, or controller-side
+client deletion. Synthetic two-node validation does not establish
+real multi-node PVE or native UniFi UI acceptance; use a dedicated lab.
+
 ## Audit-only permissions
 
 Use a separate non-root account with a privilege-separated API token.
@@ -115,7 +221,10 @@ source namespace, guest kind, VMID and net index. Current config includes
 only allowed-bridge NICs, their configured MAC, VLAN/trunk values and
 explicit administrative link-down flag. It is not evidence of a live
 physical link, client IP, or traffic. Optional QEMU TAP counters are
-read from the already requested current status, not from config. Missing
+read from the already requested current status, not from config. A valid
+TAP sample is bracketed by current NIC config reads within the same
+poll; missing optional revalidation drops the sample, and a confirmed
+configuration change marks the guest uncertain until the next complete poll. Missing
 or conflicting guest status
 remains uncertain; QEMU running requires matching list/current status
 and QMP running, not only a running process. Stopped guests keep their
@@ -204,8 +313,11 @@ Optional requests share the existing whole-poll deadline and are
 limited to five seconds per CT, including revalidation. Raw responses
 retain the existing 1 MiB bound; at most 256 interface rows and 128
 addresses per row are accepted. Missing, inaccessible, malformed,
-stale, changed or stopped/migrated observations do not erase known
-configuration or revive previously collected addresses. The read
+stale, changed or stopped/migrated observations do not revive previously collected addresses. An explicit
+lifecycle, configuration or runtime MAC contradiction marks the guest
+uncertain and withdraws logical clients/counters until a new complete
+poll; unavailable optional observations alone do not invalidate otherwise
+valid required inventory. The read
 uses no container shell, guest login or new API permission.
 
 `-doctor` reports only eligible NICs, fresh matched interfaces and

@@ -118,6 +118,9 @@ func TestLXCRuntimeOptionalScopedPoll(t *testing.T) {
 		{"migration lock", true, "running", lxcConfig, 200, lxcModern, `{"vmid":101,"status":"running","pid":42,"lock":"migrate"}`, "", 1, 0},
 		{"restart", true, "running", lxcConfig, 200, lxcModern, `{"vmid":101,"status":"running","pid":43}`, "", 1, 0},
 		{"changed config", true, "running", lxcConfig, 200, lxcModern, "", strings.Replace(lxcConfig, "ip=192.0.2.2", "ip=192.0.2.3", 1), 1, 0},
+		{"changed configured MAC", true, "running", lxcConfig, 200, lxcModern, "", strings.Replace(lxcConfig, "00:04", "00:09", 1), 1, 0},
+		{"runtime MAC contradiction", true, "running", lxcConfig, 200, strings.ReplaceAll(lxcLegacy, "00:04", "00:09"), "", "", 1, 0},
+		{"changed configured bridge", true, "running", lxcConfig, 200, lxcModern, "", strings.Replace(lxcConfig, "vmbr0", "excluded", 1), 1, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			responses := fixtureResponses()
@@ -172,6 +175,23 @@ func TestLXCRuntimeOptionalScopedPoll(t *testing.T) {
 			inv, err := a.Poll(t.Context())
 			if err != nil || len(inv.Guests) != 3 || int(interfaces.Load()) != tc.expectedReads {
 				t.Fatalf("required poll/optional scope: %v", err)
+			}
+			var observedState RunState
+			for _, guest := range inv.Guests {
+				if guest.VMID == 101 {
+					observedState = guest.State
+				}
+			}
+			expectedState := Running
+			if tc.state == "stopped" {
+				expectedState = Stopped
+			}
+			switch tc.name {
+			case "migration/stop", "migration lock", "restart", "changed config", "changed configured MAC", "runtime MAC contradiction", "changed configured bridge":
+				expectedState = Unknown
+			}
+			if observedState != expectedState {
+				t.Fatal("confirmed contradiction retained old running state or optional unavailable read invalidated inventory")
 			}
 			matched, addresses := inv.LXCRuntimeCounts(time.Now(), p.Timeout)
 			if matched != tc.expectedMatches || addresses != 2*tc.expectedMatches {
