@@ -53,11 +53,24 @@ an exact digest to a version tag or advertising release compatibility.
 The [release notes](RELEASE_NOTES.md) identify the published candidates;
 a SHA image on main is not a stable release or approval to deploy.
 
-For an explicitly approved release candidate, promote the already verified
-SHA image's exact OCI index to the unused prerelease version tag (for example
-`v0.2.0-rc.1`) without rebuilding. Verify both platform manifest digests,
-anonymous pull and embedded `-version`, and record the exact source and
-immutable index in the GitHub prerelease record. A release candidate does
+For an explicitly approved release candidate, manually run **Promote
+verified RC image** on protected `main`. Supply the unused `vX.Y.Z-rc.N`
+version (for example `v0.2.0-rc.1`), the full 40-character source commit,
+and the exact verified `sha256:` OCI index digest recorded by the successful
+SHA-image publication job. The source commit must be an ancestor of the
+current main checkout; also supply the exact successful main-push CI run
+ID. The workflow independently checks the source run's identity, successful
+standard/race/build/verify/publish jobs and the index digest recorded in the
+successful publish job's Buildx log. It does not display raw logs. The
+existing SHA tag and immutable index bytes must match that digest. The workflow checks both Linux platform manifests, provenance
+attachments, anonymous pulls, revision labels and the embedded amd64
+`-version`, then copies the exact index bytes, without rebuilding. A different
+existing RC digest is rejected; a matching alias is idempotent. All RC
+promotions are serialized and the target is rechecked immediately before a
+conditional PUT. Do not run direct registry tag writers concurrently: not
+all registries guarantee compare-and-set semantics for conditional tag
+writes. Verify the resulting version alias/index and record the exact source
+and immutable index in the GitHub prerelease record (separate action). A release candidate does
 not replace stable `v0.1.0` or `latest`, does not change the stable Compose
 example, and does not authorize a deployment. Keep RC image and deployment
 pins explicit and separate from stable references.
