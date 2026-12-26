@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"sync"
 
@@ -8,6 +9,8 @@ import (
 	"statferry/internal/identity"
 	"statferry/internal/projection"
 )
+
+var errCompactDeviceAdmission = errors.New("compact device identity temporarily unavailable")
 
 // compactIdentityRoot is shared by all compiled-in compact sources. Only
 // local state/identity work occurs under mu; API and inform I/O stays outside.
@@ -86,7 +89,12 @@ func (r *compactIdentityRoot) open(settings config.Config, extras []config.Confi
 	p := settings.Projection
 	state, err := identity.OpenProjection(settings.UniFi.StateDir, settings.UniFi.InformURL, p.Model, p.Binding.BridgeMAC, p.Binding)
 	if err != nil {
-		return nil, config.PVEInstanceMetadata{}, err
+		// A binding/record mismatch is structural even after the root preflight;
+		// a per-device lock or local persistence/access failure is isolated.
+		if errors.Is(err, identity.ErrInvalid) || errors.Is(err, identity.ErrBound) || errors.Is(err, identity.ErrProjectionBound) {
+			return nil, config.PVEInstanceMetadata{}, err
+		}
+		return nil, config.PVEInstanceMetadata{}, errors.Join(errCompactDeviceAdmission, err)
 	}
 	metadata, err := r.preflightLocked(all)
 	if err != nil {
@@ -98,7 +106,7 @@ func (r *compactIdentityRoot) open(settings config.Config, extras []config.Confi
 	if !p.IsProxmox() {
 		if err = r.coord.ReserveDeviceMAC(state.Current().MAC); err != nil {
 			state.Close()
-			return nil, config.PVEInstanceMetadata{}, err
+			return nil, config.PVEInstanceMetadata{}, errors.Join(errCompactDeviceAdmission, err)
 		}
 	}
 	if !fresh() {

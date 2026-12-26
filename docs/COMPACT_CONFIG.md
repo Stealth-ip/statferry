@@ -200,7 +200,13 @@ migration and is rejected for an existing saved binding. A single
 state-root lock protects local activation across source kinds; existing
 saved/declared identities and configured parent hints are reserved
 globally. A primary whose MAC conflicts with an existing or potentially
-outstanding PVE logical client is not informed.
+outstanding PVE logical client remains inactive and retries independently
+until the conflict and any unresolved ownership claim clear. A per-device
+lock is also retryable; global root or saved binding integrity failures
+remain fatal. A later PVE observation that conflicts with a reserved
+running primary is withheld as a logical client. This guards current and
+potentially sent wire ownership, not unknown physical MACs, controller
+cache or unobserved PVE guests before discovery.
 
 Source acquisition and inform run independently. An ordinary failed
 RouterOS mapping retries at the configured interval without blocking

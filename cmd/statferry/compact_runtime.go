@@ -31,7 +31,7 @@ func runCompactRouterOSWorker(ctx context.Context, settings config.Config, root 
 				now := time.Now()
 				return ctx.Err() == nil && !mappedAt.IsZero() && !now.Before(mappedAt) && now.Sub(mappedAt) <= settings.Polling.Interval+settings.Polling.Timeout
 			})
-			if !errors.Is(err, projection.ErrInventory) {
+			if !errors.Is(err, projection.ErrInventory) && !errors.Is(err, errCompactDeviceAdmission) {
 				identityErr = err
 			}
 			return state, err

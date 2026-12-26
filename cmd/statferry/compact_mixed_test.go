@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,7 +21,10 @@ import (
 
 	wire "github.com/jamesbraid/unifi-emu/inform"
 	"statferry/internal/config"
+	"statferry/internal/identity"
 	"statferry/internal/profile"
+	"statferry/internal/projection"
+	"statferry/internal/proxmox"
 )
 
 func TestCompactMixedSourceRuntimeNoImplicitClientsAndIsolation(t *testing.T) {
@@ -250,5 +255,154 @@ sources:
 	}
 	if strings.Contains(logs.String(), privateMarker) {
 		t.Fatal("credential leaked")
+	}
+}
+
+func TestCompactRouterAdmissionPendingPVEClaimRetriesWithoutStoppingSibling(t *testing.T) {
+	const mac = "02:00:00:00:73:01"
+	const key = "0123456789abcdef0123456789abcdef"
+	var missing atomic.Bool
+	// Existing RB5009 mapping fixture; no controller traffic until admission.
+	endpoint, caBytes := mappingRouterFixture(t, &missing, true, "", false, "")
+	var posts atomic.Int32
+	controller := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		packet, err := wire.Decode(data, key)
+		if err != nil {
+			t.Error("router re-adopted or invalid frame")
+			return
+		}
+		var msg map[string]any
+		if json.Unmarshal(packet.Payload, &msg) != nil || msg["model"] != profile.Flex25G8PoE || msg["mac"] != mac {
+			t.Error("unexpected router identity")
+		}
+		posts.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer controller.Close()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ca := writeFixture(t, dir, "ca", caBytes)
+	secret := writeFixture(t, dir, "secret", []byte(privateMarker))
+	body := fmt.Sprintf(`version: 3
+state_root: %s
+polling: {interval: 1s, timeout: 500ms}
+controller: {inform_url: %s/inform}
+sources:
+  router:
+    kind: routeros
+    endpoint: %s
+    ca_file: %s
+    auth: {id: %q, secret_file: %s}
+    mode: switch
+`, filepath.Join(dir, "state"), controller.URL, endpoint, ca, privateMarker, secret)
+	path := writeFixture(t, dir, "compact.yaml", []byte(body))
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance, err := cfg.Compact.RouterOSInstance("router")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cfg.Compact.PrepareStateDirectory(instance.UniFi.StateDir); err != nil {
+		t.Fatal(err)
+	}
+	state, err := identity.OpenProjection(instance.UniFi.StateDir, instance.UniFi.InformURL, instance.Projection.Model, mac, instance.Projection.Binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = state.SaveSession(identity.Session{Adopted: true, Key: key, Mode: identity.CBC}); err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+	// Simulate a guest claim already sent before the new primary MAC was
+	// discovered/generated. The healthy sibling's unrelated client remains.
+	coord := projection.NewDynamicPVEMulti()
+	pveBinding := identity.Binding{SourceKind: "proxmox", SourceID: "pve-a", ProjectionID: "pve-switch", Node: "node-a", SourceEndpoint: "https://pve.example.invalid:8006/api2/json"}
+	pveMAC := "02:00:00:00:73:02"
+	scope := projection.PVEMultiScope{Binding: pveBinding, Origin: "https://pve.example.invalid:8006", KnownMAC: pveMAC, MaxAge: 10 * time.Second}
+	idx, err := coord.AddScope(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = coord.Register(idx, identity.Record{Model: profile.Switch48G2, MAC: pveMAC, Binding: pveBinding}); err != nil {
+		t.Fatal(err)
+	}
+	makeGuest := func(id int, mac string) proxmox.Guest {
+		return proxmox.Guest{Kind: proxmox.QEMU, VMID: id, State: proxmox.Running, NICs: []proxmox.NIC{{Key: proxmox.NICKey{SourceID: pveBinding.SourceID, Kind: proxmox.QEMU, VMID: id, Index: 0}, MAC: mac, Bridge: "vmbr0"}}}
+	}
+	observe := func(guests ...proxmox.Guest) {
+		t.Helper()
+		now := time.Now()
+		if _, err = coord.Observe(idx, proxmox.Inventory{SourceID: pveBinding.SourceID, Node: pveBinding.Node, ObservedAt: now, Guests: guests}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sibling := makeGuest(200, "02:00:00:00:73:03")
+	observe(makeGuest(100, mac), sibling)
+	snap, finish, _ := coord.Prepare(idx, time.Now())
+	if len(snap.Slots) != 2 || snap.Slots[0].LogicalClient == nil || snap.Slots[1].LogicalClient == nil {
+		t.Fatal("test did not create pending claim")
+	}
+	finish(false)
+	observe(sibling)
+	root := &compactIdentityRoot{config: cfg.Compact, coord: coord}
+	defer root.close()
+	if duplicate, _, err := root.open(instance, nil, func() bool { return true }); !errors.Is(err, errCompactDeviceAdmission) || !errors.Is(err, identity.ErrInUse) {
+		if duplicate != nil {
+			duplicate.Close()
+		}
+		t.Fatalf("per-device lock not isolated: %v", err)
+	}
+	state.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- runCompactRouterOSWorker(ctx, instance, root, slog.New(slog.NewTextHandler(io.Discard, nil)), "fixture")
+	}()
+	// Allow at least one failed admission and retry. Healthy PVE continues
+	// preparing independent logical rows; an unknown ACK retains old MAC.
+	time.Sleep(1300 * time.Millisecond)
+	select {
+	case e := <-done:
+		t.Fatalf("local admission stopped worker: %v", e)
+	default:
+	}
+	if posts.Load() != 0 {
+		t.Fatal("router informed before exact withdrawal ACK")
+	}
+	snap, ack, _ := coord.Prepare(idx, time.Now())
+	if len(snap.Slots) != 1 || snap.Slots[0].LogicalClient == nil {
+		t.Fatal("healthy sibling suppressed by pending router admission")
+	}
+	ack(false)
+	time.Sleep(1200 * time.Millisecond)
+	if posts.Load() != 0 {
+		t.Fatal("failed omission released old claim")
+	}
+	snap, ack, _ = coord.Prepare(idx, time.Now())
+	if len(snap.Slots) != 1 || snap.Slots[0].LogicalClient == nil {
+		t.Fatal("healthy sibling lost")
+	}
+	ack(true)
+	deadline := time.Now().Add(3 * time.Second)
+	for posts.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if posts.Load() != 1 {
+		t.Fatal("router did not resume with saved identity after accepted omission")
+	}
+	cancel()
+	if err = <-done; err != nil {
+		t.Fatal(err)
 	}
 }
