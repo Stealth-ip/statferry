@@ -1,0 +1,346 @@
+package config
+
+import (
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"statferry/internal/identity"
+)
+
+var ErrCompactState = errors.New("compact state root or projection path is unsafe, unavailable or contains conflicting saved identity; use a dedicated state root")
+
+const maxCompactSavedNodes = 512
+
+type CompactStateMetadata struct {
+	dirMAC      map[string]string
+	macDir      map[string]string
+	directories []os.FileInfo
+	aliases     map[string]string
+}
+
+// Walk every existing ancestor with Lstat; no symlink resolution, path
+// substitution or non-directory mount is accepted. Existing managed directories
+// must be process-owned, not group/world writable, and accessible.
+func inspectCompactPath(path string, managed bool) error {
+	if !compactPath(path) {
+		return ErrCompactState
+	}
+	rootInfo, rootErr := os.Stat("/")
+	if rootErr != nil {
+		return ErrCompactState
+	}
+	rootStat, ok := rootInfo.Sys().(*syscall.Stat_t)
+	if !ok {
+		return ErrCompactState
+	}
+	rootUID := rootStat.Uid // root may be remapped in a user namespace
+	paths := []string{}
+	for p := path; p != "/"; p = filepath.Dir(p) {
+		paths = append(paths, p)
+	}
+	for i := len(paths) - 1; i >= 0; i-- {
+		p := paths[i]
+		info, err := os.Lstat(p)
+		if errors.Is(err, os.ErrNotExist) {
+			if syscall.Access(filepath.Dir(p), 3) != nil {
+				return ErrCompactState
+			}
+			return nil
+		}
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return ErrCompactState
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || stat.Uid != rootUID && stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o022 != 0 && !(stat.Uid == rootUID && info.Mode()&os.ModeSticky != 0) {
+			return ErrCompactState
+		}
+		if i == 0 && managed && !accessibleStateDirectory(p) {
+			return ErrCompactState
+		}
+	}
+	return nil
+}
+
+func readBoundedDir(path string, n int) ([]os.DirEntry, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	rows, err := f.ReadDir(n + 1)
+	if len(rows) > n {
+		return nil, ErrCompactState
+	}
+	// File.ReadDir(n) returns EOF only for empty/end-of-dir.
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, ErrCompactState
+	}
+	return rows, nil
+}
+
+func (m *CompactStateMetadata) addDirectory(path string) error {
+	if err := inspectCompactPath(path, true); err != nil {
+		return err
+	}
+	st, err := os.Lstat(path)
+	if err != nil {
+		return ErrCompactState
+	}
+	for _, old := range m.directories {
+		if os.SameFile(old, st) {
+			return ErrCompactState
+		}
+	}
+	m.directories = append(m.directories, st)
+	return nil
+}
+
+// CompactStatePreflight scans only the dedicated bounded state hierarchy.
+// Existing legacy identity files, aliases and collisions are rejected, not
+// overwritten. Missing directories are permitted without a write probe.
+func (c CompactConfig) CompactStatePreflight() (CompactStateMetadata, error) {
+	m := CompactStateMetadata{dirMAC: map[string]string{}, macDir: map[string]string{}, aliases: map[string]string{}}
+	root := string(c.StateRoot)
+	if err := inspectCompactPath(root, true); err != nil {
+		return m, err
+	}
+	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
+		return m, nil
+	} else if err != nil {
+		return m, ErrCompactState
+	}
+	if err := m.addDirectory(root); err != nil {
+		return m, err
+	}
+	entries, err := readBoundedDir(root, 2)
+	if err != nil {
+		return m, ErrCompactState
+	}
+	for _, e := range entries {
+		if e.Name() == ".compact.lock" {
+			info, err := e.Info()
+			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+				return m, ErrCompactState
+			}
+			continue
+		}
+		if e.Name() != "sources" || !e.IsDir() {
+			return m, ErrCompactState
+		}
+	}
+	sources := filepath.Join(root, "sources")
+	if _, err := os.Lstat(sources); errors.Is(err, os.ErrNotExist) {
+		return m, nil
+	} else if err != nil {
+		return m, ErrCompactState
+	}
+	if err := m.addDirectory(sources); err != nil {
+		return m, err
+	}
+	sourceDirs, err := readBoundedDir(sources, 64)
+	if err != nil {
+		return m, ErrCompactState
+	}
+	count := 0
+	for _, s := range sourceDirs {
+		if !compactID(s.Name()) || !s.IsDir() {
+			return m, ErrCompactState
+		}
+		sourceDir := filepath.Join(sources, s.Name())
+		if err := m.addDirectory(sourceDir); err != nil {
+			return m, err
+		}
+		rows, err := readBoundedDir(sourceDir, 1)
+		if err != nil {
+			return m, ErrCompactState
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		if rows[0].Name() != "nodes" || !rows[0].IsDir() {
+			return m, ErrCompactState
+		}
+		nodes := filepath.Join(sourceDir, "nodes")
+		if err := m.addDirectory(nodes); err != nil {
+			return m, err
+		}
+		dirs, err := readBoundedDir(nodes, maxCompactSavedNodes-count)
+		if err != nil {
+			return m, ErrCompactState
+		}
+		for _, d := range dirs {
+			count++
+			dir := filepath.Join(nodes, d.Name())
+			if !d.IsDir() || !strings.HasPrefix(d.Name(), "pve-") || len(d.Name()) != 36 {
+				return m, ErrCompactState
+			}
+			if err := m.addDirectory(dir); err != nil {
+				return m, err
+			}
+			b, mac, err := identity.ProjectionIdentityMetadata(dir)
+			if errors.Is(err, os.ErrNotExist) {
+				// A crash before the first atomic record may leave a directory or lock.
+				rows, e := readBoundedDir(dir, 1)
+				if e != nil || len(rows) > 0 && rows[0].Name() != ".identity.lock" {
+					return m, ErrCompactState
+				}
+				continue
+			}
+			if err != nil || !ValidPVENode(b.Node) || b.SourceID != compactDerivedID("pve", s.Name(), b.Node) ||
+				b.ProjectionID != compactDerivedID("switch", s.Name(), b.Node) || d.Name() != b.SourceID || m.macDir[mac] != "" {
+				return m, ErrCompactState
+			}
+			alias := s.Name() + "\x00" + strings.ToLower(b.Node)
+			if m.aliases[alias] != "" && m.aliases[alias] != dir {
+				return m, ErrCompactState
+			}
+			m.aliases[alias] = dir
+			m.dirMAC[dir] = mac
+			m.macDir[mac] = dir
+		}
+	}
+	return m, nil
+}
+
+func (m CompactStateMetadata) ReservedMACs() []string {
+	out := make([]string, 0, len(m.macDir))
+	for mac := range m.macDir {
+		out = append(out, mac)
+	}
+	return out
+}
+
+// InspectInstance checks immutable identity for each selected node, including
+// explicit bridge/parent conflicts against dormant known identities.
+func (m *CompactStateMetadata) InspectInstance(s Config) (PVEInstanceMetadata, error) {
+	if err := inspectCompactPath(s.UniFi.StateDir, true); err != nil {
+		return PVEInstanceMetadata{}, err
+	}
+	p := s.Projection
+	sourceID := filepath.Base(filepath.Dir(filepath.Dir(s.UniFi.StateDir)))
+	alias := sourceID + "\x00" + strings.ToLower(p.Binding.Node)
+	if old := m.aliases[alias]; old != "" && old != s.UniFi.StateDir {
+		return PVEInstanceMetadata{}, ErrCompactState
+	}
+	m.aliases[alias] = s.UniFi.StateDir
+	mac, err := identity.InspectProjectionMAC(s.UniFi.StateDir, s.UniFi.InformURL, p.Model, p.Binding.BridgeMAC, p.Binding)
+	if err != nil {
+		return PVEInstanceMetadata{}, err
+	}
+	if mac == "" {
+		mac = p.Binding.BridgeMAC
+	}
+	if existing := m.macDir[mac]; mac != "" && existing != "" && existing != s.UniFi.StateDir {
+		return PVEInstanceMetadata{}, ErrCompactState
+	}
+	if mac != "" {
+		m.macDir[mac] = s.UniFi.StateDir
+		m.dirMAC[s.UniFi.StateDir] = mac
+	}
+	origin, err := s.Proxmox.CanonicalOrigin()
+	if err != nil {
+		return PVEInstanceMetadata{}, err
+	}
+	meta := PVEInstanceMetadata{Origin: origin, KnownMAC: mac}
+	if p.Uplink != nil {
+		meta.ParentMAC, meta.ParentPort = p.Uplink.ParentMAC, p.Uplink.ParentPort
+	}
+	return meta, nil
+}
+
+func (c CompactConfig) PrepareStateDirectory(dir string) error {
+	root := string(c.StateRoot)
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") || !compactPath(dir) {
+		return ErrCompactState
+	}
+	if err := inspectCompactPath(dir, true); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return ErrCompactState
+	}
+	// Recheck complete hierarchy and every managed component before use.
+	for p := dir; ; p = filepath.Dir(p) {
+		if err := inspectCompactPath(p, true); err != nil {
+			return err
+		}
+		if p == root {
+			break
+		}
+	}
+	return nil
+}
+
+// LockCompactRoot serializes new identity admission across compact processes.
+// No lock or directory is created by check/doctor. Call only after a fresh
+// authorized inventory, before the first state mutation.
+func (c CompactConfig) LockCompactRoot() (*os.File, error) {
+	root := string(c.StateRoot)
+	if err := inspectCompactPath(root, true); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return nil, ErrCompactState
+	}
+	if err := inspectCompactPath(root, true); err != nil {
+		return nil, err
+	}
+	fd, err := syscall.Open(filepath.Join(root, ".compact.lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0o600)
+	if err != nil {
+		return nil, ErrCompactState
+	}
+	f := os.NewFile(uintptr(fd), "compact lock")
+	st, e := f.Stat()
+	if e != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0o077 != 0 || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) || syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		f.Close()
+		return nil, ErrCompactState
+	}
+	return f, nil
+}
+
+// PreflightInstances validates all known/selected bindings as one cohort
+// before runtime may create any new identity.
+func (m *CompactStateMetadata) PreflightInstances(instances []Config) (map[string]PVEInstanceMetadata, error) {
+	out := map[string]PVEInstanceMetadata{}
+	bindings := map[string]identity.Binding{}
+	parentSlots := map[struct {
+		mac  string
+		port int
+	}]bool{}
+	for _, s := range instances {
+		key := s.Projection.Binding.SourceID
+		if prior, ok := bindings[key]; ok {
+			if prior != s.Projection.Binding {
+				return nil, ErrCompactState
+			}
+			continue
+		}
+		bindings[key] = s.Projection.Binding
+		meta, err := m.InspectInstance(s)
+		if err != nil {
+			return nil, err
+		}
+		if meta.ParentMAC != "" {
+			slot := struct {
+				mac  string
+				port int
+			}{meta.ParentMAC, meta.ParentPort}
+			if parentSlots[slot] {
+				return nil, ErrCompactState
+			}
+			parentSlots[slot] = true
+		}
+		out[key] = meta
+	}
+	for _, meta := range out {
+		if meta.ParentMAC != "" && m.macDir[meta.ParentMAC] != "" {
+			return nil, ErrCompactState
+		}
+	}
+	return out, nil
+}

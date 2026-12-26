@@ -46,8 +46,10 @@ const maxPendingPVEClaims = 8192
 // PVEMulti coordinates current ordered projections and conservative
 // process-local handoff ownership. No source or controller I/O under mu.
 type PVEMulti struct {
-	mu    sync.Mutex
-	nodes []pveMultiNode
+	mu       sync.Mutex
+	nodes    []pveMultiNode
+	dynamic  bool
+	reserved map[string]bool
 }
 
 func NewPVEMulti(scopes []PVEMultiScope) (*PVEMulti, error) {
@@ -77,6 +79,47 @@ func NewPVEMulti(scopes []PVEMultiScope) (*PVEMulti, error) {
 	return c, nil
 }
 
+// NewDynamicPVEMulti retains old scope claims in memory across compact node
+// disappearance and reappearance. Active admission is bounded separately by
+// the supervisor. A historical scope is never evicted to free an index.
+func NewDynamicPVEMulti() *PVEMulti {
+	return &PVEMulti{dynamic: true, reserved: map[string]bool{}}
+}
+
+// ReserveKnownMACs protects saved or explicitly configured identities even
+// while their nodes are unavailable. They are not advertised as clients.
+func (c *PVEMulti) ReserveKnownMACs(macs []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, mac := range macs {
+		if c.dynamic && identity.ValidCompanionMAC(mac) {
+			c.reserved[mac] = true
+		}
+	}
+	c.clearConflictingTraffic(time.Now())
+}
+
+func (c *PVEMulti) AddScope(s PVEMultiScope) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.dynamic || len(c.nodes) >= 64 {
+		return -1, ErrMultiScope
+	}
+	if _, err := NewPVEMulti([]PVEMultiScope{s}); err != nil {
+		return -1, err
+	}
+	for _, n := range c.nodes {
+		o := n.scope
+		if s.Binding.SourceID == o.Binding.SourceID || s.Binding.ProjectionID == o.Binding.ProjectionID ||
+			s.Origin == o.Origin && s.Binding.Node == o.Binding.Node || s.KnownMAC != "" && (s.KnownMAC == o.KnownMAC || s.KnownMAC == o.ParentMAC) ||
+			s.ParentMAC != "" && s.ParentMAC == o.KnownMAC {
+			return -1, ErrMultiScope
+		}
+	}
+	c.nodes = append(c.nodes, pveMultiNode{scope: s})
+	return len(c.nodes) - 1, nil
+}
+
 // Register establishes one identity-backed in-memory layout only after
 // the caller has satisfied that instance's source/adoption preflight.
 func (c *PVEMulti) Register(index int, record identity.Record) error {
@@ -86,8 +129,14 @@ func (c *PVEMulti) Register(index int, record identity.Record) error {
 		return ErrMultiScope
 	}
 	n := &c.nodes[index]
-	if n.layout != nil || record.Binding != n.scope.Binding || !identity.ValidCompanionMAC(record.MAC) ||
+	if record.Binding != n.scope.Binding || !identity.ValidCompanionMAC(record.MAC) ||
 		n.scope.KnownMAC != "" && record.MAC != n.scope.KnownMAC {
+		return ErrMultiScope
+	}
+	if n.layout != nil {
+		if c.dynamic && n.scope.KnownMAC == record.MAC {
+			return nil
+		}
 		return ErrMultiScope
 	}
 	for i, o := range c.nodes {
@@ -173,6 +222,9 @@ func (c *PVEMulti) freshSnapshots(now time.Time) []PVESnapshot {
 }
 func (c *PVEMulti) reservedMACs() map[string]bool {
 	out := map[string]bool{}
+	for mac := range c.reserved {
+		out[mac] = true
+	}
 	for _, n := range c.nodes {
 		if n.scope.KnownMAC != "" {
 			out[n.scope.KnownMAC] = true

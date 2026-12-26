@@ -1,6 +1,7 @@
 package unifi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"time"
@@ -121,4 +122,16 @@ func buildPVEPayload(record identity.Record, key string, now time.Time, snapshot
 		populateLogicalPeer(fields, uplink.ParentMAC, model.LogicalUplink, uplink.ParentPort)
 	}
 	return json.Marshal(fields)
+}
+
+// WithdrawPVE sends one bounded coordinated adopted snapshot after the caller
+// has stopped the serial Run loop and withdrawn its inventory. The ordinary
+// verified acceptance hook controls ownership release; 204/404 or timeout do
+// not acknowledge omission. It never starts adoption of an unavailable node.
+func (c *Client) WithdrawPVE(ctx context.Context) error {
+	if c.pvePrepare == nil || !c.state.Current().Session.Adopted {
+		return nil
+	}
+	defer c.http.CloseIdleConnections()
+	return c.exchange(ctx, time.Now())
 }

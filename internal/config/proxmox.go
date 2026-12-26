@@ -14,6 +14,7 @@ import (
 // Proxmox contains only the read-only acquisition options. The source ID
 // and all controller/identity options belong to the projection binding.
 type Proxmox struct {
+	inlineTokenID   string             // compact auth.id only; never decoded from legacy YAML
 	Endpoint        string             `yaml:"endpoint"`
 	CAFile          string             `yaml:"ca_file"`
 	TokenIDFile     string             `yaml:"token_id_file"`
@@ -60,7 +61,10 @@ func (p Proxmox) TrustRoots() (*x509.CertPool, error) {
 }
 
 func (p Proxmox) Credentials() (string, string, error) {
-	id, ok := readSecretFile(p.TokenIDFile)
+	id, ok := p.inlineTokenID, p.inlineTokenID != ""
+	if !ok {
+		id, ok = readSecretFile(p.TokenIDFile)
+	}
 	if !ok || len(id) > 255 || !tokenID.MatchString(id) || strings.HasPrefix(strings.ToLower(id), "root@") {
 		return "", "", errors.New("source.proxmox.token_id_file must contain a non-root API token ID")
 	}

@@ -17,9 +17,7 @@ import (
 	"statferry/internal/source"
 )
 
-// CompactConfig is the separately validated compact v3 schema. It is not
-// a runtime configuration; this stage never translates it to a live
-// adapter, discovers nodes, or opens/creates an identity store.
+// CompactConfig is the separately validated compact v3 schema.
 type CompactConfig struct {
 	Version    int                      `yaml:"version"`
 	Controller CompactController        `yaml:"controller"`
@@ -181,36 +179,41 @@ func compactPath(path string) bool {
 		filepath.Clean(path) == path && path != "/" && !strings.ContainsFunc(path, unicode.IsControl)
 }
 func compactCredentials(a CompactAuth, kind source.Kind) error {
+	_, _, err := a.credentials(kind)
+	return err
+}
+
+func (a CompactAuth) credentials(kind source.Kind) (string, string, error) {
 	if (a.ID == nil) == (a.IDFile == nil) || !compactPath(string(a.SecretFile)) {
-		return errors.New("compact auth requires exactly one id or id_file and an absolute secret_file")
+		return "", "", errors.New("compact auth requires exactly one id or id_file and an absolute secret_file")
 	}
 	var id string
 	if a.ID != nil {
 		id = string(*a.ID)
 	} else {
 		if !compactPath(string(*a.IDFile)) || string(*a.IDFile) == string(a.SecretFile) {
-			return errors.New("compact auth.id_file must be a distinct absolute file path")
+			return "", "", errors.New("compact auth.id_file must be a distinct absolute file path")
 		}
 		value, ok := readSecretFile(string(*a.IDFile))
 		if !ok {
-			return errors.New("compact auth.id_file must contain a readable nonempty ID")
+			return "", "", errors.New("compact auth.id_file must contain a readable nonempty ID")
 		}
 		id = value
 	}
 	if id == "" || len(id) > 255 || strings.TrimSpace(id) != id || strings.ContainsFunc(id, unicode.IsControl) {
-		return errors.New("compact auth ID must be nonempty and free of control characters or surrounding whitespace")
+		return "", "", errors.New("compact auth ID must be nonempty and free of control characters or surrounding whitespace")
 	}
 	if kind == source.Proxmox && (!tokenID.MatchString(id) || strings.HasPrefix(strings.ToLower(id), "root@")) {
-		return errors.New("compact Proxmox auth requires a non-root API token ID")
+		return "", "", errors.New("compact Proxmox auth requires a non-root API token ID")
 	}
 	secret, ok := readSecretFile(string(a.SecretFile))
 	if !ok {
-		return errors.New("compact auth.secret_file must contain a readable nonempty secret")
+		return "", "", errors.New("compact auth.secret_file must contain a readable nonempty secret")
 	}
 	if kind == source.Proxmox && !tokenSecret.MatchString(secret) {
-		return errors.New("compact Proxmox auth.secret_file must contain a valid API token secret")
+		return "", "", errors.New("compact Proxmox auth.secret_file must contain a valid API token secret")
 	}
-	return nil
+	return id, secret, nil
 }
 func compactNames(names []compactText, max int) bool {
 	if len(names) == 0 || len(names) > max {

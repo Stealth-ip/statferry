@@ -80,11 +80,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if settings.Compact != nil {
-		if !*check {
-			logger.Error("compact version 3 runtime is not implemented; use -check only")
+		if *check {
+			fmt.Fprintln(stdout, "Compact version 3 local configuration validated; run -doctor for scoped Proxmox preflight.")
+			return 0
+		}
+		if *synthetic || *initCompanion || *compareSNMP || *reportWANMedia || *tracePortSpeed {
+			logger.Error("selected option requires a supported RouterOS configuration")
 			return 1
 		}
-		fmt.Fprintln(stdout, "Compact version 3 local configuration validated; runtime and doctor are not implemented.")
+		if err := runCompactPVE(ctx, settings.Compact, logger, version); err != nil {
+			logger.Error("bridge stopped", "reason", err.Error(), "version", version)
+			return 1
+		}
+		logger.Info("service stopped", "version", version)
 		return 0
 	}
 	if *check {
