@@ -35,7 +35,11 @@ configured MACs across the whole selected inventory, including stopped and
 overflow NICs, and conflicts with self/parent identities are suppressed.
 No host-side FDB, SSH, host process, guest shell, new ACL or API is needed.
 A logical client is deliberately not a claim that the MAC is learned or
-that traffic, link state, physical network association or IP is measured.
+that traffic, physical carrier, physical network association or IP is measured.
+The eligible static row also drives logical link-up for port highlighting;
+omitted or 0 `link_down` on a confirmed running configured NIC is logically
+connected, not measured carrier. Ineligible or ownership-withheld rows
+never assert positive link. Speed and duplex remain absent.
 Only a singular configured access tag is reflected; untagged or ambiguous
 trunk rows use conventional VLAN 1 solely to encode the logical record.
 Existing optional LXC namespace observations remain private diagnostics.

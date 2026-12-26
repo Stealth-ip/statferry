@@ -169,7 +169,16 @@ func TestProxmoxMultiCLIIndependenceAndHandoff(t *testing.T) {
 			if row["is_uplink"] != (port == 48) {
 				t.Error("invalid uplink assignment")
 			}
-			for _, rawClient := range row["mac_table"].([]any) {
+			table := row["mac_table"].([]any)
+			if (row["up"] == true) != (len(table) == 1) {
+				t.Error("green logical link must match fully eligible ownership")
+			}
+			for _, field := range []string{"speed", "duplex", "full_duplex"} {
+				if _, ok := row[field]; ok {
+					t.Errorf("invented %s", field)
+				}
+			}
+			for _, rawClient := range table {
 				client := rawClient.(map[string]any)
 				m := client["mac"].(string)
 				if m != firstMAC && m != secondMAC {
@@ -177,9 +186,6 @@ func TestProxmoxMultiCLIIndependenceAndHandoff(t *testing.T) {
 				}
 				if client["static"] != true {
 					t.Error("not logical static assignment")
-				}
-				if _, ok := row["up"]; ok {
-					t.Error("invented physical link")
 				}
 				found[m] = port
 			}

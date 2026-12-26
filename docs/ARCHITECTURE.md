@@ -55,7 +55,9 @@ and four unassigned SFP slots. Profile metadata is not link or client
 evidence. The USL48 projection consumes typed Proxmox inventory, assigning
 current node-bound NICs to ephemeral numeric VMID/net-index slots and
 rendering configured guest labels. A fresh eligible configured MAC becomes
-a static logical inventory client, not a learned attachment. The PVE
+a static logical inventory client with logical link-up, not a learned
+attachment or measured physical carrier. The same ownership eligibility
+controls both the row and green link; no speed or duplex is fabricated. The PVE
 adapter is independent of UniFi metadata and legacy telemetry.Sample;
 configuration and running-state evidence never imply live physical
 connectivity. Only identity/adoption state persists; guest positions

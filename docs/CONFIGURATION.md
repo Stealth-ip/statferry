@@ -69,8 +69,9 @@ unassigned. This configuration does not enable Proxmox access or create
 a virtual device. This minimal shape remains offline-only; add the
 [read-only Proxmox settings](PROXMOX.md) for `-doctor` and experimental
 isolated startup. The adopted device labels current guest NICs and represents eligible
-running configured MACs as logical inventory clients, without asserting
-live physical attachment.
+running configured MACs as logical inventory clients, with logical link-up
+for port highlighting but without asserting live physical attachment,
+carrier, speed or duplex.
 
 Give each projection a separate, initially empty, owner-controlled state
 directory. On first RouterOS startup, its protected v2 adoption state
