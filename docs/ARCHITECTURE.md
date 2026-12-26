@@ -44,8 +44,7 @@ The registry is independent of configuration and UniFi models. It
 defines the adapter lifecycle contract and supports typed read capabilities. The current
 RouterOS collector still carries the legacy projection inputs and
 `telemetry.Sample`; that is a temporary compatibility seam, not a
-required observation type for new sources. Normalized inventory and
-observation capabilities will be introduced with Proxmox inventory.
+required observation type for new sources. The Proxmox inventory uses a separate typed acquisition capability.
 See [ADR 0022](adr/0022-compiled-in-source-adapters.md).
 
 The source-independent profiles in `internal/profile` describe model
@@ -53,8 +52,11 @@ identity, virtual firmware metadata and port geometry. The existing
 RouterOS renderers still apply their existing projection rules. The
 USL48 profile has 52 positions: 47 guest NIC slots, copper uplink 48
 and four unassigned SFP slots. Profile metadata is not link or client
-evidence. USL48 has no live renderer yet; its versioned pairing with
-Proxmox is accepted only for an offline configuration check.
+evidence. USL48 has no live renderer yet. The versioned Proxmox source exposes
+a typed, read-only inventory capability for doctor only. The PVE
+adapter is independent of UniFi metadata and legacy telemetry.Sample;
+configuration and running-state evidence never imply live connectivity.
+See [Proxmox preflight](PROXMOX.md) for the bounded API and ACL scope.
 
 Unversioned configurations keep their v1 adoption state. The [opt-in
 v2 configuration](CONFIGURATION.md#opt-in-model-profiles) requires a

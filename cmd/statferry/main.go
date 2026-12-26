@@ -88,6 +88,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if settings.Projection != nil {
 		if settings.Projection.OfflineOnly() {
+			if settings.Proxmox != nil {
+				logger.Error("live Proxmox projection is not available; use -doctor")
+				return 1
+			}
 			logger.Error("live Proxmox support is not available; use -check")
 			return 1
 		}

@@ -22,6 +22,9 @@ func runDoctor(ctx context.Context, path string, stdout io.Writer) int {
 	}
 	fmt.Fprintln(stdout, "PASS Configuration and local file/access checks (no state write probe)")
 	if settings.Projection != nil && settings.Projection.OfflineOnly() {
+		if settings.Proxmox != nil {
+			return runProxmoxDoctor(ctx, settings, stdout)
+		}
 		fmt.Fprintln(stdout, "FAIL Live Proxmox diagnostics are not available; use -check for offline validation.")
 		return 1
 	}

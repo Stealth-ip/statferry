@@ -50,12 +50,12 @@ stage has a separate review and does not change a production deployment.
 3. **UniFi model profiles (implemented).** Separate UXGA6AA, USWED37 and
    USL48 port and firmware metadata from source adapters. The strict
    opt-in configuration binds one source and projection to a dedicated
-   state directory. USL48/Proxmox is offline validation only until stages
-   4 and 5; existing configuration and adoption records are unchanged.
-4. **Proxmox read-only inventory.** Add scoped node and bridge selection,
-   VM/LXC config and status acquisition, and doctor diagnostics. Use TLS
-   verification and minimum audit privileges established in the lab. Test
-   fixture success, denied and incomplete queries, deadline and recovery.
+   state directory. Existing configuration and adoption records are unchanged.
+4. **Proxmox read-only inventory (implemented, synthetic verification).**
+   Add scoped node and bridge selection, current VM/LXC config and status
+   acquisition, and doctor diagnostics. Verified TLS, GET-only and bounded
+   inventory; minimum audit privileges checked against upstream APIs.
+   Real node/ACL verification remains in stage 6. See [preflight](docs/PROXMOX.md).
 5. **Proxmox switch projection.** Assign 47 stable guest NIC slots plus
    copper uplink 48 on a USL48 profile. Test stopped guests, multiple NICs,
    MAC changes, conflicts, migration and overflow without renumbering.
