@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-func TestCompactV3CLIIsLocalCheckOnly(t *testing.T) {
+func TestCompactV3CLIUnsupportedMixedIsLocalCheckOnly(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -29,12 +29,18 @@ func TestCompactV3CLIIsLocalCheckOnly(t *testing.T) {
 state_root: %s
 controller: {inform_url: %s/inform}
 sources:
+  routeros:
+    kind: routeros
+    endpoint: 192.0.2.1:8729
+    ca_file: %s
+    auth: {id: statferry, secret_file: %s}
+    mode: switch
   proxmox:
     kind: proxmox
     endpoint: %s
     ca_file: %s
     auth: {id: 'PRIVATE-USER@pve!audit', secret_file: %s}
-`, state, server.URL, server.URL, ca, secret)
+`, state, server.URL, ca, secret, server.URL, ca, secret)
 	cfg := writeFixture(t, dir, "compact.yaml", []byte(body))
 	for _, mode := range []string{"-check", "", "-doctor", "-inspect-ports", "-init-companion", "-synthetic", "-compare-snmp", "-report-wan-media", "-trace-port-speed"} {
 		t.Run(mode, func(t *testing.T) {
@@ -45,10 +51,10 @@ sources:
 			var out, log bytes.Buffer
 			code := run(t.Context(), args, &out, &log)
 			if mode == "-check" {
-				if code != 0 || !strings.Contains(out.String(), "runtime and doctor are not implemented") {
+				if code != 0 || !strings.Contains(out.String(), "run -doctor") {
 					t.Fatalf("check: %d %s %s", code, out.String(), log.String())
 				}
-			} else if code != 1 || !strings.Contains(out.String()+log.String(), "configuration") && !strings.Contains(out.String()+log.String(), "use -check only") {
+			} else if code != 1 || !strings.Contains(out.String()+log.String(), "configuration") && !strings.Contains(out.String()+log.String(), "Proxmox-only") && !strings.Contains(out.String()+log.String(), "use -check") {
 				t.Fatalf("unsupported mode result %d %s %s", code, out.String(), log.String())
 			}
 			for _, private := range []string{"PRIVATE-USER", "12345678-1234-1234-1234-123456789abc", server.URL, dir} {

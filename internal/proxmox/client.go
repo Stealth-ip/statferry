@@ -30,12 +30,13 @@ const maxResponse = 1 << 20
 const maxGuests = 256
 
 type Adapter struct {
-	settings config.Proxmox
-	sourceID string
-	origin   url.URL
-	auth     string
-	http     *http.Client
-	timeout  time.Duration
+	settings        config.Proxmox
+	sourceID        string
+	origin          url.URL
+	auth            string
+	http            *http.Client
+	timeout         time.Duration
+	strictDiscovery bool // compact authorization/inventory proof only
 }
 
 var _ source.Poller[Inventory] = (*Adapter)(nil)
@@ -50,6 +51,10 @@ func New(sourceID string, settings config.Proxmox, polling config.Polling) (*Ada
 	if err := settings.Validate(polling); err != nil {
 		return nil, err
 	}
+	return newAdapter(sourceID, settings, polling)
+}
+
+func newAdapter(sourceID string, settings config.Proxmox, polling config.Polling) (*Adapter, error) {
 	origin, err := settings.APIURL()
 	if err != nil {
 		return nil, err
@@ -86,11 +91,17 @@ func (a *Adapter) Close()            { a.http.CloseIdleConnections() }
 // get is private; only typed inventory endpoints call it. It never follows
 // redirects or sends credentials to a URL supplied by a response.
 func (a *Adapter) get(ctx context.Context, path string, current bool, dest any) error {
+	query := ""
+	if current {
+		query = "current=1"
+	}
+	return a.getQuery(ctx, path, query, dest)
+}
+
+func (a *Adapter) getQuery(ctx context.Context, path, query string, dest any) error {
 	u := a.origin
 	u.Path += path
-	if current {
-		u.RawQuery = "current=1"
-	}
+	u.RawQuery = query
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return ErrTransport
@@ -124,6 +135,14 @@ func (a *Adapter) get(ctx context.Context, path string, current bool, dest any) 
 	}
 	if len(data) > maxResponse {
 		return ErrResponse
+	}
+	if a.strictDiscovery || path == "/nodes" || path == "/access/permissions" {
+		var envelope map[string]json.RawMessage
+		if !distinctJSON(data) || json.Unmarshal(data, &envelope) != nil || len(envelope["data"]) == 0 ||
+			strings.TrimSpace(string(envelope["data"])) == "null" || json.Unmarshal(envelope["data"], dest) != nil {
+			return ErrResponse
+		}
+		return nil
 	}
 	var envelope struct {
 		Data json.RawMessage `json:"data"`

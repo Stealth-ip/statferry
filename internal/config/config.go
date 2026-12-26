@@ -23,7 +23,7 @@ import (
 const ModeSwitchOnly = "switch-only"
 
 type Config struct {
-	Compact        *CompactConfig  `yaml:"-"` // version 3 offline-only compact schema
+	Compact        *CompactConfig  `yaml:"-"` // version 3 compact source configuration
 	Instances      []Config        `yaml:"-"` // version 3, PVE-only independent projections
 	Projection     *Projection     `yaml:"-"`
 	Proxmox        *Proxmox        `yaml:"-"`

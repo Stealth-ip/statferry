@@ -7,8 +7,10 @@ validate one optional feature at a time in the test site.
 
 A new [compact version 3 schema](COMPACT_CONFIG.md) combines a shared
 controller with named sources and generic mounted-file authentication.
-For now it supports local `-check` only; startup and `-doctor` deliberately
-reject it. Existing formats and adoption state are unchanged.
+Proxmox-only compact sources support scoped auto-discovery, runtime and
+read-only `-doctor`. RouterOS/mixed sources and ownership policy remain
+offline `-check` only. Existing formats and adoption state are unchanged;
+use a fresh dedicated state root for the preview.
 
 ## Opt-in model profiles
 

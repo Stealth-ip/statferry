@@ -117,3 +117,17 @@ func matchRecord(record Record, informURL, model, explicitMAC string, binding Bi
 	}
 	return nil
 }
+
+// ProjectionIdentityMetadata returns only immutable non-secret binding and MAC
+// from a dedicated, existing compact projection directory. It never opens a lock
+// or exposes adoption credentials.
+func ProjectionIdentityMetadata(dir string) (Binding, string, error) {
+	r, err := readRecord(filepath.Join(dir, recordName), true)
+	if err != nil {
+		return Binding{}, "", err
+	}
+	if r.Version != projectionVersion || r.Model != profile.Switch48G2 || r.Binding.Node == "" {
+		return Binding{}, "", ErrInvalid
+	}
+	return r.Binding, r.MAC, nil
+}
