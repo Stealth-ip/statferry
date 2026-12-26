@@ -142,7 +142,7 @@ func (c *Collector) Diagnose(parent context.Context, settings config.Config) []D
 				wiredDoctor = &copy
 				wiredPorts = map[string]bool{}
 				for _, port := range switchSlots {
-					if mapping.SwitchLANPort(port.Slot) {
+					if mapping.SwitchLANPort(port.Slot) && members[port.CounterSource] == 1 {
 						wiredPorts[port.CounterSource] = true
 					}
 				}

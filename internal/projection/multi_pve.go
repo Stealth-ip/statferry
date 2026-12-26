@@ -258,7 +258,6 @@ func (c *PVEMulti) factCounts(all []PVESnapshot) (map[string]int, map[claimKey]i
 func (c *PVEMulti) clearConflictingTraffic(now time.Time) {
 	all := c.freshSnapshots(now)
 	macs, guests := c.factCounts(all)
-	routerCounts := c.routerCounts(now)
 	reserved := c.reservedMACs()
 	for i, n := range c.nodes {
 		if !all[i].Fresh {
@@ -266,7 +265,7 @@ func (c *PVEMulti) clearConflictingTraffic(now time.Time) {
 		}
 		var blocked []PVENICKey
 		for key, mac := range n.nics {
-			if mac != "" && (macs[mac] > 1 || reserved[mac] || routerCounts[mac] > 1 || routerCounts[mac] == 1 && !c.preferPVE || c.outstandingRouterMAC("", mac)) || guests[claimKey{origin: n.scope.Origin, vmid: key.VMID}] > 1 {
+			if mac != "" && (macs[mac] > 1 || reserved[mac]) || guests[claimKey{origin: n.scope.Origin, vmid: key.VMID}] > 1 {
 				blocked = append(blocked, key)
 			}
 		}
@@ -339,8 +338,7 @@ func (c *PVEMulti) Prepare(index int, now time.Time) (PVESnapshot, func(bool), P
 		s := &out.Slots[i]
 		mac := n.nics[s.Key]
 		keys := claimsFor(n, *s)
-		logical := s.LogicalClient != nil
-		conflict := mac != "" && (macCount[mac] > 1 || reserved[mac] || logical && (routerCounts[mac] > 1 || routerCounts[mac] == 1 && !c.preferPVE)) || guestCount[keys[0]] > 1
+		conflict := mac != "" && (macCount[mac] > 1 || reserved[mac]) || guestCount[keys[0]] > 1
 		if conflict {
 			s.Conflict = true
 			s.LogicalClient = nil
@@ -349,13 +347,26 @@ func (c *PVEMulti) Prepare(index int, now time.Time) (PVESnapshot, func(bool), P
 			blockedBaselines = append(blockedBaselines, s.Key)
 			continue
 		}
-		if !c.clientsReady() {
-			s.LogicalClient = nil
+		// Router FDB/display ownership does not dispute measured QEMU TAP
+		// counters. Hold only the logical row (and hence green) across the
+		// cross-source conflict/ACK barrier; retain independent traffic and
+		// its baseline. PVE-to-PVE NIC ambiguity still clears both.
+		if s.LogicalClient != nil {
+			switch {
+			case !c.clientsReady():
+				s.LogicalClient = nil
+			case routerCounts[mac] > 1 || routerCounts[mac] == 1 && !c.preferPVE:
+				s.LogicalClient = nil
+				report.ConflictingSlots++
+			case c.outstandingRouterMAC("", mac):
+				s.LogicalClient = nil
+				report.WaitingForWithdrawal++
+			}
 		}
 		if s.LogicalClient == nil && s.Traffic == nil {
 			continue
 		}
-		if c.outstandingElsewhere(index, keys) || s.LogicalClient != nil && c.outstandingRouterMAC("", mac) {
+		if c.outstandingElsewhere(index, keys) {
 			s.LogicalClient = nil
 			s.Traffic = nil
 			report.WaitingForWithdrawal++

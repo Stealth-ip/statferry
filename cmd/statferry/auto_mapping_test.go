@@ -310,7 +310,12 @@ func mappingRouterFixture(t *testing.T, missing *atomic.Bool, full bool, bridged
 				{[]string{"/system/health/print", "=.proplist=name,value,type"}, [][]string{{"!done"}}},
 			}
 			if fault == "ownership-fixture" {
-				steps[5].replies = append(steps[5].replies[:1], []string{"!re", "=bridge=lan-test", "=on-interface=renamed-lan", "=mac-address=02:00:00:00:00:27", "=dynamic=true"}, []string{"!done"})
+				steps[5].replies = append(steps[5].replies[:1],
+					[]string{"!re", "=bridge=lan-test", "=on-interface=renamed-lan", "=mac-address=02:00:00:00:00:27", "=dynamic=true"},
+					// Contradictory/stale FDB says bridge member, but current mapping
+					// confirms ether3 is an up physical port outside the bridge.
+					[]string{"!re", "=bridge=lan-test", "=on-interface=ether3", "=mac-address=02:00:00:00:00:28", "=dynamic=true"},
+					[]string{"!done"})
 			}
 			if full {
 				steps[2].replies[0][3] = "=default-name=sfp-sfpplus1"

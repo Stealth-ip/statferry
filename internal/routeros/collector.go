@@ -330,8 +330,8 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 		// Run optional queries last. Failure clears client evidence for this poll
 		// while preserving the regular measurements and polling status.
 		sample.WiredClients = s.wiredClients(c.wiredClients, inventory, physicalClientPorts, bridgeMAC)
-		if c.switchOnly && c.autoMapping.switchUplink != "" {
-			// In L2 mode, only bridge evidence on confirmed downstream
+		if c.switchOnly && (c.autoMapping.switchUplink != "" || c.bridgeClientEvidenceOnly) {
+			// In L2 mode and compact ownership, only bridge evidence on confirmed downstream
 			// ports can place a client. The uplink may learn upstream hosts.
 			uplink := c.autoMapping.switchSlots[c.autoMapping.switchUplinkSlot()-1]
 			sample.WiredClients = slices.DeleteFunc(sample.WiredClients, func(client telemetry.WiredClient) bool {

@@ -258,3 +258,43 @@ func TestEligibleSwitchRowsExactMappingAndFreshness(t *testing.T) {
 		t.Fatal("stale client emitted")
 	}
 }
+
+func TestCompactRouterOwnershipDisputePreservesIndependentPVETAPRates(t *testing.T) {
+	for _, prefer := range []bool{false, true} {
+		t.Run(map[bool]string{false: "default", true: "pve-preferred"}[prefer], func(t *testing.T) {
+			c, scopes := dynamicClientFixture(t, prefer, "router-a")
+			epoch := registerRouter(t, c, "router-a", "02:00:00:00:09:01")
+			c.MarkRouterAttempt("router-a")
+			c.MarkPVEAttempt()
+			now := time.Now()
+			rows := []SwitchClientRow{routerRow(multiMAC, 2)}
+			c.ObserveRouter("router-a", epoch, 1, now, rows)
+			if allowed, ack := c.PrepareRouter("router-a", epoch, 1, now, rows); len(allowed) != 1 {
+				t.Fatal("fixture no initial Router claim")
+			} else {
+				ack(false)
+			}
+			inv := func(at time.Time, sec, rx, tx uint64) proxmox.Inventory {
+				x := trafficInv(at, 3000+sec, 100+sec, 42, rx, tx)
+				x.SourceID = scopes[0].Binding.SourceID
+				x.Guests[0].NICs[0].Key.SourceID = x.SourceID
+				x.Guests[0].NICs[0].MAC = multiMAC
+				return x
+			}
+			multiObserve(t, c, 0, inv(now, 0, 20, 30))
+			snap, ack, _ := c.Prepare(0, now)
+			if s := snap.Slots[0]; s.LogicalClient != nil || s.Conflict || s.Traffic == nil || s.Traffic.HasRates || s.Traffic.RXBytes != 20 || s.Traffic.TXBytes != 30 {
+				t.Fatalf("logical dispute lost first measured counters: %+v", s)
+			}
+			ack(true)
+			later := now.Add(2 * time.Second)
+			c.ObserveRouter("router-a", epoch, 2, later, rows)
+			multiObserve(t, c, 0, inv(later, 2, 100, 230))
+			snap, ack, _ = c.Prepare(0, later)
+			if s := snap.Slots[0]; s.LogicalClient != nil || s.Conflict || s.Traffic == nil || !s.Traffic.HasRates || s.Traffic.RXBitsPerSecond != 320 || s.Traffic.TXBitsPerSecond != 800 {
+				t.Fatalf("display ownership dispute reset independent TAP rates: %+v", s)
+			}
+			ack(true)
+		})
+	}
+}

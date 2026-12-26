@@ -153,7 +153,8 @@ VLAN fallback. An object may supply `bridge` and `untagged_vlan`
 (0–4094; 0 means no fallback). The example's explicit VLAN 1 is an
 operator-provided native VLAN assumption, not measured PVID. Without
 a fallback, unknown VID rows are omitted. Only fresh, unambiguous
-measured bridge FDB rows on mapped downstream link-up ports can be
+measured bridge FDB rows on mapped downstream link-up ports with
+current confirmed membership in that bridge can be
 reported. Existing optional IPv4 enrichment may associate a current
 binding; an ARP or DHCP entry alone never creates a compact client row.
 Legacy routed-client behavior and explicit settings remain unchanged.

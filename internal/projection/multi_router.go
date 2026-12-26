@@ -2,6 +2,7 @@ package projection
 
 import (
 	"statferry/internal/identity"
+	"statferry/internal/profile"
 	"time"
 )
 
@@ -65,7 +66,7 @@ func (c *PVEMulti) RegisterRouter(record identity.Record, maxAge time.Duration) 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	id := record.Binding.SourceID
-	if !c.dynamic || !record.Binding.Valid() || record.Binding.SourceKind != "routeros" || record.Binding.SourceEndpoint == "" ||
+	if !c.dynamic || record.Model != profile.Flex25G8PoE || !record.Binding.Valid() || record.Binding.SourceKind != "routeros" || record.Binding.SourceEndpoint == "" ||
 		!identity.ValidCompanionMAC(record.MAC) || maxAge <= 0 {
 		return 0, ErrMultiScope
 	}
@@ -82,9 +83,6 @@ func (c *PVEMulti) RegisterRouter(record identity.Record, maxAge time.Duration) 
 			return 0, ErrMultiScope
 		}
 	}
-	// The primary was admitted by the shared root before this registration;
-	// ensure its MAC is independently reserved for all exact client rows.
-	c.reserved[record.MAC] = true
 	n := c.routers[id]
 	if n == nil {
 		if len(c.routers) >= 8 {
@@ -95,6 +93,9 @@ func (c *PVEMulti) RegisterRouter(record identity.Record, maxAge time.Duration) 
 	} else if n.binding != record.Binding || n.mac != record.MAC || n.maxAge != maxAge || n.inFlight {
 		return 0, ErrMultiScope
 	}
+	// The primary was admitted by the shared root; reserve it only after
+	// this registration succeeds, never for a rejected immutable binding.
+	c.reserved[record.MAC] = true
 	n.epoch++
 	n.revision = 0
 	n.observedAt = time.Time{}
