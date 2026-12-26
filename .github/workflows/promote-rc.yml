@@ -1,0 +1,55 @@
+name: Promote verified RC image
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Unused vX.Y.Z-rc.N tag (not latest or stable)'
+        required: true
+        type: string
+      source_commit:
+        description: 'Full 40-character verified main source SHA'
+        required: true
+        type: string
+      index_digest:
+        description: 'Exact verified SHA image OCI index digest (sha256:...)'
+        required: true
+        type: string
+      source_run_id:
+        description: 'Successful CI and Docker image main-push run ID for source_commit'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Stealth-ip/statferry'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: ghcr
+    concurrency:
+      # Serialize RC tag writes across all source commits and RC versions.
+      group: statferry-ghcr-rc-promotion
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    steps:
+      - name: Check out protected main
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify promotion guards
+        run: python3 -m unittest discover -s .github/scripts -p 'test_promote_rc.py'
+      - name: Promote exact existing index, without rebuilding
+        env:
+          RC_RELEASE_TAG: ${{ inputs.release_tag }}
+          RC_SOURCE_COMMIT: ${{ inputs.source_commit }}
+          RC_INDEX_DIGEST: ${{ inputs.index_digest }}
+          RC_SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 .github/scripts/promote_rc.py
