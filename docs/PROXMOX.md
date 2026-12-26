@@ -110,10 +110,46 @@ there is no state write or controller connection. Stable NIC keys use
 source namespace, guest kind, VMID and net index. Current config includes
 only allowed-bridge NICs, their configured MAC, VLAN/trunk values and
 explicit administrative link-down flag. It is not evidence of a live
-physical link, client IP, or traffic. Missing or conflicting guest status
+physical link, client IP, or traffic. Optional QEMU TAP counters are
+read from the already requested current status, not from config. Missing
+or conflicting guest status
 remains uncertain; QEMU running requires matching list/current status
 and QMP running, not only a running process. Stopped guests keep their
 configuration evidence.
+
+## Optional QEMU port traffic evidence
+
+On a current running QEMU guest with an allowed configured NIC, the
+existing `status/current` response may contain `nics` counters.
+StatFerry accepts only the exact `tap<vmid>i<net index>` entry with valid
+nonnegative integer `netin` and `netout` bytes (including a real zero).
+It never copies VM aggregate counters onto ports or borrows counters
+from another TAP. Administratively down, conflicting, stopped,
+uncertain, unselected or missing NICs omit traffic. Duplicate keys,
+invalid counters and oversized optional maps are rejected as traffic
+evidence without invalidating otherwise valid inventory.
+
+The [PVE QEMU implementation](https://github.com/proxmox/qemu-server/blob/master/src/PVE/QemuServer.pm#L2598-L2611)
+records TAP receive bytes as guest `netout` and TAP transmit bytes as
+guest `netin`. For the virtual switch port, these are respectively
+`rx_bytes` (VM to switch) and `tx_bytes` (switch to VM). Rates use the
+existing UniFi port `rx_rate` and `tx_rate` fields in bits per second.
+They require two consecutive fresh, same-scope/configuration samples,
+monotonic byte counters, same QEMU PID, and node and process uptime
+consistent with the elapsed bounded API request intervals. They are
+omitted for absent epoch information, less than one second between
+samples, counter resets, changes to the bound NIC configuration,
+restart, migration, missing/stale samples or an outage. A new baseline
+is established after a discontinuity. Values are held in memory only.
+The existing per-response and inventory bounds still apply.
+
+These are TAP measurements, not proof of which MAC transmitted, link
+negotiation, positive link-up, physical port speed, attached clients,
+guest IP, FDB, or packet/error/drop counters. LXC counters and native
+UniFi client/port label presentation are separate work. A real PVE
+read-only lab poll confirmed the optional TAP keys and increasing byte
+counts on two selected VM NICs; native controller rendering of the new
+counter fields is not yet validated. No new API paths or ACLs are used.
 
 ## Experimental USL48 projection
 
@@ -130,8 +166,9 @@ not establish that the physical node or any guest is online.
 * Slot 48 is reserved for the host uplink. SFP 49–52 are unassigned.
 * A current configuration and running process do **not** prove that
   a NIC is linked or that its MAC is currently attached. No active
-  wired-client rows, guest IP, rate, byte counts, speed or positive
-  link-up are fabricated. Valid nonnegative integer uptime comes only
+  wired-client rows, guest IP, speed or positive link-up are fabricated.
+  Optional measured QEMU TAP byte counts and rates are described above.
+  Valid nonnegative integer uptime comes only
   from the selected node's status response while the inventory is fresh;
   missing, invalid or stale uptime is omitted. All MAC tables are explicitly
   empty. A confirmed stopped guest is negative evidence only.

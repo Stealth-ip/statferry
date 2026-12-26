@@ -73,6 +73,12 @@ func buildPVEPayload(record identity.Record, key string, now time.Time, snapshot
 				assigned.Conflict = false
 			}
 			row["name"] = assigned.Label()
+			if traffic := assigned.Traffic; snapshot.Fresh && assigned.Present && !assigned.Conflict && assigned.State == proxmox.Running && assigned.Key.Kind == "qemu" && traffic != nil {
+				row["rx_bytes"], row["tx_bytes"] = traffic.RXBytes, traffic.TXBytes
+				if traffic.HasRates {
+					row["rx_rate"], row["tx_rate"] = traffic.RXBitsPerSecond, traffic.TXBitsPerSecond
+				}
+			}
 			// Confirmed stopped process is negative evidence only. No running
 			// guest is promoted to link-up based on configuration alone.
 			if assigned.Present && assigned.State == proxmox.Stopped && !assigned.Conflict {

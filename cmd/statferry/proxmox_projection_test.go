@@ -31,6 +31,7 @@ func TestProxmoxDeclaredBridgeIdentityWireAndRestart(t *testing.T) {
 func testProxmoxProjectionAdoptionOutageAndRestart(t *testing.T, explicit string) {
 	const sessionKey = "0123456789abcdef0123456789abcdef"
 	var phase atomic.Int32
+	startedAt := time.Now()
 	pve := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" || r.Header.Get("Authorization") != "PVEAPIToken=lab@pve!audit=12345678-1234-1234-1234-123456789abc" {
 			t.Error("unexpected request")
@@ -48,7 +49,7 @@ func testProxmoxProjectionAdoptionOutageAndRestart(t *testing.T, explicit string
 		case "/api2/json/version":
 			body = `{"version":"9.3.1"}`
 		case "/api2/json/nodes/lab-node/status":
-			body = `{"pveversion":"pve-manager/9.3.1/example","uptime":86421}`
+			body = fmt.Sprintf(`{"pveversion":"pve-manager/9.3.1/example","uptime":%d}`, 86421+int(time.Since(startedAt).Seconds()))
 		case "/api2/json/nodes/lab-node/qemu":
 			switch current {
 			case 1:
@@ -64,7 +65,7 @@ func testProxmoxProjectionAdoptionOutageAndRestart(t *testing.T, explicit string
 			if current == 1 {
 				body = `{"vmid":100,"status":"stopped"}`
 			} else {
-				body = `{"vmid":100,"status":"running","qmpstatus":"running"}`
+				body = fmt.Sprintf(`{"vmid":100,"status":"running","qmpstatus":"running","pid":1000,"uptime":%d,"netin":999999,"netout":999999,"nics":{"tap100i0":{"netout":0,"netin":125},"tap100i2":{"netout":252,"netin":0},"tap100i1":{"netout":779,"netin":778}}}`, 1000+int(time.Since(startedAt).Seconds()))
 			}
 		case "/api2/json/nodes/lab-node/qemu/100/config?current=1":
 			body = `{"net0":"virtio=02:00:00:00:00:01,bridge=vmbr0","net2":"virtio=02:00:00:00:00:02,bridge=vmbr0,tag=40"}`
@@ -199,6 +200,7 @@ polling: {interval: 1s, timeout: 500ms}
 	}
 	end := start()
 	var mac any
+	var requireRates = true
 	await := func(want map[int]string, hint bool) {
 		t.Helper()
 		for {
@@ -217,9 +219,25 @@ polling: {interval: 1s, timeout: 500ms}
 					if row["up"] == true {
 						t.Fatal("invented link-up")
 					}
-					for _, field := range []string{"speed", "rx_bytes", "tx_bytes", "ip", "rx_bytes-r", "tx_bytes-r"} {
+					for _, field := range []string{"speed", "ip", "rx_bytes-r", "tx_bytes-r", "rx_packets", "tx_packets", "rx_errors", "tx_errors", "rx_dropped", "tx_dropped"} {
 						if _, ok := row[field]; ok {
 							t.Fatalf("invented %s", field)
+						}
+					}
+					switch row["name"] {
+					case "VM 100 net0 (running)":
+						if row["rx_bytes"] != float64(0) || row["tx_bytes"] != float64(125) {
+							t.Fatal("TAP100i0 direction/counters not on wire")
+						}
+					case "VM 100 net2 (running)":
+						if row["rx_bytes"] != float64(252) || row["tx_bytes"] != float64(0) {
+							t.Fatal("TAP100i2 direction/counters not on wire")
+						}
+					default:
+						for _, f := range []string{"rx_bytes", "tx_bytes", "rx_rate", "tx_rate"} {
+							if _, ok := row[f]; ok {
+								t.Fatal("false counters on unrelated slot")
+							}
 						}
 					}
 				}
@@ -239,7 +257,7 @@ polling: {interval: 1s, timeout: 500ms}
 				if (len(lldp) > 0) != hint {
 					continue
 				}
-				if v, ok := msg["uptime"]; hint && (!ok || v != float64(86421)) || !hint && ok {
+				if v, ok := msg["uptime"].(float64); hint && (!ok || v < 86421) || !hint && ok {
 					t.Fatalf("incorrect fresh/stale node uptime: %v", v)
 				}
 				if hint {
@@ -247,6 +265,13 @@ polling: {interval: 1s, timeout: 500ms}
 					if link["local_port_idx"] != float64(48) || link["chassis_id"] != "02:00:00:00:00:ff" || link["port_id"] != "eth1" {
 						t.Fatal("wrong logical parent hint")
 					}
+				}
+				if requireRates {
+					first, second := rows[0].(map[string]any), rows[1].(map[string]any)
+					if first["rx_rate"] != float64(0) || first["tx_rate"] != float64(0) || second["rx_rate"] != float64(0) || second["tx_rate"] != float64(0) {
+						continue // wait for two fresh same-epoch observations
+					}
+					requireRates = false
 				}
 				if mac == nil {
 					mac = msg["mac"]

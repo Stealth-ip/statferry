@@ -2,6 +2,7 @@ package proxmox
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"net"
 	"slices"
@@ -98,7 +99,7 @@ func parseNIC(raw string, key NICKey, bridges []string) (NIC, bool, error) {
 	if !slices.Contains(bridges, bridge) {
 		return NIC{}, false, nil
 	}
-	nic := NIC{Key: key, Bridge: bridge}
+	nic := NIC{Key: key, Bridge: bridge, ConfigFingerprint: sha256.Sum256([]byte(raw))}
 	mac := props["hwaddr"]
 	if key.Kind == QEMU {
 		if mac != "" {

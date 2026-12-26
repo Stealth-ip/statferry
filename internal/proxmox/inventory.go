@@ -34,7 +34,7 @@ type NICKey struct {
 	Index    int
 }
 
-// NIC is configuration evidence only, not a link observation.
+// NIC describes configuration and optional TAP counter evidence, not a link or MAC attachment observation.
 type NIC struct {
 	Key                  NICKey
 	Bridge               string
@@ -42,6 +42,8 @@ type NIC struct {
 	VLAN                 int // zero means no explicitly configured tag
 	Trunks               []VLANRange
 	AdministrativelyDown bool
+	ConfigFingerprint    [32]byte // in-memory network configuration identity only
+	TAP                  *TAPSample
 }
 
 type VLANRange struct{ First, Last int }
@@ -58,7 +60,8 @@ type Inventory struct {
 	ObservedAt time.Time
 	Guests     []Guest
 	// NodeUptimeSeconds is optional telemetry from the selected node status.
-	NodeUptimeSeconds *uint64
+	NodeUptimeSeconds                         *uint64
+	NodeStatusStartedAt, NodeStatusObservedAt time.Time
 	// API lists are filtered by caller VM.Audit privileges. Even a successful
 	// poll cannot establish all guests on the node unless ACLs are known.
 	VisibleOnly bool
@@ -142,9 +145,11 @@ func (a *Adapter) Poll(parent context.Context) (Inventory, error) {
 		PVEVersion string          `json:"pveversion"`
 		Uptime     json.RawMessage `json:"uptime"`
 	}
+	nodeStatusStarted := time.Now()
 	if err := a.get(ctx, nodePath+"/status", false, &nodeStatus); err != nil {
 		return Inventory{}, err
 	}
+	nodeStatusObserved := time.Now()
 	if !strings.HasPrefix(nodeStatus.PVEVersion, "pve-manager/9.") {
 		return Inventory{}, ErrVersion
 	}
@@ -178,8 +183,14 @@ func (a *Adapter) Poll(parent context.Context) (Inventory, error) {
 			}
 			guestPath := base + "/" + strconv.Itoa(row.VMID)
 			var status guestStatus
-			if err := a.get(ctx, guestPath+"/status/current", false, &status); err != nil {
+			var rawStatus json.RawMessage
+			statusStarted := time.Now()
+			if err := a.get(ctx, guestPath+"/status/current", false, &rawStatus); err != nil {
 				return Inventory{}, err
+			}
+			statusObserved := time.Now()
+			if json.Unmarshal(rawStatus, &status) != nil {
+				return Inventory{}, ErrResponse
 			}
 			if status.VMID != row.VMID {
 				return Inventory{}, ErrIncomplete
@@ -206,6 +217,9 @@ func (a *Adapter) Poll(parent context.Context) (Inventory, error) {
 					state = Stopped
 				}
 			}
+			if kind == QEMU && state == Running {
+				attachTAPSamples(rawStatus, nics, row.VMID, statusStarted, statusObserved)
+			}
 			nicCount += len(nics)
 			if nicCount > 4096 {
 				return Inventory{}, ErrIncomplete
@@ -222,7 +236,7 @@ func (a *Adapter) Poll(parent context.Context) (Inventory, error) {
 		return Inventory{}, err
 	}
 	slices.SortFunc(guests, func(a, b Guest) int { return a.VMID - b.VMID })
-	return Inventory{SourceID: a.sourceID, Node: a.settings.Node, ObservedAt: time.Now(), Guests: guests, NodeUptimeSeconds: parseNodeUptime(nodeStatus.Uptime), VisibleOnly: true}, nil
+	return Inventory{SourceID: a.sourceID, Node: a.settings.Node, ObservedAt: time.Now(), Guests: guests, NodeUptimeSeconds: parseNodeUptime(nodeStatus.Uptime), NodeStatusStartedAt: nodeStatusStarted, NodeStatusObservedAt: nodeStatusObserved, VisibleOnly: true}, nil
 }
 
 func (k NICKey) String() string {
