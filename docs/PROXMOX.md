@@ -257,7 +257,7 @@ is established after a discontinuity. Values are held in memory only.
 The existing per-response and inventory bounds still apply.
 
 These are TAP measurements, not proof of which MAC transmitted, link
-negotiation, positive link-up, physical port speed, attached clients,
+negotiation, physical carrier, physical port speed, attached clients,
 guest IP, FDB, or packet/error/drop counters. Logical client inventory is
 separate from the TAP observations; LXC counters are not implemented. A real PVE
 read-only lab poll confirmed the optional TAP keys and increasing byte
@@ -354,8 +354,18 @@ not establish that the physical node or any guest is online.
   configured access tag if applicable; the conventional VLAN 1 value
   for untagged/trunk-ambiguous configurations is only a protocol filler,
   not a measured VLAN or confirmed network association.
-  No guest IP, positive link-up, speed, client traffic, or packet/error/drop
-  counters are invented. Optional real QEMU TAP byte counts and rates
+  The same eligible logical row sets the guest's **logical link up**
+  (`up: true`) for native port highlighting. Running state and an
+  allowed configured NIC with `link_down` omitted or explicitly 0 are
+  interpreted as logically connected, not as an observation of physical
+  carrier or guest reachability. No speed or duplex is supplied. A stopped
+  guest is down; disabled, stale, missing, uncertain, conflicting, overflow
+  and migration-withheld guests cannot be green. In version 3 the
+  ownership coordinator must permit publication before both the logical
+  client and its green link are emitted. Uplink and SFP state are unchanged.
+  Native UI color must be verified on the specific controller version.
+  No guest IP, client traffic, or packet/error/drop counters are invented.
+  Optional real QEMU TAP byte counts and rates
   remain separate port telemetry. LXC namespace IP observations are
   never forwarded, logged or persisted.
 * Duplicate configured MACs are checked across the whole current scoped

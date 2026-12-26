@@ -91,9 +91,14 @@ func buildPVEPayload(record identity.Record, key string, now time.Time, snapshot
 		if assigned, ok := bySlot[slot]; ok {
 			row["name"] = assigned.Label()
 			if logical := assigned.LogicalClient; assigned.State == proxmox.Running && !assigned.Conflict && !assigned.AdministrativelyDown && logical != nil &&
+				(assigned.Key.Kind == "qemu" || assigned.Key.Kind == "lxc") &&
 				identity.ValidCompanionMAC(logical.MAC) && logical.MAC != record.MAC && (uplink == nil || logical.MAC != uplink.ParentMAC) &&
 				logicalMACCounts[logical.MAC] == 1 && logical.VLAN >= 1 && logical.VLAN <= 4094 {
 				row["mac_table"] = []wiredMAC{{MAC: logical.MAC, VLAN: logical.VLAN, Static: true}}
+				// Green represents the eligible logical guest NIC association,
+				// not physical carrier, measured speed or duplex. Coordinated
+				// ownership withholding removes LogicalClient and therefore up.
+				row["up"] = true
 			}
 			if traffic := assigned.Traffic; snapshot.Fresh && assigned.Present && !assigned.Conflict && assigned.State == proxmox.Running && !assigned.AdministrativelyDown && assigned.Key.Kind == "qemu" && traffic != nil {
 				row["rx_bytes"], row["tx_bytes"] = traffic.RXBytes, traffic.TXBytes
@@ -101,8 +106,8 @@ func buildPVEPayload(record identity.Record, key string, now time.Time, snapshot
 					row["rx_rate"], row["tx_rate"] = traffic.RXBitsPerSecond, traffic.TXBitsPerSecond
 				}
 			}
-			// Confirmed stopped process is negative evidence only. No running
-			// guest is promoted to link-up based on configuration alone.
+			// Confirmed stopped guests remain down; other ineligible rows
+			// omit up rather than making an unsupported physical claim.
 			if assigned.Present && assigned.State == proxmox.Stopped && !assigned.Conflict {
 				row["up"] = false
 			}

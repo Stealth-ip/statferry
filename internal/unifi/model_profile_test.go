@@ -105,7 +105,7 @@ func TestPVEInformDoesNotInventAttachmentOrParentLink(t *testing.T) {
 	}
 }
 
-func TestPVEStaticLogicalMACRowsNoLinkAndDefensiveConflicts(t *testing.T) {
+func TestPVEStaticLogicalMACRowsAndGreenLogicalLinkDefensiveConflicts(t *testing.T) {
 	record := identity.Record{Model: profile.Switch48G2, MAC: "02:00:00:00:00:99", Binding: identity.Binding{Node: "lab-node"}, Session: identity.Session{Adopted: true, Mode: identity.CBC}}
 	hint := &config.PVEUplink{ParentMAC: "02:00:00:00:00:98", ParentPort: 2}
 	makeSlot := func(i int, mac string, state proxmox.RunState) projection.PVESlot {
@@ -123,10 +123,18 @@ func TestPVEStaticLogicalMACRowsNoLinkAndDefensiveConflicts(t *testing.T) {
 		makeSlot(9, "02:00:00:00:00:09", proxmox.Running),
 		makeSlot(10, "ff:ff:ff:ff:ff:ff", proxmox.Running),
 		makeSlot(11, "02:00:00:00:00:11", proxmox.Running),
+		makeSlot(12, "02:00:00:00:00:12", proxmox.Running),
+		makeSlot(13, "02:00:00:00:00:13", proxmox.Running),
+		makeSlot(14, "02:00:00:00:00:14", proxmox.Running),
+		makeSlot(15, "02:00:00:00:00:15", proxmox.Running),
 	}
 	slots[3].AdministrativelyDown = true
 	slots[8].Conflict = true
 	slots[10].LogicalClient.VLAN = 4095
+	slots[11].LogicalClient = nil // ownership withheld/missing MAC
+	slots[12].Present = false
+	slots[13].Key.Kind = "qemu"
+	slots[14].Key.Kind = "unknown"
 	for _, fresh := range []bool{true, false} {
 		payload, err := buildPVEPayload(record, adoptedKey, time.Now(), projection.PVESnapshot{Fresh: fresh, Slots: slots}, hint)
 		if err != nil {
@@ -143,12 +151,12 @@ func TestPVEStaticLogicalMACRowsNoLinkAndDefensiveConflicts(t *testing.T) {
 		for i, raw := range rows {
 			row := raw.(map[string]any)
 			macs := row["mac_table"].([]any)
-			if i == 0 && fresh {
+			if (i == 0 || i == 13) && fresh {
 				if len(macs) != 1 {
 					t.Fatal("valid static logical row absent")
 				}
 				m := macs[0].(map[string]any)
-				if m["mac"] != "02:00:00:00:00:01" || m["static"] != true || m["vlan"] != float64(20) || m["age"] != float64(0) {
+				if m["mac"] != slots[i].LogicalClient.MAC || m["static"] != true || m["vlan"] != float64(20) || m["age"] != float64(0) {
 					t.Fatal("incorrect logical row")
 				}
 				if _, ok := m["ip"]; ok {
@@ -157,10 +165,13 @@ func TestPVEStaticLogicalMACRowsNoLinkAndDefensiveConflicts(t *testing.T) {
 			} else if len(macs) != 0 {
 				t.Fatal("invalid/stale/duplicate logical row")
 			}
-			if row["up"] == true {
-				t.Fatal("positive link fabricated")
+			if (row["up"] == true) != (fresh && (i == 0 || i == 13)) {
+				t.Fatal("green logical link must match eligible static logical client")
 			}
-			for _, key := range []string{"speed", "ip", "rx_bytes", "tx_bytes", "rx_rate", "tx_rate", "rx_packets", "tx_packets"} {
+			if fresh && i == 1 && row["up"] != false {
+				t.Fatal("stopped guest must stay down")
+			}
+			for _, key := range []string{"speed", "duplex", "full_duplex", "ip", "rx_bytes", "tx_bytes", "rx_rate", "tx_rate", "rx_packets", "tx_packets"} {
 				if _, ok := row[key]; ok {
 					t.Fatal("fabricated traffic/link fields")
 				}

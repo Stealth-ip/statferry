@@ -262,10 +262,10 @@ polling: {interval: 1s, timeout: 500ms}
 							t.Fatal("invented client IP")
 						}
 					}
-					if row["up"] == true {
-						t.Fatal("invented link-up")
+					if (row["up"] == true) != (expectedMAC != "") {
+						t.Fatal("green logical link must match eligible current logical client")
 					}
-					for _, field := range []string{"speed", "ip", "rx_bytes-r", "tx_bytes-r", "rx_packets", "tx_packets", "rx_errors", "tx_errors", "rx_dropped", "tx_dropped"} {
+					for _, field := range []string{"speed", "duplex", "full_duplex", "ip", "rx_bytes-r", "tx_bytes-r", "rx_packets", "tx_packets", "rx_errors", "tx_errors", "rx_dropped", "tx_dropped"} {
 						if _, ok := row[field]; ok {
 							t.Fatalf("invented %s", field)
 						}

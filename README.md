@@ -222,7 +222,8 @@ The development branch also contains an opt-in
 [Proxmox inventory projection](docs/PROXMOX.md) for PVE 9: represent each
 selected node as a virtual 48-port switch, map current VM/LXC NICs in
 numeric order and show eligible running configured MACs as logical wired
-clients. It does not claim physical attachment, link speed or learned
+clients with logical link-up for native port highlighting. It does not
+claim physical attachment, carrier, link speed or learned
 forwarding data. Only the controller identity persists; guest port
 positions are recomputed. Optional QEMU TAP measurements and restricted
 read-only LXC namespace diagnostics are separate evidence. Version 3 can
