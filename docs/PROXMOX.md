@@ -1,16 +1,17 @@
 # Proxmox inventory projection (experimental)
 
-Stages 4 and 5 of [ADR 0022](adr/0022-compiled-in-source-adapters.md)
-introduce read-only Proxmox VE inventory and its USL48 switch projection.
-[ADR 0023](adr/0023-stateless-proxmox-logical-inventory.md) describes
-the current ordered logical inventory view. The adapter and inform session have been tested with synthetic PVE 9
-responses over verified TLS and a loopback controller. A scoped token
-on a real PVE 9 node also passed the read-only preflight and the
-virtual USW-48-G2 appeared online in an isolated Network 11.1.61 UI
-with measured node uptime. Isolated synthetic native controller API tests
-also confirmed logical wired-client associations without assigning positive
-link state. These are inventory assignments, not observed physical attachment
-or proof of browser rendering. Do not deploy to a production controller yet.
+The read-only Proxmox VE inventory and USL48 projection implement
+[ADR 0022](adr/0022-compiled-in-source-adapters.md) and the ordered logical
+inventory in [ADR 0023](adr/0023-stateless-proxmox-logical-inventory.md).
+The v0.2.0-rc.1 compact mixed-source preview can discover multiple audited
+nodes behind one verified API origin; see [compact configuration](COMPACT_CONFIG.md).
+In a real isolated Network 11.1.61 lab, two PVE 9 nodes reconnected with
+existing identities alongside a real RB5009 gateway. Four scoped running
+VM/LXC NICs appeared at their expected logical ports (green), with
+advancing QEMU TAP counters and rates for three VM NICs. These assignments
+are not host-learned FDB, physical carrier, speed or parent-attachment
+evidence; no LXC per-port counters or physical parent edges were invented.
+This does not establish all-guest visibility or production deployment.
 
 ## Configuration
 
@@ -160,8 +161,10 @@ cannot prove that they are removed from browser views. After a service
 restart the initial cohort re-establishes current evidence, but prior
 controller caches are outside the process-local handoff guarantee.
 There is no SSH, guest agent, host reader, database, or controller-side
-client deletion. Synthetic two-node validation does not establish
-real multi-node PVE or native UniFi UI acceptance; use a dedicated lab.
+client deletion. The synthetic ownership-handoff tests remain separate
+from the scoped real combined two-node reconnect and native API acceptance
+in the compact preview; a real live guest migration/withdrawal and physical
+topology are not established by that reconnect. Use a dedicated lab.
 
 ## Audit-only permissions
 

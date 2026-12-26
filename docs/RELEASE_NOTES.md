@@ -1,5 +1,33 @@
 # Release notes
 
+## v0.2.0-rc.1 candidate scope
+
+A separate prerelease for compact mixed RouterOS and Proxmox sources.
+Its exact source SHA, OCI index and platform digests are recorded in the
+[GitHub prerelease record](https://github.com/Stealth-ip/statferry/releases/tag/v0.2.0-rc.1)
+when promoted; the compact schema is not part of stable v0.1.0.
+
+- Compact v3 named sources, scoped multi-node PVE discovery, one process,
+  separate device identities and read-only source diagnostics.
+- Logical ordered VM/LXC slots, green eligible logical clients, scoped QEMU
+  TAP byte/rate measurements, independent source handling and conservative
+  optional cross-source ownership coordination.
+- Compact gateway WAN DHCP lease and SFP telemetry when observed, ISP/ASN,
+  and fixed safe inform rejection classifications without raw reply logging.
+- Explicit offline compatible switch/PVE state import, fixture-tested. A
+  switch-to-gateway model change is a separate fresh-state cutover, not an
+  import of the old switch identity.
+
+A bounded isolated amd64 real-source test preserved three existing adopted
+identities (one UXGA6AA gateway and two USL48 virtual switches) with native
+WAN telemetry and four scoped guest clients on green logical ports. Scope
+and remaining limits are in [compact configuration](COMPACT_CONFIG.md#verified-isolated-mixed-source-scope)
+and [compatibility](COMPATIBILITY.md). No production deployment or physical
+PVE parent links were established. Native Wi-Fi live rates can remain suppressed
+on the tested controller with an adopted virtual gateway, even when offline;
+native WAN Speed Test remains unsupported. Stable `v0.1.0` and `latest` are
+not promoted by this prerelease.
+
 ## [v0.1.0](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0)
 
 First stable release of the experimental, unofficial project.

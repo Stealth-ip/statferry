@@ -52,3 +52,12 @@ Run the separate [release checklist](PUBLIC_RELEASE.md) before promoting
 an exact digest to a version tag or advertising release compatibility.
 The [release notes](RELEASE_NOTES.md) identify the published candidates;
 a SHA image on main is not a stable release or approval to deploy.
+
+For an explicitly approved release candidate, promote the already verified
+SHA image's exact OCI index to the unused prerelease version tag (for example
+`v0.2.0-rc.1`) without rebuilding. Verify both platform manifest digests,
+anonymous pull and embedded `-version`, and record the exact source and
+immutable index in the GitHub prerelease record. A release candidate does
+not replace stable `v0.1.0` or `latest`, does not change the stable Compose
+example, and does not authorize a deployment. Keep RC image and deployment
+pins explicit and separate from stable references.
