@@ -179,3 +179,23 @@ func TestPVEStaticLogicalMACRowsAndGreenLogicalLinkDefensiveConflicts(t *testing
 		}
 	}
 }
+
+func TestCompactPVEIndependentTrafficWithoutLogicalClientDoesNotInventGreen(t *testing.T) {
+	record := identity.Record{MAC: "02:00:00:00:00:aa", Serial: "0200000000aa", Model: profile.Switch48G2, Binding: identity.Binding{SourceKind: "proxmox", SourceID: "pve", ProjectionID: "switch", Node: "a", SourceEndpoint: "https://pve.example.invalid/api2/json"}, Session: identity.Session{Adopted: true, Key: adoptedKey, Mode: identity.CBC}}
+	slot := projection.PVESlot{Slot: 1, Key: projection.PVENICKey{Kind: "qemu", VMID: 100}, Present: true, State: proxmox.Running, Traffic: &projection.PVEPortTraffic{RXBytes: 100, TXBytes: 230, HasRates: true, RXBitsPerSecond: 320, TXBitsPerSecond: 800}}
+	payload, err := buildPVEPayload(record, adoptedKey, time.Now(), projection.PVESnapshot{Fresh: true, Slots: []projection.PVESlot{slot}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if json.Unmarshal(payload, &fields) != nil {
+		t.Fatal("bad payload")
+	}
+	row := fields["port_table"].([]any)[0].(map[string]any)
+	if len(row["mac_table"].([]any)) != 0 || row["up"] != nil {
+		t.Fatal("ownership-withheld row fabricated client/green")
+	}
+	if row["rx_bytes"] != float64(100) || row["tx_bytes"] != float64(230) || row["rx_rate"] != float64(320) || row["tx_rate"] != float64(800) {
+		t.Fatal("independent measured port stats omitted")
+	}
+}

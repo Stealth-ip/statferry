@@ -9,15 +9,21 @@ import (
 )
 
 func (c CompactConfig) SupportsCompactRuntime() bool {
-	if c.Controller.ClientOwnership != nil || len(c.Sources) == 0 {
+	if len(c.Sources) == 0 || c.Controller.ClientOwnership != nil && *c.Controller.ClientOwnership != "pve-preferred" {
 		return false
 	}
+	hasPVE, hasRouter := false, false
 	for _, s := range c.Sources {
-		if s.Kind != source.Proxmox && s.Kind != source.RouterOS {
+		switch s.Kind {
+		case source.Proxmox:
+			hasPVE = true
+		case source.RouterOS:
+			hasRouter = true
+		default:
 			return false
 		}
 	}
-	return true
+	return c.Controller.ClientOwnership == nil || hasPVE && hasRouter
 }
 func (c CompactConfig) RouterOSSourceIDs() []string {
 	var out []string
@@ -30,8 +36,8 @@ func (c CompactConfig) RouterOSSourceIDs() []string {
 }
 
 // RouterOSInstance uses the existing v2 automatic mapping and profile path.
-// The compact primary is one device only. Optional reads, companion, wired
-// clients and ownership policy are not silently enabled.
+// The compact primary is one device only. Wired clients require explicit opt-in;
+// other optional reads and companion are not silently enabled.
 func (c CompactConfig) RouterOSInstance(id string) (Config, error) {
 	s, ok := c.Sources[id]
 	if !ok || s.Kind != source.RouterOS || s.Mode == nil {
@@ -61,8 +67,13 @@ func (c CompactConfig) RouterOSInstance(id string) (Config, error) {
 	if !compactPath(dir) {
 		return Config{}, ErrCompactState
 	}
+	var switched *SwitchSettings
+	if s.WiredClients != nil && s.WiredClients.enabled {
+		copy := s.WiredClients.settings
+		switched = &SwitchSettings{WiredClients: &copy}
+	}
 	instance, err := (versionedConfig{Version: 2, Source: versionedSource{Kind: source.RouterOS, ID: compactDerivedID("router", id, "primary"), RouterOS: &r},
-		Projection: versionedProjection{ID: compactDerivedID("primary", id, "routeros"), Profile: model, InformURL: string(c.Controller.InformURL), InformInterval: c.Controller.InformInterval, StateDir: dir}, Polling: c.Polling}).translate()
+		Projection: versionedProjection{ID: compactDerivedID("primary", id, "routeros"), Profile: model, Switch: switched, InformURL: string(c.Controller.InformURL), InformInterval: c.Controller.InformInterval, StateDir: dir}, Polling: c.Polling}).translate()
 	if err != nil {
 		return Config{}, err
 	}
@@ -86,4 +97,8 @@ func (c CompactConfig) ConfiguredInstances() ([]Config, error) {
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+func (c CompactConfig) PreferPVEClients() bool {
+	return c.Controller.ClientOwnership != nil && *c.Controller.ClientOwnership == "pve-preferred"
 }

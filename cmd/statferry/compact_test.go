@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-func TestCompactV3CLIUnsupportedOwnershipIsLocalCheckOnly(t *testing.T) {
+func TestCompactV3CLIUnsupportedDiagnosticModesRemainLocal(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -42,7 +42,7 @@ sources:
     auth: {id: 'PRIVATE-USER@pve!audit', secret_file: %s}
 `, state, server.URL, ca, secret, server.URL, ca, secret)
 	cfg := writeFixture(t, dir, "compact.yaml", []byte(body))
-	for _, mode := range []string{"-check", "", "-doctor", "-inspect-ports", "-init-companion", "-synthetic", "-compare-snmp", "-report-wan-media", "-trace-port-speed"} {
+	for _, mode := range []string{"-check", "-inspect-ports", "-init-companion", "-synthetic", "-compare-snmp", "-report-wan-media", "-trace-port-speed"} {
 		t.Run(mode, func(t *testing.T) {
 			args := []string{"-config", cfg}
 			if mode != "" {

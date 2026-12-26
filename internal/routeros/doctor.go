@@ -102,6 +102,8 @@ func (c *Collector) Diagnose(parent context.Context, settings config.Config) []D
 	companionSlots := [8]string{}
 	var switchSlots []config.LANPort
 	var switchSFP string
+	var wiredDoctor *config.WiredClients
+	var wiredPorts map[string]bool
 	if len(gateway) == 0 {
 		bridge := ""
 		if settings.Companion != nil && settings.Companion.WiredClients != nil {
@@ -132,6 +134,17 @@ func (c *Collector) Diagnose(parent context.Context, settings config.Config) []D
 			for _, port := range switchSlots {
 				if port.Slot == 10 {
 					switchSFP = port.CounterSource
+				}
+			}
+			if c.bridgeClientEvidenceOnly && settings.Switch != nil && settings.Switch.WiredClients != nil {
+				copy := *settings.Switch.WiredClients
+				copy.Bridge = mapping.Bridge()
+				wiredDoctor = &copy
+				wiredPorts = map[string]bool{}
+				for _, port := range switchSlots {
+					if mapping.SwitchLANPort(port.Slot) && members[port.CounterSource] == 1 {
+						wiredPorts[port.CounterSource] = true
+					}
 				}
 			}
 		} else {
@@ -236,6 +249,16 @@ func (c *Collector) Diagnose(parent context.Context, settings config.Config) []D
 		return append(checks, DoctorCheck{"WARN", "Optional sensor diagnostics interrupted by RouterOS timeout or transport loss"})
 	}
 
+	if wiredDoctor != nil && available() {
+		rows := s.wiredClients(*wiredDoctor, inventory, map[string]bool{}, map[string]bool{})
+		count := 0
+		for _, row := range rows {
+			if wiredPorts[row.Interface] {
+				count++
+			}
+		}
+		add(rows != nil && available(), false, fmt.Sprintf("Wired client forwarding read: %d eligible downstream candidates", count), "Optional wired client forwarding evidence unavailable")
+	}
 	// Current sensor readings are diagnostic evidence only. Probe configured
 	// or resolved sources without enabling any feature or changing settings.
 	if len(inventory) != 0 {

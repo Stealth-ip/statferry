@@ -38,10 +38,11 @@ func runCompactRouterOSWorker(ctx context.Context, settings config.Config, root 
 		}
 		var err error
 		if settings.Mode == config.ModeSwitchOnly {
-			err = runSwitchOnlyWithOpener(ctx, settings, logger, false, version, opener)
+			err = runSwitchOnlyWithOpener(ctx, settings, logger, false, version, opener, root.coord)
 		} else {
 			err = runCompactRouterGateway(ctx, settings, logger, version, opener)
 		}
+		root.coord.MarkRouterAttempt(settings.Projection.Binding.SourceID)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -93,7 +94,7 @@ func runCompactRouterGateway(ctx context.Context, settings config.Config, logger
 
 func runCompactRuntime(ctx context.Context, c *config.CompactConfig, logger *slog.Logger, version string) error {
 	if !c.SupportsCompactRuntime() {
-		return errors.New("compact runtime currently excludes client ownership policy; use -check")
+		return errors.New("compact runtime configuration not supported")
 	}
 	root := &compactIdentityRoot{config: c, coord: projection.NewDynamicPVEMulti()}
 	defer root.close()
@@ -109,6 +110,15 @@ func runCompactRuntime(ctx context.Context, c *config.CompactConfig, logger *slo
 			return err
 		}
 		routers = append(routers, s)
+	}
+	var wiredSources []string
+	for _, r := range routers {
+		if r.Switch != nil && r.Switch.WiredClients != nil {
+			wiredSources = append(wiredSources, r.Projection.Binding.SourceID)
+		}
+	}
+	if err := root.coord.ConfigureClientOwnership(c.PreferPVEClients(), wiredSources, len(c.PVESourceIDs()) > 0); err != nil {
+		return err
 	}
 	child, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -143,7 +153,7 @@ func runCompactRuntime(ctx context.Context, c *config.CompactConfig, logger *slo
 // does not connect to the controller or create a root lock/state directory.
 func runCompactDoctor(ctx context.Context, c *config.CompactConfig, out io.Writer) int {
 	if !c.SupportsCompactRuntime() {
-		fmt.Fprintln(out, "FAIL Compact doctor does not implement client ownership policy; use -check.")
+		fmt.Fprintln(out, "FAIL Compact doctor configuration not supported.")
 		return 1
 	}
 	if _, _, err := compactConfiguredPreflight(c); err != nil {
@@ -179,6 +189,9 @@ func runCompactDoctor(ctx context.Context, c *config.CompactConfig, out io.Write
 				return
 			}
 			defer collector.Close()
+			if settings.Switch != nil && settings.Switch.WiredClients != nil {
+				collector.UseBridgeClientEvidenceOnly()
+			}
 			fmt.Fprintf(&r.out, "INFO RouterOS source %d\n", i+1)
 			for _, check := range collector.Diagnose(ctx, settings) {
 				fmt.Fprintf(&r.out, "%s %s\n", check.Status, check.Message)

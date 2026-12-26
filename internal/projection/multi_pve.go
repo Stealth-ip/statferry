@@ -29,9 +29,10 @@ type pveMultiNode struct {
 	guests     map[int]bool
 	// Claims are potential wire ownership, not FDB. Reserve before a request:
 	// a transport error does not prove the controller did not process a frame.
-	claims   map[claimKey]bool
-	sequence uint64
-	inFlight bool
+	claims        map[claimKey]bool
+	logicalClaims map[string]bool
+	sequence      uint64
+	inFlight      bool
 }
 type PVEMultiReport struct {
 	ConflictingSlots     int
@@ -47,10 +48,14 @@ const MaxDynamicPVEScopes = 64
 // PVEMulti coordinates current ordered projections and conservative
 // process-local handoff ownership. No source or controller I/O under mu.
 type PVEMulti struct {
-	mu       sync.Mutex
-	nodes    []pveMultiNode
-	dynamic  bool
-	reserved map[string]bool
+	mu                         sync.Mutex
+	nodes                      []pveMultiNode
+	dynamic                    bool
+	reserved                   map[string]bool
+	routers                    map[string]*routerClientOwner
+	preferPVE                  bool
+	routerInitial              map[string]bool
+	needPVEInitial, pveInitial bool
 }
 
 func NewPVEMulti(scopes []PVEMultiScope) (*PVEMulti, error) {
@@ -204,11 +209,7 @@ func (c *PVEMulti) Withdraw(index int) {
 func (c *PVEMulti) freshSnapshots(now time.Time) []PVESnapshot {
 	// A caller can capture now before another poll commits. Evaluate against
 	// the latest committed timestamp rather than destroying a newer sample.
-	for _, n := range c.nodes {
-		if now.Before(n.observedAt) {
-			now = n.observedAt
-		}
-	}
+	now = c.evaluationTime(now)
 	out := make([]PVESnapshot, len(c.nodes))
 	for i := range c.nodes {
 		n := &c.nodes[i]
@@ -325,12 +326,14 @@ func (c *PVEMulti) Prepare(index int, now time.Time) (PVESnapshot, func(bool), P
 	out := all[index]
 	var report PVEMultiReport
 	macCount, guestCount := c.factCounts(all)
+	routerCounts := c.routerCounts(now)
 	reserved := c.reservedMACs()
 	var blockedBaselines []PVENICKey
 	if out.Fresh && (macCount[n.scope.KnownMAC] > 0 || macCount[n.scope.ParentMAC] > 0) {
 		out.UplinkConflict = true
 	}
 	sent := map[claimKey]bool{}
+	sentLogical := map[string]bool{}
 	for i := range out.Slots {
 		s := &out.Slots[i]
 		mac := n.nics[s.Key]
@@ -344,6 +347,22 @@ func (c *PVEMulti) Prepare(index int, now time.Time) (PVESnapshot, func(bool), P
 			blockedBaselines = append(blockedBaselines, s.Key)
 			continue
 		}
+		// Router FDB/display ownership does not dispute measured QEMU TAP
+		// counters. Hold only the logical row (and hence green) across the
+		// cross-source conflict/ACK barrier; retain independent traffic and
+		// its baseline. PVE-to-PVE NIC ambiguity still clears both.
+		if s.LogicalClient != nil {
+			switch {
+			case !c.clientsReady():
+				s.LogicalClient = nil
+			case routerCounts[mac] > 1 || routerCounts[mac] == 1 && !c.preferPVE:
+				s.LogicalClient = nil
+				report.ConflictingSlots++
+			case c.outstandingRouterMAC("", mac):
+				s.LogicalClient = nil
+				report.WaitingForWithdrawal++
+			}
+		}
 		if s.LogicalClient == nil && s.Traffic == nil {
 			continue
 		}
@@ -356,6 +375,9 @@ func (c *PVEMulti) Prepare(index int, now time.Time) (PVESnapshot, func(bool), P
 		}
 		for _, key := range keys {
 			sent[key] = true
+		}
+		if s.LogicalClient != nil {
+			sentLogical[mac] = true
 		}
 	}
 	// Bound unresolved claims without forgetting any potentially accepted
@@ -374,6 +396,7 @@ func (c *PVEMulti) Prepare(index int, now time.Time) (PVESnapshot, func(bool), P
 			blockedBaselines = append(blockedBaselines, out.Slots[i].Key)
 		}
 		sent = map[claimKey]bool{}
+		sentLogical = map[string]bool{}
 		report.PendingLimit = true
 	}
 	n.layout.clearTrafficBaselines(blockedBaselines)
@@ -382,6 +405,12 @@ func (c *PVEMulti) Prepare(index int, now time.Time) (PVESnapshot, func(bool), P
 	}
 	for key := range sent {
 		n.claims[key] = true
+	}
+	if n.logicalClaims == nil {
+		n.logicalClaims = map[string]bool{}
+	}
+	for mac := range sentLogical {
+		n.logicalClaims[mac] = true
 	}
 	n.sequence++
 	n.inFlight = true
@@ -394,6 +423,7 @@ func (c *PVEMulti) Prepare(index int, now time.Time) (PVESnapshot, func(bool), P
 			node.inFlight = false
 			if accepted {
 				node.claims = sent
+				node.logicalClaims = sentLogical
 			}
 		}
 	}
@@ -404,6 +434,17 @@ func (c *PVEMulti) Prepare(index int, now time.Time) (PVESnapshot, func(bool), P
 // inform. A current PVE configuration or unresolved sent claim using this
 // MAC blocks admission, rather than inventing a replacement identity.
 func (c *PVEMulti) ReserveDeviceMAC(mac string) error {
+	return c.reserveDeviceMAC(mac, identity.Binding{}, false)
+}
+
+// ReservePVEDeviceMAC allows ordinary physical RouterOS FDB learning of
+// an explicitly declared PVE bridge identity, but never an outstanding
+// client row or conflicting PVE guest. Generated identities fail closed
+// on either kind of current client observation.
+func (c *PVEMulti) ReservePVEDeviceMAC(mac string, binding identity.Binding) error {
+	return c.reserveDeviceMAC(mac, binding, binding.BridgeMAC == mac)
+}
+func (c *PVEMulti) reserveDeviceMAC(mac string, binding identity.Binding, physical bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.dynamic || !identity.ValidCompanionMAC(mac) {
@@ -412,7 +453,7 @@ func (c *PVEMulti) ReserveDeviceMAC(mac string) error {
 	now := time.Now()
 	all := c.freshSnapshots(now)
 	for i, n := range c.nodes {
-		if n.scope.KnownMAC == mac || n.scope.ParentMAC == mac || n.claims[claimKey{mac: mac}] {
+		if n.scope.KnownMAC == mac && n.scope.Binding != binding || n.scope.ParentMAC == mac || n.claims[claimKey{mac: mac}] {
 			return ErrMultiScope
 		}
 		if all[i].Fresh {
@@ -422,6 +463,9 @@ func (c *PVEMulti) ReserveDeviceMAC(mac string) error {
 				}
 			}
 		}
+	}
+	if c.outstandingRouterMAC("", mac) || !physical && c.routerCounts(now)[mac] > 0 {
+		return ErrMultiScope
 	}
 	c.reserved[mac] = true
 	c.clearConflictingTraffic(now)

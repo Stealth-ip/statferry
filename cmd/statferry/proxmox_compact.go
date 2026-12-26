@@ -385,7 +385,9 @@ func runCompactPVEWorker(ctx context.Context, c *config.CompactConfig, root *com
 	defer s.stopWorkers(ctx, nil, false)
 	for ctx.Err() == nil {
 		next := time.Now().Add(c.Polling.Interval)
-		if err := s.reconcile(ctx); err != nil {
+		err := s.reconcile(ctx)
+		root.coord.MarkPVEAttempt()
+		if err != nil {
 			return err
 		}
 		if !waitPVEInterval(ctx, max(time.Until(next), time.Millisecond)) {

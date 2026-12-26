@@ -40,6 +40,7 @@ type CompactSource struct {
 	Endpoint      compactText                    `yaml:"endpoint"`
 	CAFile        compactText                    `yaml:"ca_file"`
 	Auth          CompactAuth                    `yaml:"auth"`
+	WiredClients  *CompactWiredClients           `yaml:"wired_clients"`
 	Mode          *compactText                   `yaml:"mode"`
 	Bridges       []compactText                  `yaml:"bridges"`
 	Nodes         []compactText                  `yaml:"nodes"`
@@ -312,6 +313,14 @@ func (c CompactConfig) validate() error {
 			if s.Mode == nil || (*s.Mode != "switch" && *s.Mode != "gateway") || s.Bridges != nil || s.Nodes != nil || s.NodeOverrides != nil {
 				return errors.New("compact RouterOS source requires mode switch or gateway and excludes Proxmox settings")
 			}
+			if s.WiredClients != nil {
+				if *s.Mode != "switch" {
+					return errors.New("compact wired_clients requires RouterOS switch mode")
+				}
+				if err := s.WiredClients.settings.validate(true); err != nil {
+					return err
+				}
+			}
 			r := RouterOS{Endpoint: string(s.Endpoint), CAFile: string(s.CAFile)}
 			var err error
 			if origin, err = compactRouterOrigin(r); err != nil {
@@ -322,7 +331,7 @@ func (c CompactConfig) validate() error {
 			}
 		case source.Proxmox:
 			hasPVE = true
-			if s.Mode != nil || !compactNames(s.Bridges, 64) || s.Nodes != nil && !compactNames(s.Nodes, MaxPVEInstances) || len(s.NodeOverrides) > MaxPVEInstances {
+			if s.Mode != nil || s.WiredClients != nil || !compactNames(s.Bridges, 64) || s.Nodes != nil && !compactNames(s.Nodes, MaxPVEInstances) || len(s.NodeOverrides) > MaxPVEInstances {
 				return errors.New("compact Proxmox source requires valid bridges and optional distinct node selection; mode is RouterOS-only")
 			}
 			if c.Polling.Timeout > time.Minute {
