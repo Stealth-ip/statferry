@@ -34,7 +34,7 @@ type NICKey struct {
 	Index    int
 }
 
-// NIC describes configuration and optional TAP counter evidence, not a link or MAC attachment observation.
+// NIC describes configuration and optional scoped telemetry, not a link or MAC attachment observation.
 type NIC struct {
 	Key                  NICKey
 	Bridge               string
@@ -44,6 +44,7 @@ type NIC struct {
 	AdministrativelyDown bool
 	ConfigFingerprint    [32]byte // in-memory network configuration identity only
 	TAP                  *TAPSample
+	lxcRuntime           *LXCRuntimeSample
 }
 
 type VLANRange struct{ First, Last int }
@@ -64,7 +65,8 @@ type Inventory struct {
 	NodeStatusStartedAt, NodeStatusObservedAt time.Time
 	// API lists are filtered by caller VM.Audit privileges. Even a successful
 	// poll cannot establish all guests on the node unless ACLs are known.
-	VisibleOnly bool
+	VisibleOnly     bool
+	LXCEligibleNICs int // optional runtime observation candidates, never proof of attachment
 }
 
 // Optional data must not fail the inventory poll or turn unknown into zero.
@@ -154,6 +156,7 @@ func (a *Adapter) Poll(parent context.Context) (Inventory, error) {
 		return Inventory{}, ErrVersion
 	}
 	var guests []Guest
+	var runtimePlans []lxcRuntimePlan
 	seen := map[int]bool{}
 	selected := 0
 	nicCount := 0
@@ -224,6 +227,14 @@ func (a *Adapter) Poll(parent context.Context) (Inventory, error) {
 			if nicCount > 4096 {
 				return Inventory{}, ErrIncomplete
 			}
+			if kind == LXC && state == Running && a.settings.LXCRuntime != nil &&
+				slices.Contains(a.settings.LXCRuntime.GuestIDs, row.VMID) {
+				if claims := eligibleLXCClaims(raw, nics); len(claims) > 0 {
+					if pid, valid := lxcStatusPID(rawStatus); valid {
+						runtimePlans = append(runtimePlans, lxcRuntimePlan{guestIndex: len(guests), path: guestPath, claims: claims, initialPID: pid, startedAt: statusStarted})
+					}
+				}
+			}
 			guests = append(guests, Guest{Kind: kind, VMID: row.VMID, State: state, NICs: nics})
 		}
 	}
@@ -235,8 +246,15 @@ func (a *Adapter) Poll(parent context.Context) (Inventory, error) {
 	if err := ctx.Err(); err != nil {
 		return Inventory{}, err
 	}
+	// Read optional namespace inventory only after all required reads have
+	// succeeded. A denied or exhausted optional request must not invalidate
+	// the required inventory or revive an old runtime sample.
+	runtimeEligible := a.observeLXCRuntime(ctx, guests, runtimePlans)
+	if err := parent.Err(); err != nil {
+		return Inventory{}, err
+	}
 	slices.SortFunc(guests, func(a, b Guest) int { return a.VMID - b.VMID })
-	return Inventory{SourceID: a.sourceID, Node: a.settings.Node, ObservedAt: time.Now(), Guests: guests, NodeUptimeSeconds: parseNodeUptime(nodeStatus.Uptime), NodeStatusStartedAt: nodeStatusStarted, NodeStatusObservedAt: nodeStatusObserved, VisibleOnly: true}, nil
+	return Inventory{SourceID: a.sourceID, Node: a.settings.Node, ObservedAt: time.Now(), Guests: guests, NodeUptimeSeconds: parseNodeUptime(nodeStatus.Uptime), NodeStatusStartedAt: nodeStatusStarted, NodeStatusObservedAt: nodeStatusObserved, VisibleOnly: true, LXCEligibleNICs: runtimeEligible}, nil
 }
 
 func (k NICKey) String() string {

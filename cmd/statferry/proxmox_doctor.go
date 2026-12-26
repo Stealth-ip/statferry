@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"time"
 
 	"statferry/internal/config"
 	"statferry/internal/identity"
@@ -58,7 +59,17 @@ func runProxmoxDoctor(ctx context.Context, settings config.Config, out io.Writer
 	if unknown > 0 {
 		fmt.Fprintln(out, "WARN Some guest states were uncertain; no active attachment can be inferred.")
 	}
-	fmt.Fprintln(out, "INFO No guest IP, link, or MAC attachment observations were made; optional QEMU TAP counters are not reported by doctor. No controller connection, inform, adoption, identity write or source change was attempted.")
+	if settings.Proxmox.LXCRuntime != nil {
+		matched, addresses := inventory.LXCRuntimeCounts(time.Now(), settings.Polling.Timeout)
+		fmt.Fprintf(out, "INFO Optional LXC namespace inventory: %d CT IDs selected; %d eligible configured NICs; %d fresh exact interface matches; %d observed unicast addresses (counts only).\n", len(settings.Proxmox.LXCRuntime.GuestIDs), inventory.LXCEligibleNICs, matched, addresses)
+		if matched < inventory.LXCEligibleNICs || matched == 0 {
+			fmt.Fprintln(out, "WARN Some optional LXC runtime evidence was unavailable or not confirmed; no absence or attachment inference is made.")
+		}
+		fmt.Fprintln(out, "INFO Namespace interface matches do not establish bridge attachment, reachability or link state. Observed addresses are not included in inform or saved state.")
+	} else {
+		fmt.Fprintln(out, "INFO No guest IP, link, or MAC attachment observations were made.")
+	}
+	fmt.Fprintln(out, "INFO Optional QEMU TAP counters are not reported by doctor. No controller connection, inform, adoption, identity write or source change was attempted.")
 	if nics > identity.PVECapacity {
 		fmt.Fprintln(out, "WARN Current NIC count exceeds the 47 guest slots; historical reservations can further reduce available capacity.")
 	}

@@ -185,3 +185,104 @@ projection:
 		t.Fatal("root token accepted")
 	}
 }
+
+func TestProxmoxLXCRuntimeDoctorCountsOnly(t *testing.T) {
+	var runtimeRequests atomic.Int32
+	var deny atomic.Bool
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.Header.Get("Authorization") != "PVEAPIToken=example@pve!audit=12345678-1234-1234-1234-123456789abc" {
+			t.Error("unexpected method/auth")
+			w.WriteHeader(500)
+			return
+		}
+		var body string
+		switch r.URL.RequestURI() {
+		case "/api2/json/version":
+			body = `{"version":"9.3.1"}`
+		case "/api2/json/nodes/example-node/status":
+			body = `{"pveversion":"pve-manager/9.3.1/example"}`
+		case "/api2/json/nodes/example-node/qemu":
+			body = `[]`
+		case "/api2/json/nodes/example-node/lxc":
+			body = `[{"vmid":105,"status":"running"}]`
+		case "/api2/json/nodes/example-node/lxc/105/status/current":
+			body = `{"vmid":105,"status":"running","pid":42}`
+		case "/api2/json/nodes/example-node/lxc/105/config?current=1":
+			body = `{"net0":"name=lxcprivate0,hwaddr=02:00:00:00:00:44,bridge=vmbr0,type=veth","description":"PRIVATE-RAW"}`
+		case "/api2/json/nodes/example-node/lxc/105/interfaces":
+			runtimeRequests.Add(1)
+			if deny.Load() {
+				w.WriteHeader(403)
+				fmt.Fprint(w, privateMarker)
+				return
+			}
+			body = `[{"name":"lxcprivate0","hardware-address":"02:00:00:00:00:44","ip-addresses":[{"ip-address-type":"inet","ip-address":"198.51.100.77","prefix":"24"}]}]`
+		default:
+			t.Error("unexpected endpoint")
+			w.WriteHeader(500)
+			return
+		}
+		fmt.Fprintf(w, `{"data":%s}`, body)
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state")
+	if err := os.Mkdir(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ca := writeFixture(t, dir, "ca", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))
+	id := writeFixture(t, dir, "id", []byte("example@pve!audit"))
+	secret := writeFixture(t, dir, "secret", []byte("12345678-1234-1234-1234-123456789abc"))
+	cfg := fmt.Sprintf(`version: 2
+source:
+  id: example-source
+  kind: proxmox
+  proxmox:
+    endpoint: %s
+    ca_file: %s
+    token_id_file: %s
+    token_secret_file: %s
+    node: example-node
+    bridges: [vmbr0]
+    guest_ids: [105]
+    lxc_runtime: {guest_ids: [105]}
+projection:
+  id: example-projection
+  profile: USL48
+  inform_url: http://192.0.2.10:8080/inform
+  state_dir: %s
+`, server.URL, ca, id, secret, state)
+	path := writeFixture(t, dir, "config.yaml", []byte(cfg))
+	var out, log bytes.Buffer
+	if code := run(t.Context(), []string{"-config", path, "-check"}, &out, &log); code != 0 || runtimeRequests.Load() != 0 {
+		t.Fatal("check queried runtime or rejected config")
+	}
+	for i, want := range []string{"1 fresh exact interface matches; 1 observed unicast addresses", "0 fresh exact interface matches; 0 observed unicast addresses"} {
+		deny.Store(i == 1)
+		out.Reset()
+		log.Reset()
+		if code := run(t.Context(), []string{"-config", path, "-doctor"}, &out, &log); code != 0 || !strings.Contains(out.String(), want) || runtimeRequests.Load() != int32(i+1) {
+			t.Fatalf("incorrect count diagnostic: %d %s", code, out.String())
+		}
+		for _, s := range []string{"198.51.100.77", "lxcprivate0", "02:00:00:00:00:44", privateMarker, server.URL} {
+			if strings.Contains(out.String()+log.String(), s) {
+				t.Fatal("doctor leaked namespace evidence")
+			}
+		}
+		if entries, err := os.ReadDir(state); err != nil || len(entries) != 0 {
+			t.Fatal("doctor wrote state")
+		}
+	}
+	for _, bad := range []string{
+		strings.Replace(cfg, "lxc_runtime: {guest_ids: [105]}", "lxc_runtime: {guest_ids: []}", 1),
+		strings.Replace(cfg, "lxc_runtime: {guest_ids: [105]}", "lxc_runtime: {guest_ids: [106]}", 1),
+		strings.Replace(cfg, "lxc_runtime: {guest_ids: [105]}", "lxc_runtime: {guest_ids: [105], enabled: true}", 1),
+	} {
+		p := writeFixture(t, dir, "invalid.yaml", []byte(bad))
+		out.Reset()
+		log.Reset()
+		if code := run(t.Context(), []string{"-config", p, "-check"}, &out, &log); code != 1 || runtimeRequests.Load() != 2 {
+			t.Fatal("invalid allowlist accepted")
+		}
+	}
+}
