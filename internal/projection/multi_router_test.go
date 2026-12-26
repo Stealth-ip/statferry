@@ -298,3 +298,38 @@ func TestCompactRouterOwnershipDisputePreservesIndependentPVETAPRates(t *testing
 		})
 	}
 }
+
+func TestCompactDeclaredRouterPhysicalIdentityWaitsOldClientButNotRawAdjacency(t *testing.T) {
+	c, scopes := dynamicClientFixture(t, true, "router-a")
+	epoch := registerRouter(t, c, "router-a", "02:00:00:00:09:01")
+	c.MarkPVEAttempt()
+	c.MarkRouterAttempt("router-a")
+	now := time.Now()
+	rows := []SwitchClientRow{routerRow(multiMAC, 2)}
+	c.ObserveRouter("router-a", epoch, 1, now, rows)
+	if allowed, ack := c.PrepareRouter("router-a", epoch, 1, now, rows); len(allowed) != 1 {
+		t.Fatal("fixture no initial client claim")
+	} else {
+		ack(false)
+	}
+	declared := routerTestBinding("new-router")
+	declared.DeviceMAC = multiMAC
+	c.ReserveKnownMACs([]string{multiMAC})
+	if err := c.ReserveRouterDeviceMAC(multiMAC, declared); err == nil {
+		t.Fatal("declared physical switch admitted over unresolved client claim")
+	}
+	if rows, ack := c.PrepareRouter("router-a", epoch, 1, now, rows); len(rows) != 0 {
+		t.Fatal("reserved device still emitted as client")
+	} else {
+		ack(true)
+	}
+	if err := c.ReserveRouterDeviceMAC(multiMAC, declared); err != nil {
+		t.Fatal("normal raw physical learning prevented declared switch after omission", err)
+	}
+	// A configured PVE guest using that identity MAC is still a conflict,
+	// unlike ordinary measured upstream physical FDB learning.
+	multiObserve(t, c, 0, multiInv(scopes, 0, now, guest(proxmox.QEMU, 100, 0, multiMAC, proxmox.Running)))
+	if err := c.ReserveRouterDeviceMAC(multiMAC, declared); err == nil {
+		t.Fatal("declared identity collision with PVE guest accepted")
+	}
+}

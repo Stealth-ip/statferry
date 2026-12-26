@@ -87,7 +87,11 @@ func (r *compactIdentityRoot) open(settings config.Config, extras []config.Confi
 		return nil, config.PVEInstanceMetadata{}, projection.ErrInventory
 	}
 	p := settings.Projection
-	state, err := identity.OpenProjection(settings.UniFi.StateDir, settings.UniFi.InformURL, p.Model, p.Binding.BridgeMAC, p.Binding)
+	explicit := p.Binding.BridgeMAC
+	if !p.IsProxmox() {
+		explicit = p.Binding.DeviceMAC
+	}
+	state, err := identity.OpenProjection(settings.UniFi.StateDir, settings.UniFi.InformURL, p.Model, explicit, p.Binding)
 	if err != nil {
 		// A binding/record mismatch is structural even after the root preflight;
 		// a per-device lock or local persistence/access failure is isolated.
@@ -106,7 +110,7 @@ func (r *compactIdentityRoot) open(settings config.Config, extras []config.Confi
 	if p.IsProxmox() {
 		err = r.coord.ReservePVEDeviceMAC(state.Current().MAC, p.Binding)
 	} else {
-		err = r.coord.ReserveDeviceMAC(state.Current().MAC)
+		err = r.coord.ReserveRouterDeviceMAC(state.Current().MAC, p.Binding)
 	}
 	if err != nil {
 		state.Close()

@@ -441,6 +441,9 @@ func (c *PVEMulti) ReserveDeviceMAC(mac string) error {
 // an explicitly declared PVE bridge identity, but never an outstanding
 // client row or conflicting PVE guest. Generated identities fail closed
 // on either kind of current client observation.
+func (c *PVEMulti) ReserveRouterDeviceMAC(mac string, binding identity.Binding) error {
+	return c.reserveDeviceMAC(mac, binding, binding.DeviceMAC == mac)
+}
 func (c *PVEMulti) ReservePVEDeviceMAC(mac string, binding identity.Binding) error {
 	return c.reserveDeviceMAC(mac, binding, binding.BridgeMAC == mac)
 }

@@ -259,7 +259,7 @@ sources:
 }
 
 func TestCompactRouterAdmissionPendingPVEClaimRetriesWithoutStoppingSibling(t *testing.T) {
-	const mac = "02:00:00:00:73:01"
+	var mac string
 	const key = "0123456789abcdef0123456789abcdef"
 	var missing atomic.Bool
 	// Existing RB5009 mapping fixture; no controller traffic until admission.
@@ -314,10 +314,13 @@ sources:
 	if err = cfg.Compact.PrepareStateDirectory(instance.UniFi.StateDir); err != nil {
 		t.Fatal(err)
 	}
-	state, err := identity.OpenProjection(instance.UniFi.StateDir, instance.UniFi.InformURL, instance.Projection.Model, mac, instance.Projection.Binding)
+	state, err := identity.OpenProjection(instance.UniFi.StateDir, instance.UniFi.InformURL, instance.Projection.Model, "", instance.Projection.Binding)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Use the actual generated identity; a configured explicit MAC has a
+	// separate immutable binding and must never masquerade as generated.
+	mac = state.Current().MAC
 	if err = state.SaveSession(identity.Session{Adopted: true, Key: key, Mode: identity.CBC}); err != nil {
 		t.Fatal(err)
 	}

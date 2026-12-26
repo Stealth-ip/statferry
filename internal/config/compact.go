@@ -36,15 +36,20 @@ type CompactAuth struct {
 	SecretFile compactText  `yaml:"secret_file"`
 }
 type CompactSource struct {
-	Kind          source.Kind                    `yaml:"kind"`
-	Endpoint      compactText                    `yaml:"endpoint"`
-	CAFile        compactText                    `yaml:"ca_file"`
-	Auth          CompactAuth                    `yaml:"auth"`
-	WiredClients  *CompactWiredClients           `yaml:"wired_clients"`
-	Mode          *compactText                   `yaml:"mode"`
-	Bridges       []compactText                  `yaml:"bridges"`
-	Nodes         []compactText                  `yaml:"nodes"`
-	NodeOverrides map[string]CompactNodeOverride `yaml:"node_overrides"`
+	Kind                 source.Kind                    `yaml:"kind"`
+	Endpoint             compactText                    `yaml:"endpoint"`
+	CAFile               compactText                    `yaml:"ca_file"`
+	Auth                 CompactAuth                    `yaml:"auth"`
+	Uplink               *compactText                   `yaml:"uplink"`
+	PortSpeed            *compactBool                   `yaml:"port_speed"`
+	PoEInventory         *compactBool                   `yaml:"poe_inventory"`
+	PoECapabilityProfile *compactText                   `yaml:"poe_capability_profile"`
+	IdentityMAC          *compactText                   `yaml:"identity_mac"`
+	WiredClients         *CompactWiredClients           `yaml:"wired_clients"`
+	Mode                 *compactText                   `yaml:"mode"`
+	Bridges              []compactText                  `yaml:"bridges"`
+	Nodes                []compactText                  `yaml:"nodes"`
+	NodeOverrides        map[string]CompactNodeOverride `yaml:"node_overrides"`
 }
 type CompactNodeOverride struct {
 	Bridges        []compactText          `yaml:"bridges"`
@@ -60,6 +65,16 @@ type compactBridgeIdentity struct {
 
 // Prevent YAML scalar coercion (numeric username, boolean node name,
 // numeric path), without modifying legacy decoding.
+type compactBool bool
+
+func (v *compactBool) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.ScalarNode || n.Tag != "!!bool" || (n.Value != "true" && n.Value != "false") {
+		return errors.New("compact measurement option requires a boolean")
+	}
+	*v = compactBool(n.Value == "true")
+	return nil
+}
+
 type compactText string
 
 func (v *compactText) UnmarshalYAML(node *yaml.Node) error {
@@ -313,6 +328,27 @@ func (c CompactConfig) validate() error {
 			if s.Mode == nil || (*s.Mode != "switch" && *s.Mode != "gateway") || s.Bridges != nil || s.Nodes != nil || s.NodeOverrides != nil {
 				return errors.New("compact RouterOS source requires mode switch or gateway and excludes Proxmox settings")
 			}
+			if s.Uplink != nil {
+				if *s.Mode != "switch" {
+					return errors.New("compact uplink requires RouterOS switch mode")
+				}
+				if err := (SwitchSettings{Uplink: string(*s.Uplink)}).validate(); err != nil {
+					return err
+				}
+			}
+			if s.PoEInventory != nil && *s.Mode != "switch" {
+				return errors.New("compact poe_inventory requires RouterOS switch mode")
+			}
+			if s.PoECapabilityProfile != nil && (*s.Mode != "switch" || string(*s.PoECapabilityProfile) != PoEProfileRB5009UPr48V || s.PoEInventory == nil || !bool(*s.PoEInventory)) {
+				return errors.New("compact PoE capability profile requires explicit switch PoE inventory and supported RB5009UPr profile")
+			}
+			if s.IdentityMAC != nil {
+				mac := string(*s.IdentityMAC)
+				if *s.Mode != "switch" || !identity.ValidCompanionMAC(mac) || bridgeMACs[mac] {
+					return errors.New("compact identity_mac requires switch mode and a unique canonical unicast MAC")
+				}
+				bridgeMACs[mac] = true
+			}
 			if s.WiredClients != nil {
 				if *s.Mode != "switch" {
 					return errors.New("compact wired_clients requires RouterOS switch mode")
@@ -331,7 +367,7 @@ func (c CompactConfig) validate() error {
 			}
 		case source.Proxmox:
 			hasPVE = true
-			if s.Mode != nil || s.WiredClients != nil || !compactNames(s.Bridges, 64) || s.Nodes != nil && !compactNames(s.Nodes, MaxPVEInstances) || len(s.NodeOverrides) > MaxPVEInstances {
+			if s.Mode != nil || s.WiredClients != nil || s.IdentityMAC != nil || s.Uplink != nil || s.PortSpeed != nil || s.PoEInventory != nil || s.PoECapabilityProfile != nil || !compactNames(s.Bridges, 64) || s.Nodes != nil && !compactNames(s.Nodes, MaxPVEInstances) || len(s.NodeOverrides) > MaxPVEInstances {
 				return errors.New("compact Proxmox source requires valid bridges and optional distinct node selection; mode is RouterOS-only")
 			}
 			if c.Polling.Timeout > time.Minute {

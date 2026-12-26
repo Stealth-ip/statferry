@@ -315,12 +315,16 @@ func (m *CompactStateMetadata) InspectInstance(s Config) (PVEInstanceMetadata, e
 		return PVEInstanceMetadata{}, ErrCompactState
 	}
 	m.aliases[alias] = s.UniFi.StateDir
-	mac, err := identity.InspectProjectionMAC(s.UniFi.StateDir, s.UniFi.InformURL, p.Model, p.Binding.BridgeMAC, p.Binding)
+	explicit := p.Binding.BridgeMAC
+	if !p.IsProxmox() {
+		explicit = p.Binding.DeviceMAC
+	}
+	mac, err := identity.InspectProjectionMAC(s.UniFi.StateDir, s.UniFi.InformURL, p.Model, explicit, p.Binding)
 	if err != nil {
 		return PVEInstanceMetadata{}, err
 	}
 	if mac == "" {
-		mac = p.Binding.BridgeMAC
+		mac = explicit
 	}
 	if existing := m.macDir[mac]; mac != "" && existing != "" && existing != s.UniFi.StateDir {
 		return PVEInstanceMetadata{}, ErrCompactState

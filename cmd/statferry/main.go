@@ -31,7 +31,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	const usage = "Usage: statferry -version | statferry -config FILE [-check | -doctor | -init-companion | -synthetic | -compare-snmp | -inspect-ports | -trace-port-speed] [-report-wan-media]"
+	const usage = "Usage: statferry -version | statferry -config FILE [-check | -doctor | -migration-plan OLD | -migration-import OLD | -init-companion | -synthetic | -compare-snmp | -inspect-ports | -trace-port-speed] [-report-wan-media]"
 	version := runningVersion()
 	if len(args) == 1 && args[0] == "-version" {
 		fmt.Fprintln(stdout, version)
@@ -48,13 +48,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	inspect := flags.Bool("inspect-ports", false, "")
 	reportWANMedia := flags.Bool("report-wan-media", false, "")
 	tracePortSpeed := flags.Bool("trace-port-speed", false, "")
+	var migrationPlan, migrationImport migrationPaths
+	flags.Var(&migrationPlan, "migration-plan", "")
+	flags.Var(&migrationImport, "migration-import", "")
 	parseErr := flags.Parse(args)
 	if errors.Is(parseErr, flag.ErrHelp) {
 		fmt.Fprintln(stdout, usage)
 		return 0
 	}
 	modes := 0
-	for _, enabled := range []bool{*initCompanion, *check, *doctor, *synthetic, *compareSNMP, *inspect} {
+	for _, enabled := range []bool{*initCompanion, *check, *doctor, *synthetic, *compareSNMP, *inspect, len(migrationPlan) > 0, len(migrationImport) > 0} {
 		if enabled {
 			modes++
 		}
@@ -62,6 +65,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if parseErr != nil || *path == "" || flags.NArg() != 0 || modes > 1 || ((*tracePortSpeed || *reportWANMedia) && modes != 0) {
 		fmt.Fprintln(stderr, usage)
 		return 2
+	}
+	if len(migrationPlan) > 0 {
+		return runCompactMigration(ctx, *path, migrationPlan, false, stdout)
+	}
+	if len(migrationImport) > 0 {
+		return runCompactMigration(ctx, *path, migrationImport, true, stdout)
 	}
 	if *doctor {
 		return runDoctor(ctx, *path, stdout)

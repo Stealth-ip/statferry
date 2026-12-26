@@ -44,6 +44,16 @@ func (c CompactConfig) RouterOSInstance(id string) (Config, error) {
 		return Config{}, errors.New("compact RouterOS source is outside configured scope")
 	}
 	r := RouterOS{Endpoint: string(s.Endpoint), CAFile: string(s.CAFile), PasswordFile: string(s.Auth.SecretFile)}
+	if s.PortSpeed != nil {
+		r.PortSpeed = bool(*s.PortSpeed)
+	}
+	if s.PoEInventory != nil {
+		r.PoEInventory = bool(*s.PoEInventory)
+	}
+	if s.PoECapabilityProfile != nil {
+		r.PoECapabilityProfile = string(*s.PoECapabilityProfile)
+	}
+
 	if s.Auth.ID != nil {
 		r.inlineUsername = string(*s.Auth.ID)
 	}
@@ -68,9 +78,21 @@ func (c CompactConfig) RouterOSInstance(id string) (Config, error) {
 		return Config{}, ErrCompactState
 	}
 	var switched *SwitchSettings
+	if s.IdentityMAC != nil || s.Uplink != nil {
+		switched = &SwitchSettings{}
+		if s.IdentityMAC != nil {
+			switched.MAC = string(*s.IdentityMAC)
+		}
+		if s.Uplink != nil {
+			switched.Uplink = string(*s.Uplink)
+		}
+	}
 	if s.WiredClients != nil && s.WiredClients.enabled {
 		copy := s.WiredClients.settings
-		switched = &SwitchSettings{WiredClients: &copy}
+		if switched == nil {
+			switched = &SwitchSettings{}
+		}
+		switched.WiredClients = &copy
 	}
 	instance, err := (versionedConfig{Version: 2, Source: versionedSource{Kind: source.RouterOS, ID: compactDerivedID("router", id, "primary"), RouterOS: &r},
 		Projection: versionedProjection{ID: compactDerivedID("primary", id, "routeros"), Profile: model, Switch: switched, InformURL: string(c.Controller.InformURL), InformInterval: c.Controller.InformInterval, StateDir: dir}, Polling: c.Polling}).translate()
@@ -78,6 +100,9 @@ func (c CompactConfig) RouterOSInstance(id string) (Config, error) {
 		return Config{}, err
 	}
 	instance.Projection.Binding.SourceEndpoint = "routeros+tls://" + origin
+	if s.IdentityMAC != nil {
+		instance.Projection.Binding.DeviceMAC = string(*s.IdentityMAC)
+	}
 	if !instance.Projection.Binding.Valid() {
 		return Config{}, errors.New("compact RouterOS origin binding invalid")
 	}
