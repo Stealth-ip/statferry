@@ -338,6 +338,11 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 				return client.Interface == uplink || members[client.Interface] != 1
 			})
 		}
+		if c.companion != nil && c.bridgeClientEvidenceOnly {
+			sample.WiredClients = slices.DeleteFunc(sample.WiredClients, func(client telemetry.WiredClient) bool {
+				return members[client.Interface] != 1 || !slices.Contains(companion.slots[:], client.Interface)
+			})
+		}
 		if conn.failed {
 			// The session cannot carry more queries. The deferred cleanup closes it.
 			return sample, parent.Err()

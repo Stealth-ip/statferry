@@ -370,7 +370,7 @@ sources:
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- runCompactRouterOSWorker(ctx, instance, root, slog.New(slog.NewTextHandler(io.Discard, nil)), "fixture")
+		done <- runCompactRouterOSWorker(ctx, instance, nil, root, slog.New(slog.NewTextHandler(io.Discard, nil)), "fixture")
 	}()
 	// Allow at least one failed admission and retry. Healthy PVE continues
 	// preparing independent logical rows; an unknown ACK retains old MAC.

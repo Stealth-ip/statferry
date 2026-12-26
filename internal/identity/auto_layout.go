@@ -83,3 +83,42 @@ func (s *Store) ClearAutomaticWANLayout() error {
 	}
 	return nil
 }
+
+// CheckCompanionWANLayout refuses an adopted unknown or conflicting slot
+// without changing proof/session state. Fresh stores may use default slot 5.
+func CheckCompanionWANLayout(dir, informURL string, binding Binding) error {
+	if err := validateProjectionRequest(Model, "", binding); err != nil {
+		return err
+	}
+	r, err := readRecord(filepath.Join(dir, recordName), false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err = matchRecord(r, informURL, Model, "", binding); err != nil {
+		return err
+	}
+	slot := r.Session.VirtualWANSlot
+	if slot == 6 {
+		return errors.New("saved WAN slot overlaps compact companion logical uplink")
+	}
+	if slot != 0 {
+		return nil
+	}
+	want := []byte("v1\n" + r.MAC + "\n5\n")
+	f, err := openPrivate(filepath.Join(dir, autoLayoutName), syscall.O_RDONLY)
+	if errors.Is(err, os.ErrNotExist) && !r.Session.Adopted {
+		return nil
+	}
+	if err != nil {
+		return errors.New("compact companion requires confirmed automatic WAN layout")
+	}
+	data, re := io.ReadAll(io.LimitReader(f, 256))
+	ce := f.Close()
+	if re != nil || ce != nil || !bytes.Equal(data, want) {
+		return errors.New("compact companion automatic WAN layout proof invalid")
+	}
+	return nil
+}

@@ -22,11 +22,21 @@ import (
 )
 
 func TestCompactPreferredClientOwnershipBidirectionalWireACK(t *testing.T) {
+	testCompactPreferredClientOwnership(t, false)
+}
+func TestCompactGatewayCompanionPreferredClientOwnershipBidirectionalWireACK(t *testing.T) {
+	testCompactPreferredClientOwnership(t, true)
+}
+func testCompactPreferredClientOwnership(t *testing.T, paired bool) {
 	const disputed = "02:00:00:00:00:24"
 	const healthy = "02:00:00:00:00:27"
 	const key = "0123456789abcdef0123456789abcdef"
 	var missing atomic.Bool
-	router, routerCA := mappingRouterFixture(t, &missing, true, "", false, "ownership-fixture", func([]string) {})
+	fault := "ownership-fixture"
+	if paired {
+		fault = "ownership-companion-fixture"
+	}
+	router, routerCA := mappingRouterFixture(t, &missing, true, "", false, fault, func([]string) {})
 	var phase atomic.Int32
 	var refuseRouter, refusePVE atomic.Bool
 	pve := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -75,6 +85,9 @@ func TestCompactPreferredClientOwnershipBidirectionalWireACK(t *testing.T) {
 	var mu sync.Mutex
 	latest := map[string]map[string]bool{}
 	adopts := map[string]int{}
+	devices := map[string]string{}
+	linked := map[string]bool{}
+	wanMeasured := false
 	routerRejected, pveRejected, pveWithheld, routerWithheld := 0, 0, 0, 0
 	var controllerURL atomic.Value
 	controller := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -97,12 +110,23 @@ func TestCompactPreferredClientOwnershipBidirectionalWireACK(t *testing.T) {
 			return
 		}
 		model, _ := msg["model"].(string)
-		if model != profile.Flex25G8PoE && model != profile.Switch48G2 {
+		if model != profile.Flex25G8PoE && model != profile.Switch48G2 && !(paired && model == profile.GatewayFiber) {
 			t.Error("unexpected device")
 			return
 		}
 		mu.Lock()
 		defer mu.Unlock()
+		mac, _ := msg["mac"].(string)
+		if devices[model] != "" && devices[model] != mac {
+			t.Error("device identity changed")
+		}
+		devices[model] = mac
+		if paired && model == profile.Flex25G8PoE && mac != "02:00:00:00:00:2a" {
+			t.Error("wrong companion binding")
+		}
+		if paired && model == profile.Switch48G2 && mac != "02:00:00:00:00:29" {
+			t.Error("wrong bridge binding")
+		}
 		if msg["default"] == true {
 			adopts[model]++
 			reply := wire.Packet{MAC: packet.MAC, Payload: []byte(fmt.Sprintf(`{"_type":"cmd","cmd":"set-adopt","key":%q,"uri":%q}`, key, controllerURL.Load().(string)))}
@@ -116,6 +140,38 @@ func TestCompactPreferredClientOwnershipBidirectionalWireACK(t *testing.T) {
 			return
 		}
 		found := map[string]bool{}
+		if paired && model == profile.GatewayFiber {
+			if rows, ok := msg["if_table"].([]any); ok && len(rows) == 1 {
+				w := rows[0].(map[string]any)
+				if w["ip"] == "1.1.1.15" && w["rx_bytes"] == float64(23) && w["tx_bytes"] == float64(13) {
+					wanMeasured = true
+				}
+			}
+		}
+		if paired && (model == profile.GatewayFiber || model == profile.Flex25G8PoE) {
+			peer := profile.GatewayFiber
+			localSlot := float64(10)
+			if model == profile.GatewayFiber {
+				peer = profile.Flex25G8PoE
+				localSlot = 6
+			}
+			lldp, _ := msg["lldp_table"].([]any)
+			for _, raw := range lldp {
+				r := raw.(map[string]any)
+				if r["chassis_id"] == devices[peer] && r["local_port_idx"] == localSlot && r["chassis_descr"] == "StatFerry logical uplink" {
+					linked[model] = true
+				}
+			}
+			for _, raw := range rows {
+				r := raw.(map[string]any)
+				if r["port_idx"] == localSlot && r["speed"] != nil {
+					t.Error("fabricated logical uplink speed")
+				}
+				if model == profile.GatewayFiber && r["rx_bytes"] == float64(15) {
+					t.Error("duplicate aggregate LAN counter")
+				}
+			}
+		}
 		for _, raw := range rows {
 			row := raw.(map[string]any)
 			table, _ := row["mac_table"].([]any)
@@ -199,9 +255,17 @@ sources:
     ca_file: %s
     auth: {id: 'lab@pve!audit', secret_file: %s}
 `, filepath.Join(dir, "state"), controllerURL.Load(), router, rca, privateMarker, pass, pve.URL, pca, secret)
+	if paired {
+		body = strings.Replace(body, "    mode: switch\n    wired_clients: {untagged_vlan: 1}", "    mode: gateway\n    companion: {identity_mac: '02:00:00:00:00:2a', wired_clients: {untagged_vlan: 1}}", 1)
+		body += "    node_overrides:\n      a:\n        bridge_identity: {bridge: vmbr0, mac: '02:00:00:00:00:29'}\n"
+	}
 	path := writeFixture(t, dir, "compact.yaml", []byte(body))
 	var out, logs bytes.Buffer
-	if code := run(t.Context(), []string{"-config", path, "-doctor"}, &out, &logs); code != 0 || !strings.Contains(out.String(), "Wired client forwarding read: 2 eligible downstream candidates") {
+	count := 2
+	if paired {
+		count = 3
+	}
+	if code := run(t.Context(), []string{"-config", path, "-doctor"}, &out, &logs); code != 0 || !strings.Contains(out.String(), fmt.Sprintf("Wired client forwarding read: %d eligible downstream candidates", count)) {
 		t.Fatalf("wired doctor %d: %s", code, out.String())
 	}
 	if _, err := os.Stat(filepath.Join(dir, "state")); !os.IsNotExist(err) {
@@ -260,6 +324,9 @@ sources:
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	if paired && (adopts[profile.GatewayFiber] != 1 || !linked[profile.GatewayFiber] || !linked[profile.Flex25G8PoE] || !wanMeasured) {
+		t.Error("paired gateway missing reciprocal logical topology")
+	}
 	if adopts[profile.Flex25G8PoE] != 1 || adopts[profile.Switch48G2] != 1 {
 		t.Error("identity re-adopted during client handoff")
 	}

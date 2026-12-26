@@ -239,54 +239,85 @@ func (c CompactConfig) CompactStatePreflight() (CompactStateMetadata, error) {
 	return m, nil
 }
 
+type compactSavedRouterRole struct {
+	model   string
+	binding identity.Binding
+	mac     string
+}
+
 func (m *CompactStateMetadata) scanRouterState(sourceDir, sourceKey string) error {
 	base := filepath.Join(sourceDir, "routeros")
 	if err := m.addDirectory(base); err != nil {
 		return err
 	}
-	entries, err := readBoundedDir(base, 1)
+	entries, err := readBoundedDir(base, 2)
 	if err != nil {
 		return ErrCompactState
 	}
-	if len(entries) == 0 {
-		return nil
+	roles := map[string]bool{}
+	// Validate all role directories (including the sibling) before opening
+	// either record. Directory iteration order is not trusted; symlinks and
+	// aliased directory inodes fail before a metadata read.
+	for _, entry := range entries {
+		role := entry.Name()
+		if (role != "primary" && role != "companion") || !entry.IsDir() {
+			return ErrCompactState
+		}
+		if err = m.addDirectory(filepath.Join(base, role)); err != nil {
+			return err
+		}
+		roles[role] = true
 	}
-	if entries[0].Name() != "primary" || !entries[0].IsDir() {
-		return ErrCompactState
+	var primary compactSavedRouterRole
+	for _, role := range []string{"primary", "companion"} {
+		if !roles[role] {
+			continue
+		}
+		record, err := m.scanRouterRole(base, sourceKey, role)
+		if err != nil {
+			return err
+		}
+		if role == "primary" {
+			primary = record
+			continue
+		}
+		if record.mac != "" && (primary.model != profile.GatewayFiber || primary.binding.SourceEndpoint != record.binding.SourceEndpoint || primary.mac == record.mac) {
+			return ErrCompactState
+		}
 	}
-	dir := filepath.Join(base, "primary")
-	if err = m.addDirectory(dir); err != nil {
-		return err
-	}
+	return nil
+}
+func (m *CompactStateMetadata) scanRouterRole(base, sourceKey, role string) (compactSavedRouterRole, error) {
+	var out compactSavedRouterRole
+	dir := filepath.Join(base, role)
 	model, b, mac, err := identity.CompactProjectionIdentityMetadata(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		rows, e := readBoundedDir(dir, 1)
 		if e != nil || len(rows) > 0 && rows[0].Name() != ".identity.lock" {
-			return ErrCompactState
+			return out, ErrCompactState
 		}
-		return nil
+		return out, nil
 	}
-	if err != nil || b.SourceKind != "routeros" || b.Node != "" || model != profile.GatewayFiber && model != profile.Flex25G8PoE ||
-		b.SourceID != compactDerivedID("router", sourceKey, "primary") || b.ProjectionID != compactDerivedID("primary", sourceKey, "routeros") || m.macDir[mac] != "" {
-		return ErrCompactState
+	if err != nil || b.SourceKind != "routeros" || b.Node != "" || model != profile.GatewayFiber && model != profile.Flex25G8PoE || b.SourceID != compactDerivedID("router", sourceKey, role) || b.ProjectionID != compactDerivedID(role, sourceKey, "routeros") || role == "companion" && (model != profile.Flex25G8PoE || b.DeviceMAC == "") || m.macDir[mac] != "" {
+		return out, ErrCompactState
 	}
 	canonical, e := compactRouterOrigin(RouterOS{Endpoint: strings.TrimPrefix(b.SourceEndpoint, "routeros+tls://")})
 	if e != nil || b.SourceEndpoint != "routeros+tls://"+canonical {
-		return ErrCompactState
+		return out, ErrCompactState
 	}
 	originNode := b.SourceEndpoint + "\x00"
-	if old := m.origins[originNode]; old != "" && old != dir {
-		return ErrCompactState
+	if old := m.origins[originNode]; old != "" && old != base {
+		return out, ErrCompactState
 	}
-	m.origins[originNode] = dir
-	alias := sourceKey + "\x00"
+	m.origins[originNode] = base
+	alias := sourceKey + "\x00" + role
 	if old := m.aliases[alias]; old != "" && old != dir {
-		return ErrCompactState
+		return out, ErrCompactState
 	}
 	m.aliases[alias] = dir
 	m.dirMAC[dir] = mac
 	m.macDir[mac] = dir
-	return nil
+	return compactSavedRouterRole{model: model, binding: b, mac: mac}, nil
 }
 
 func (m CompactStateMetadata) ReservedMACs() []string {
@@ -311,6 +342,9 @@ func (m *CompactStateMetadata) InspectInstance(s Config) (PVEInstanceMetadata, e
 	p := s.Projection
 	sourceID := filepath.Base(filepath.Dir(filepath.Dir(s.UniFi.StateDir)))
 	alias := sourceID + "\x00" + strings.ToLower(p.Binding.Node)
+	if !p.IsProxmox() {
+		alias += filepath.Base(s.UniFi.StateDir)
+	}
 	if old := m.aliases[alias]; old != "" && old != s.UniFi.StateDir {
 		return PVEInstanceMetadata{}, ErrCompactState
 	}
@@ -348,10 +382,19 @@ func (m *CompactStateMetadata) InspectInstance(s Config) (PVEInstanceMetadata, e
 		return PVEInstanceMetadata{}, err
 	}
 	originNode := origin + "\x00" + strings.ToLower(p.Binding.Node)
-	if old := m.origins[originNode]; old != "" && old != s.UniFi.StateDir {
+	originDir := s.UniFi.StateDir
+	if !p.IsProxmox() {
+		originDir = filepath.Dir(originDir)
+	}
+	if old := m.origins[originNode]; old != "" && old != originDir {
 		return PVEInstanceMetadata{}, ErrCompactState
 	}
-	m.origins[originNode] = s.UniFi.StateDir
+	m.origins[originNode] = originDir
+	if s.Companion != nil {
+		if err := identity.CheckCompanionWANLayout(s.UniFi.StateDir, s.UniFi.InformURL, p.Binding); err != nil {
+			return PVEInstanceMetadata{}, err
+		}
+	}
 	meta := PVEInstanceMetadata{Origin: origin, KnownMAC: mac}
 	if p.Uplink != nil {
 		meta.ParentMAC, meta.ParentPort = p.Uplink.ParentMAC, p.Uplink.ParentPort

@@ -153,6 +153,17 @@ func (c *Collector) Diagnose(parent context.Context, settings config.Config) []D
 		if settings.Companion != nil {
 			mapper := companionLAN{ports: settings.Companion.Ports, gateway: gateway}
 			companionSlots = mapper.resolveWithMembers(s, inventory, names, routes, mapping.bridge, members, mapping.wanPath).slots
+			if c.bridgeClientEvidenceOnly && settings.Companion.WiredClients != nil {
+				copy := *settings.Companion.WiredClients
+				copy.Bridge = mapping.Bridge()
+				wiredDoctor = &copy
+				wiredPorts = map[string]bool{}
+				for _, name := range companionSlots {
+					if name != "" && members[name] == 1 {
+						wiredPorts[name] = true
+					}
+				}
+			}
 		}
 	} else {
 		checks = append(checks, DoctorCheck{"PASS", "Explicit gateway port mapping selected"})

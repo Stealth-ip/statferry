@@ -45,11 +45,18 @@ type CompactSource struct {
 	PoEInventory         *compactBool                   `yaml:"poe_inventory"`
 	PoECapabilityProfile *compactText                   `yaml:"poe_capability_profile"`
 	IdentityMAC          *compactText                   `yaml:"identity_mac"`
+	Companion            *CompactCompanion              `yaml:"companion"`
 	WiredClients         *CompactWiredClients           `yaml:"wired_clients"`
 	Mode                 *compactText                   `yaml:"mode"`
 	Bridges              []compactText                  `yaml:"bridges"`
 	Nodes                []compactText                  `yaml:"nodes"`
 	NodeOverrides        map[string]CompactNodeOverride `yaml:"node_overrides"`
+}
+
+// CompactCompanion explicitly pairs the gateway with a separate LAN projection.
+type CompactCompanion struct {
+	IdentityMAC  compactText          `yaml:"identity_mac"`
+	WiredClients *CompactWiredClients `yaml:"wired_clients"`
 }
 type CompactNodeOverride struct {
 	Bridges        []compactText          `yaml:"bridges"`
@@ -349,6 +356,18 @@ func (c CompactConfig) validate() error {
 				}
 				bridgeMACs[mac] = true
 			}
+			if s.Companion != nil {
+				mac := string(s.Companion.IdentityMAC)
+				if *s.Mode != "gateway" || !identity.ValidCompanionMAC(mac) || bridgeMACs[mac] {
+					return errors.New("compact companion requires gateway mode and a unique canonical identity_mac")
+				}
+				bridgeMACs[mac] = true
+				if s.Companion.WiredClients != nil {
+					if err := s.Companion.WiredClients.settings.validate(true); err != nil {
+						return err
+					}
+				}
+			}
 			if s.WiredClients != nil {
 				if *s.Mode != "switch" {
 					return errors.New("compact wired_clients requires RouterOS switch mode")
@@ -367,7 +386,7 @@ func (c CompactConfig) validate() error {
 			}
 		case source.Proxmox:
 			hasPVE = true
-			if s.Mode != nil || s.WiredClients != nil || s.IdentityMAC != nil || s.Uplink != nil || s.PortSpeed != nil || s.PoEInventory != nil || s.PoECapabilityProfile != nil || !compactNames(s.Bridges, 64) || s.Nodes != nil && !compactNames(s.Nodes, MaxPVEInstances) || len(s.NodeOverrides) > MaxPVEInstances {
+			if s.Mode != nil || s.Companion != nil || s.WiredClients != nil || s.IdentityMAC != nil || s.Uplink != nil || s.PortSpeed != nil || s.PoEInventory != nil || s.PoECapabilityProfile != nil || !compactNames(s.Bridges, 64) || s.Nodes != nil && !compactNames(s.Nodes, MaxPVEInstances) || len(s.NodeOverrides) > MaxPVEInstances {
 				return errors.New("compact Proxmox source requires valid bridges and optional distinct node selection; mode is RouterOS-only")
 			}
 			if c.Polling.Timeout > time.Minute {
@@ -457,7 +476,7 @@ func (c CompactConfig) validate() error {
 	}
 	for p := range parents {
 		if bridgeMACs[p.MAC] {
-			return errors.New("compact node bridge identity conflicts with a configured parent")
+			return errors.New("compact managed device identity conflicts with a configured parent")
 		}
 	}
 	if c.Controller.ClientOwnership != nil && (!hasPVE || !hasRouterOS) {

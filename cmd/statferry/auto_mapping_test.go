@@ -309,7 +309,7 @@ func mappingRouterFixture(t *testing.T, missing *atomic.Bool, full bool, bridged
 				emptyLLDPStep(), emptySTPStep(),
 				{[]string{"/system/health/print", "=.proplist=name,value,type"}, [][]string{{"!done"}}},
 			}
-			if fault == "gateway-lease-fixture" || fault == "gateway-lease-denied" {
+			if fault == "gateway-lease-fixture" || fault == "gateway-lease-denied" || fault == "ownership-companion-fixture" {
 				for i := range steps {
 					if steps[i].request[0] != "/ip/dhcp-client/print" {
 						continue
@@ -321,13 +321,18 @@ func mappingRouterFixture(t *testing.T, missing *atomic.Bool, full bool, bridged
 					}
 				}
 			}
-			if fault == "ownership-fixture" {
+			if fault == "ownership-fixture" || fault == "ownership-companion-fixture" {
 				steps[5].replies = append(steps[5].replies[:1],
 					[]string{"!re", "=bridge=lan-test", "=on-interface=renamed-lan", "=mac-address=02:00:00:00:00:27", "=dynamic=true"},
 					// Contradictory/stale FDB says bridge member, but current mapping
 					// confirms ether3 is an up physical port outside the bridge.
 					[]string{"!re", "=bridge=lan-test", "=on-interface=ether3", "=mac-address=02:00:00:00:00:28", "=dynamic=true"},
 					[]string{"!done"})
+			}
+			if fault == "ownership-companion-fixture" {
+				rows := steps[5].replies[:len(steps[5].replies)-1]
+				rows = append(rows, []string{"!re", "=bridge=lan-test", "=on-interface=renamed-lan", "=mac-address=02:00:00:00:00:29", "=dynamic=true"})
+				steps[5].replies = append(rows, []string{"!done"})
 			}
 			if full {
 				steps[2].replies[0][3] = "=default-name=sfp-sfpplus1"
@@ -341,6 +346,9 @@ func mappingRouterFixture(t *testing.T, missing *atomic.Bool, full bool, bridged
 				steps[1].replies = append(rows, []string{"!done"})
 				steps[2].replies = append(inventory, []string{"!done"})
 				steps = append(steps, routerStep{[]string{"/interface/ethernet/monitor", "=numbers=*1", "=once=", "=.proplist=name,status,rate,full-duplex,sfp-module-present,sfp-rx-power,sfp-tx-power,sfp-temperature,sfp-vendor-name"}, [][]string{{"!re", "=name=wan-test", "=status=link-ok", "=rate=1Gbps", "=full-duplex=true", "=sfp-module-present=true", "=sfp-rx-power=-21", "=sfp-tx-power=-6", "=sfp-temperature=42", "=sfp-vendor-name=Fixture"}, {"!done"}}})
+			}
+			if fault == "ownership-companion-fixture" {
+				steps = append(steps, routerStep{[]string{"/interface/ethernet/monitor", "=numbers=*2,*1", "=once=", "=.proplist=name,status,rate,full-duplex,sfp-module-present,sfp-rx-power,sfp-tx-power,sfp-temperature,sfp-vendor-name"}, [][]string{{"!done"}}})
 			}
 			if full && bridgedPort == "" && len(observed) > 0 {
 				// The compact source doctor uses the same optional physical capability

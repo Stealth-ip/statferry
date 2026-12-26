@@ -90,6 +90,12 @@ stage has a separate review and does not change a production deployment.
    telemetry and identity reconnect are verified; actual import/cutover
    and broader lifecycle/physical topology acceptance remain separate.
 
+6. **Implemented (post-RC1):** explicit paired gateway/LAN companion,
+   independent identity and exact client ownership, plus offline fixture
+   for preserving an unchanged gateway while replacing generated PVE
+   identities. Actual native physical topology after cutover remains
+   unverified; no inferred parent port is published.
+
 See [compact configuration preview](docs/COMPACT_CONFIG.md).
 
 ## Later

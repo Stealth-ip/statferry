@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 
+	"statferry/internal/identity"
 	"statferry/internal/profile"
 	"statferry/internal/source"
 )
@@ -110,7 +111,44 @@ func (c CompactConfig) RouterOSInstance(id string) (Config, error) {
 	if !instance.Projection.Binding.Valid() {
 		return Config{}, errors.New("compact RouterOS origin binding invalid")
 	}
+	if s.Companion != nil {
+		if model != profile.GatewayFiber {
+			return Config{}, errors.New("compact companion requires gateway")
+		}
+		companion, err := c.RouterOSCompanionInstance(id, instance)
+		if err != nil {
+			return Config{}, err
+		}
+		instance.Companion = &Companion{MAC: companion.Projection.Binding.DeviceMAC, StateDir: companion.UniFi.StateDir}
+		if s.Companion.WiredClients != nil && s.Companion.WiredClients.enabled {
+			copy := s.Companion.WiredClients.settings
+			instance.Companion.WiredClients = &copy
+		}
+	}
 	return instance, nil
+}
+
+// RouterOSCompanionInstance creates a second immutable projection of the
+// same measured source; the existing primary IDs and binding never change.
+func (c CompactConfig) RouterOSCompanionInstance(id string, primary Config) (Config, error) {
+	s, ok := c.Sources[id]
+	if !ok || s.Kind != source.RouterOS || s.Companion == nil || primary.Projection == nil || primary.Projection.Model != profile.GatewayFiber {
+		return Config{}, errors.New("compact companion unavailable")
+	}
+	b := primary.Projection.Binding
+	b.SourceID = compactDerivedID("router", id, "companion")
+	b.ProjectionID = compactDerivedID("companion", id, "routeros")
+	b.DeviceMAC = string(s.Companion.IdentityMAC)
+	dir := filepath.Join(string(c.StateRoot), "sources", id, "routeros", "companion")
+	if !b.Valid() || !identity.ValidCompanionMAC(b.DeviceMAC) || !compactPath(dir) {
+		return Config{}, ErrCompactState
+	}
+	out := primary
+	out.Companion, out.Switch = nil, nil
+	out.Mode = ModeSwitchOnly
+	out.Projection = &Projection{Model: profile.Flex25G8PoE, Binding: b}
+	out.UniFi.StateDir = dir
+	return out, nil
 }
 
 func (c CompactConfig) ConfiguredInstances() ([]Config, error) {
@@ -124,6 +162,13 @@ func (c CompactConfig) ConfiguredInstances() ([]Config, error) {
 			return nil, err
 		}
 		out = append(out, r)
+		if r.Companion != nil {
+			companion, err := c.RouterOSCompanionInstance(id, r)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, companion)
+		}
 	}
 	return out, nil
 }
