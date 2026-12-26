@@ -337,9 +337,14 @@ func (c CompactConfig) validate() error {
 				return err
 			}
 			knownNodes += len(s.Nodes)
+			for _, name := range s.Nodes {
+				if !ValidPVENode(string(name)) {
+					return errors.New("compact Proxmox nodes must be exact valid node names, not route aliases")
+				}
+			}
 			for _, name := range compactSortedKeys(s.NodeOverrides) {
 				o := s.NodeOverrides[name]
-				if !pveName.MatchString(name) || s.Nodes != nil && !compactContains(s.Nodes, compactText(name)) {
+				if !ValidPVENode(name) || s.Nodes != nil && !compactContains(s.Nodes, compactText(name)) {
 					return errors.New("compact node_overrides requires exact valid node names within explicit nodes if set")
 				}
 				bridges := s.Bridges

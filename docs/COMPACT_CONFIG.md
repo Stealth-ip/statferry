@@ -161,13 +161,15 @@ verified `bridge_identity` is optional. Real physical MAC or uplink
 location is not inferred, and case aliases/binding changes do not
 silently create another identity. A dedicated root lock serializes
 runtime admission. Only identity/session data persists, not port slot
-positions, guest inventory or credentials.
+positions, guest inventory or source credentials.
 
 Read-only discovery/poll cohorts are bounded and concurrent; independent
 inform workers continue for healthy nodes. If a valid list removes a
 node, status/permission becomes unavailable, or its own inventory
 fails, its logical rows are withdrawn and its worker stops after one
-bounded empty adopted inform attempt. A failed list alone does not
+bounded empty adopted inform attempt. A confirmed conflicting device
+identity stops immediately without even an empty inform; unresolved
+ownership claims remain withheld. A failed list alone does not
 change membership: existing nodes can continue only through fresh
 independent exact audit/status/inventory checks. Returning nodes reuse
 their stored identity. The in-memory ownership coordinator retains

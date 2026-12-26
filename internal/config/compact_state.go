@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,8 @@ type CompactStateMetadata struct {
 	macDir      map[string]string
 	directories []os.FileInfo
 	aliases     map[string]string
+	origins     map[string]string
+	parents     map[string]bool
 }
 
 // Walk every existing ancestor with Lstat; no symlink resolution, path
@@ -103,7 +106,7 @@ func (m *CompactStateMetadata) addDirectory(path string) error {
 // Existing legacy identity files, aliases and collisions are rejected, not
 // overwritten. Missing directories are permitted without a write probe.
 func (c CompactConfig) CompactStatePreflight() (CompactStateMetadata, error) {
-	m := CompactStateMetadata{dirMAC: map[string]string{}, macDir: map[string]string{}, aliases: map[string]string{}}
+	m := CompactStateMetadata{dirMAC: map[string]string{}, macDir: map[string]string{}, aliases: map[string]string{}, origins: map[string]string{}, parents: map[string]bool{}}
 	root := string(c.StateRoot)
 	if err := inspectCompactPath(root, true); err != nil {
 		return m, err
@@ -199,6 +202,21 @@ func (c CompactConfig) CompactStatePreflight() (CompactStateMetadata, error) {
 				return m, ErrCompactState
 			}
 			m.aliases[alias] = dir
+			endpoint, e := url.Parse(b.SourceEndpoint)
+			if e != nil || endpoint.Path != "/api2/json" || endpoint.RawPath != "" {
+				return m, ErrCompactState
+			}
+			endpoint.Path = ""
+			source := Proxmox{Endpoint: endpoint.String()}
+			canonical, e := source.CanonicalOrigin()
+			if e != nil {
+				return m, ErrCompactState
+			}
+			originNode := canonical + "\x00" + strings.ToLower(b.Node)
+			if old := m.origins[originNode]; old != "" && old != dir {
+				return m, ErrCompactState
+			}
+			m.origins[originNode] = dir
 			m.dirMAC[dir] = mac
 			m.macDir[mac] = dir
 		}
@@ -210,6 +228,11 @@ func (m CompactStateMetadata) ReservedMACs() []string {
 	out := make([]string, 0, len(m.macDir))
 	for mac := range m.macDir {
 		out = append(out, mac)
+	}
+	for mac := range m.parents {
+		if m.macDir[mac] == "" {
+			out = append(out, mac)
+		}
 	}
 	return out
 }
@@ -245,9 +268,15 @@ func (m *CompactStateMetadata) InspectInstance(s Config) (PVEInstanceMetadata, e
 	if err != nil {
 		return PVEInstanceMetadata{}, err
 	}
+	originNode := origin + "\x00" + strings.ToLower(p.Binding.Node)
+	if old := m.origins[originNode]; old != "" && old != s.UniFi.StateDir {
+		return PVEInstanceMetadata{}, ErrCompactState
+	}
+	m.origins[originNode] = s.UniFi.StateDir
 	meta := PVEInstanceMetadata{Origin: origin, KnownMAC: mac}
 	if p.Uplink != nil {
 		meta.ParentMAC, meta.ParentPort = p.Uplink.ParentMAC, p.Uplink.ParentPort
+		m.parents[meta.ParentMAC] = true
 	}
 	return meta, nil
 }

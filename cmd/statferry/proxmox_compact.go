@@ -51,7 +51,7 @@ func discoverCompactPVE(ctx context.Context, c *config.CompactConfig) map[string
 	return out
 }
 
-func compactPoll(ctx context.Context, settings config.Config) (proxmox.Inventory, error) {
+func compactPoll(ctx context.Context, settings config.Config, knownMAC string) (proxmox.Inventory, error) {
 	adapter, err := proxmox.New(settings.Projection.Binding.SourceID, *settings.Proxmox, settings.Polling)
 	if err != nil {
 		return proxmox.Inventory{}, err
@@ -59,19 +59,19 @@ func compactPoll(ctx context.Context, settings config.Config) (proxmox.Inventory
 	defer adapter.Close()
 	inv, err := adapter.PollAuthorized(ctx)
 	if err == nil {
-		err = projection.CheckBridgeIdentity(inv, settings.Projection.Binding.BridgeMAC)
+		err = projection.CheckBridgeIdentity(inv, knownMAC)
 	}
 	return inv, err
 }
 
-func pollCompactCandidates(ctx context.Context, candidates []compactCandidate, onResult func(compactPollResult)) []compactPollResult {
+func pollCompactCandidates(ctx context.Context, candidates []compactCandidate, metadata map[string]config.PVEInstanceMetadata, onResult func(compactPollResult)) []compactPollResult {
 	results := make([]compactPollResult, len(candidates))
 	var wg sync.WaitGroup
 	for i, c := range candidates {
 		wg.Add(1)
 		go func(i int, c compactCandidate) {
 			defer wg.Done()
-			inv, err := compactPoll(ctx, c.settings)
+			inv, err := compactPoll(ctx, c.settings, metadata[c.settings.Projection.Binding.SourceID].KnownMAC)
 			results[i] = compactPollResult{candidate: c, inventory: inv, err: err}
 			if onResult != nil {
 				onResult(results[i])
@@ -162,7 +162,7 @@ type compactSupervisor struct {
 	logger  *slog.Logger
 }
 
-func (s *compactSupervisor) beginStopWorkers(ctx context.Context, keep map[compactNodeKey]bool, withdraw bool) func() {
+func (s *compactSupervisor) beginStopWorkers(ctx context.Context, keep map[compactNodeKey]bool, withdraw bool, unsafe map[compactNodeKey]bool) func() {
 	var wg sync.WaitGroup
 	for key, w := range s.active {
 		if keep[key] {
@@ -172,17 +172,17 @@ func (s *compactSupervisor) beginStopWorkers(ctx context.Context, keep map[compa
 		s.coord.Withdraw(w.index)
 		delete(s.active, key)
 		wg.Add(1)
-		go func(w *compactInformWorker) {
+		go func(w *compactInformWorker, mayWithdraw bool) {
 			defer wg.Done()
-			if err := w.stop(ctx, s.coord, withdraw); err != nil {
+			if err := w.stop(ctx, s.coord, mayWithdraw); err != nil {
 				s.logger.Warn("compact Proxmox worker state close failed")
 			}
-		}(w)
+		}(w, withdraw && !unsafe[key])
 	}
 	return wg.Wait
 }
 func (s *compactSupervisor) stopWorkers(ctx context.Context, keep map[compactNodeKey]bool, withdraw bool) {
-	s.beginStopWorkers(ctx, keep, withdraw)()
+	s.beginStopWorkers(ctx, keep, withdraw, nil)()
 }
 
 func (s *compactSupervisor) openWorker(c compactCandidate, metadata config.PVEInstanceMetadata, inventory proxmox.Inventory) (*compactInformWorker, error) {
@@ -287,18 +287,21 @@ func (s *compactSupervisor) reconcile(ctx context.Context) error {
 	for _, c := range candidates {
 		desired[c.key] = true
 	}
-	defer s.beginStopWorkers(ctx, desired, true)()
+	defer s.beginStopWorkers(ctx, desired, true, nil)()
 	// Existing workers receive each fresh result immediately, not after a
 	// slow sibling's inventory finishes. The map is immutable until this
 	// bounded cohort returns; the coordinator serializes concurrent facts.
 	var observationMu sync.Mutex
 	var observationErr error
-	results := pollCompactCandidates(ctx, candidates, func(r compactPollResult) {
+	results := pollCompactCandidates(ctx, candidates, metadata, func(r compactPollResult) {
 		w := s.active[r.candidate.key]
 		if w == nil {
 			return
 		}
 		if r.err != nil {
+			if errors.Is(r.err, projection.ErrBridgeIdentityConflict) && w.cancel != nil {
+				w.cancel()
+			}
 			s.coord.Withdraw(w.index)
 			return
 		}
@@ -319,6 +322,7 @@ func (s *compactSupervisor) reconcile(ctx context.Context) error {
 	}
 	now := time.Now()
 	keep := map[compactNodeKey]bool{}
+	unsafe := map[compactNodeKey]bool{}
 	var fresh []compactPollResult
 	for _, r := range results {
 		maxAge := 2*r.candidate.settings.Polling.Interval + r.candidate.settings.Polling.Timeout
@@ -326,16 +330,22 @@ func (s *compactSupervisor) reconcile(ctx context.Context) error {
 			keep[r.candidate.key] = true
 			fresh = append(fresh, r)
 		} else {
-			s.logger.Warn("compact Proxmox node inventory unavailable")
+			if errors.Is(r.err, projection.ErrBridgeIdentityConflict) {
+				unsafe[r.candidate.key] = true
+				s.logger.Warn("compact Proxmox device identity conflict; stopping without further inform")
+			} else {
+				s.logger.Warn("compact Proxmox node inventory unavailable")
+			}
 		}
 	}
 	// Stop failed/disappeared workers and attempt bounded empty informs before
 	// admitting new nodes. A failed omission retains old claims in coordinator.
-	defer s.beginStopWorkers(ctx, keep, true)()
+	defer s.beginStopWorkers(ctx, keep, true, unsafe)()
 	if ctx.Err() != nil {
 		return nil
 	}
 	if len(fresh) == 0 {
+		s.logger.Warn("no fresh compact Proxmox nodes admitted; verify scoped API access and node status")
 		return nil
 	}
 	if s.lock == nil {
@@ -482,11 +492,12 @@ func runCompactPVEDoctor(ctx context.Context, c *config.CompactConfig, out io.Wr
 	for _, c := range candidates {
 		known = append(known, c.settings)
 	}
-	if _, err = meta.PreflightInstances(known); err != nil {
+	metadata, err := meta.PreflightInstances(known)
+	if err != nil {
 		fmt.Fprintln(out, "FAIL", err.Error())
 		return 1
 	}
-	for i, r := range pollCompactCandidates(ctx, candidates, nil) {
+	for i, r := range pollCompactCandidates(ctx, candidates, metadata, nil) {
 		if r.err != nil {
 			fmt.Fprintf(out, "FAIL Proxmox node %d inventory unavailable\n", i+1)
 			failed = true

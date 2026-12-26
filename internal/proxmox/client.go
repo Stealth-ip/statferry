@@ -30,12 +30,13 @@ const maxResponse = 1 << 20
 const maxGuests = 256
 
 type Adapter struct {
-	settings config.Proxmox
-	sourceID string
-	origin   url.URL
-	auth     string
-	http     *http.Client
-	timeout  time.Duration
+	settings        config.Proxmox
+	sourceID        string
+	origin          url.URL
+	auth            string
+	http            *http.Client
+	timeout         time.Duration
+	strictDiscovery bool // compact authorization/inventory proof only
 }
 
 var _ source.Poller[Inventory] = (*Adapter)(nil)
@@ -135,7 +136,7 @@ func (a *Adapter) getQuery(ctx context.Context, path, query string, dest any) er
 	if len(data) > maxResponse {
 		return ErrResponse
 	}
-	if path == "/nodes" || path == "/access/permissions" {
+	if a.strictDiscovery || path == "/nodes" || path == "/access/permissions" {
 		var envelope map[string]json.RawMessage
 		if !distinctJSON(data) || json.Unmarshal(data, &envelope) != nil || len(envelope["data"]) == 0 ||
 			strings.TrimSpace(string(envelope["data"])) == "null" || json.Unmarshal(envelope["data"], dest) != nil {

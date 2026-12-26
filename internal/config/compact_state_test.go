@@ -86,6 +86,17 @@ func TestCompactDerivedScopeAndState(t *testing.T) {
 	if _, err = m.InspectInstance(alias); err == nil {
 		t.Fatal("case alias accepted")
 	}
+	// Renaming the compact source while retaining its same API/node must not
+	// create a second generated device identity, even with the old path dormant.
+	c.Sources["renamed"] = c.Sources["proxmox"]
+	renamed, err := c.PVEInstance("renamed", "node-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.InspectInstance(renamed); err == nil {
+		t.Fatal("same-origin source rename accepted")
+	}
+	delete(c.Sources, "renamed")
 	// A changed bridge MAC or endpoint cannot silently convert saved identity.
 	changed := a
 	copy := *a.Projection

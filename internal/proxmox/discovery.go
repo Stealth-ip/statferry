@@ -37,6 +37,7 @@ func Discover(parent context.Context, s config.CompactSource, polling config.Pol
 		return Discovery{}, err
 	}
 	defer a.Close()
+	a.strictDiscovery = true
 	ctx, cancel := context.WithTimeout(parent, polling.Timeout)
 	defer cancel()
 	var raw json.RawMessage
@@ -152,7 +153,9 @@ func (a *Adapter) PollAuthorized(parent context.Context) (Inventory, error) {
 	if err := a.checkNodePermission(ctx, a.settings.Node); err != nil {
 		return Inventory{}, err
 	}
-	return a.Poll(ctx)
+	strict := *a
+	strict.strictDiscovery = true
+	return strict.Poll(ctx)
 }
 
 // Reject duplicate JSON object keys in discovery, including privilege keys.
