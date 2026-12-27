@@ -199,3 +199,56 @@ func TestCompactPVEIndependentTrafficWithoutLogicalClientDoesNotInventGreen(t *t
 		t.Fatal("independent measured port stats omitted")
 	}
 }
+
+func TestExplicitPVEBridgeDeclaresLocalLogicalUplinkOnly(t *testing.T) {
+	const mac = "00:00:5e:00:53:77"
+	for _, tc := range []struct {
+		name                                  string
+		fresh, conflict, adopted, bound, want bool
+	}{
+		{"verified bridge", true, false, true, true, true},
+		{"stale", false, false, true, true, false},
+		{"conflict", true, true, true, true, false},
+		{"unadopted", true, false, false, true, false},
+		{"generated identity", true, false, true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := identity.Record{Model: profile.Switch48G2, MAC: mac, Binding: identity.Binding{Node: "lab-node"}, Session: identity.Session{Adopted: tc.adopted, Mode: identity.CBC}}
+			if tc.bound {
+				record.Binding.Bridge, record.Binding.BridgeMAC = "vmbr0", mac
+			}
+			payload, err := buildPVEPayload(record, adoptedKey, time.Now(), projection.PVESnapshot{Fresh: tc.fresh, UplinkConflict: tc.conflict}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]any
+			if err = json.Unmarshal(payload, &fields); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.want {
+				if fields["uplink"] != nil {
+					t.Fatal("invalid or unobserved bridge announced local uplink")
+				}
+				return
+			}
+			if fields["uplink"] != "eth47" {
+				t.Fatal("missing local logical uplink")
+			}
+			table := fields["if_table"].([]any)
+			if len(table) != 1 {
+				t.Fatal("wrong interface table")
+			}
+			row := table[0].(map[string]any)
+			if len(row) != 3 || row["name"] != "eth47" || row["mac"] != mac || row["num_port"] != float64(1) {
+				t.Fatalf("unexpected interface metadata: %v", row)
+			}
+			if len(fields["lldp_table"].([]any)) != 0 {
+				t.Fatal("invented LLDP parent")
+			}
+			port := fields["port_table"].([]any)[47].(map[string]any)
+			if port["is_uplink"] != true || port["up"] != nil || port["speed"] != nil || port["full_duplex"] != nil {
+				t.Fatal("invented carrier or speed")
+			}
+		})
+	}
+}

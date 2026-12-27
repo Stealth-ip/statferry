@@ -12,7 +12,7 @@ func TestBuiltInGeometry(t *testing.T) {
 	}{
 		{GatewayFiber, "6.0.19.36570", 7, 6},
 		{Flex25G8PoE, "7.4.12.1073", 10, 10},
-		{Switch48G2, "7.5.15.17146", 52, 48},
+		{Switch48G2, "7.6.11.17272", 52, 48},
 	} {
 		t.Run(tt.model, func(t *testing.T) {
 			p, ok := Lookup(tt.model)

@@ -52,9 +52,10 @@ func Lookup(code string) (Model, bool) {
 		return Model{Code: code, Display: "Switch Flex 2.5G 8 PoE", Firmware: "7.4.12.1073",
 			PortCount: 10, LogicalUplink: 10}, true
 	case Switch48G2:
-		// This identity and firmware metadata were verified in the synthetic
-		// Network 11.1.61 test documented in ADR 0022.
-		return Model{Code: code, Display: "Switch 48", Firmware: "7.5.15.17146",
+		// Virtual USW-24/48 firmware metadata, not installed firmware.
+		// Official USMULTUSW16POE release 7.6.11.17272 (2026-11-23):
+		// https://community.ui.com/releases/8d0d0873-3fc3-4341-bda3-ee52167b5a83
+		return Model{Code: code, Display: "Switch 48", Firmware: "7.6.11.17272",
 			PortCount: 52, LogicalUplink: 48}, true
 	default:
 		return Model{}, false

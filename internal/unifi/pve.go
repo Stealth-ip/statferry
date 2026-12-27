@@ -116,6 +116,16 @@ func buildPVEPayload(record identity.Record, key string, now time.Time, snapshot
 		rows = append(rows, row)
 	}
 	fields["port_table"] = rows
+	// The explicit bridge identity lets the controller match its own learned
+	// parent forwarding entry. Identify the local logical uplink only, so the
+	// native graph can use that independent evidence. Never claim a remote
+	// MAC, physical carrier, speed or duplex from PVE inventory alone.
+	if snapshot.Fresh && !snapshot.UplinkConflict && record.Binding.Bridge != "" &&
+		record.Binding.BridgeMAC == record.MAC && identity.ValidCompanionMAC(record.MAC) {
+		port, _ := model.Port(model.LogicalUplink)
+		fields["uplink"] = port.Interface
+		fields["if_table"] = []map[string]any{{"name": port.Interface, "mac": record.MAC, "num_port": 1}}
+	}
 	// This is a configured, child-side logical hint, not measured LLDP.
 	// It cannot establish a reciprocal physical link or parent port state.
 	if snapshot.Fresh && !snapshot.UplinkConflict && uplink != nil {
