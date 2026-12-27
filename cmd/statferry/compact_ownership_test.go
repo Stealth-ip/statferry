@@ -22,12 +22,15 @@ import (
 )
 
 func TestCompactPreferredClientOwnershipBidirectionalWireACK(t *testing.T) {
-	testCompactPreferredClientOwnership(t, false)
+	testCompactPreferredClientOwnership(t, false, false)
 }
 func TestCompactGatewayCompanionPreferredClientOwnershipBidirectionalWireACK(t *testing.T) {
-	testCompactPreferredClientOwnership(t, true)
+	testCompactPreferredClientOwnership(t, true, false)
 }
-func testCompactPreferredClientOwnership(t *testing.T, paired bool) {
+func TestCompactConntrackOptInWithoutNativeLANProofRemainsInactive(t *testing.T) {
+	testCompactPreferredClientOwnership(t, true, true)
+}
+func testCompactPreferredClientOwnership(t *testing.T, paired, accounting bool) {
 	const disputed = "02:00:00:00:00:24"
 	const healthy = "02:00:00:00:00:27"
 	const key = "0123456789abcdef0123456789abcdef"
@@ -36,7 +39,11 @@ func testCompactPreferredClientOwnership(t *testing.T, paired bool) {
 	if paired {
 		fault = "ownership-companion-fixture"
 	}
-	router, routerCA := mappingRouterFixture(t, &missing, true, "", false, fault, func([]string) {})
+	router, routerCA := mappingRouterFixture(t, &missing, true, "", false, fault, func(words []string) {
+		if accounting && (words[0] == "/ip/firewall/connection/print" || words[0] == "/ip/settings/print") {
+			t.Error("conntrack query issued without native LAN proof")
+		}
+	})
 	var phase atomic.Int32
 	var refuseRouter, refusePVE atomic.Bool
 	pve := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -281,6 +288,10 @@ sources:
 		body = strings.Replace(body, "    mode: switch\n    wired_clients: {untagged_vlan: 1}", "    mode: gateway\n    companion: {identity_mac: '02:00:00:00:00:2a', wired_clients: {untagged_vlan: 1}}", 1)
 		body += "    node_overrides:\n      a:\n        bridge_identity: {bridge: vmbr0, mac: '02:00:00:00:00:29'}\n"
 	}
+	if accounting {
+		body = strings.Replace(body, "    mode: gateway", "    mode: gateway\n    client_accounting: conntrack-observed", 1)
+		body = strings.Replace(body, "client_ownership: pve-preferred}", "client_ownership: pve-preferred, api: {endpoint: "+pve.URL+", username: reader, password_file: "+secret+", ca_file: "+pca+"}}", 1)
+	}
 	path := writeFixture(t, dir, "compact.yaml", []byte(body))
 	var out, logs bytes.Buffer
 	count := 2
@@ -289,6 +300,9 @@ sources:
 	}
 	if code := run(t.Context(), []string{"-config", path, "-doctor"}, &out, &logs); code != 0 || !strings.Contains(out.String(), fmt.Sprintf("Wired client forwarding read: %d eligible downstream candidates", count)) {
 		t.Fatalf("wired doctor %d: %s", code, out.String())
+	}
+	if accounting && !strings.Contains(out.String(), "no connection rows queried") {
+		t.Fatal("doctor did not disclose inactive accounting")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "state")); !os.IsNotExist(err) {
 		t.Fatal("doctor created state")
@@ -351,6 +365,9 @@ sources:
 	}
 	if adopts[profile.Flex25G8PoE] != 1 || adopts[profile.Switch48G2] != 1 {
 		t.Error("identity re-adopted during client handoff")
+	}
+	if accounting && !strings.Contains(logs.String(), "optional observed accounting configured") {
+		t.Fatal("runtime did not disclose optional accounting scope")
 	}
 	if strings.Contains(logs.String(), privateMarker) {
 		t.Fatal("credential leaked")

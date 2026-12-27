@@ -3,8 +3,8 @@
 ## Unreleased v0.2.0-rc.2 candidate
 
 This records a tested post-RC1 SHA build, **not a published RC2 release**.
-Promotion is deferred until mixed-source native PVE traffic is fixed
-and verified. Stable and RC1 are unchanged.
+Promotion remains deferred pending actual native mixed-source
+traffic acceptance; synthetic tests alone do not establish a fix. Stable and RC1 are unchanged.
 
 ### Candidate changes
 
@@ -23,6 +23,22 @@ and verified. Stable and RC1 are unchanged.
 - Documented Mini upstream port inference and optional actual LLDP
   observations; child-side hints alone do not establish a numeric
   upstream port in the controller.
+
+- Unreleased optional compact paired RouterOS sampled client accounting:
+  independent verified HTTPS UniFi OS Network View Only session, exact
+  matching site/native LAN and current source scope, bounded read-only
+  conntrack counters, and fresh gateway LAN MAC-table publication only.
+  No API key/administrative credentials, RouterOS feature changes or
+  physical/PVE counter synthesis. Both 5s and 10s source polling with
+  5s informs pass synthetic end-to-end wire fixtures. The actual
+  read-only role, legacy site/device-basic/network schema and normal Go
+  TLS trust were confirmed in isolated Network 11.1.61 probes. A later
+  real-source amd64 build (`4a8d45f2ca9766e2e0a1cdd12d7aa011e2e493ec`),
+  with synthetic adopted device identities, reported one comparable
+  routed-client observation, an authenticated accepted accounting inform,
+  and nonzero native download/upload on one gateway-associated client
+  across two readbacks. Real home Wi-Fi and PVE device graphs, broader
+  coverage and candidate release acceptance remain pending.
 
 ### Validation and release blocker
 
@@ -54,7 +70,10 @@ continuous discovery or measured physical uplink speed.
 - Physical port 48 speed, carrier and aggregate port traffic are not
   inferred. Mini upstream numeric port depends on reciprocal LLDP
   evidence. Gateway-mode Wi-Fi live rates and native WAN Speed Test
-  remain limitations on the tested controller.
+  remain limitations on the tested controller. The experimental sampled
+  client-accounting path is not verified as restoring all native traffic;
+  sparse frames, resets, short-lived/offloaded flows and PVE physical
+  uplinks remain outside its claims.
 
 See [Proxmox traffic evidence and limits](PROXMOX.md#optional-compact-node-aggregate-traffic)
 and [compact configuration](COMPACT_CONFIG.md).

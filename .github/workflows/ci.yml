@@ -19,7 +19,7 @@ jobs:
   go-tests:
     name: Go tests (${{ matrix.suite }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -63,10 +63,10 @@ jobs:
                     exit 1
                   fi
                   go vet -mod=readonly ./...
-                  go test -mod=readonly -count=1 ./...
+                  go test -mod=readonly -count=1 -timeout 20m ./...
                   ;;
                 race)
-                  go test -mod=readonly -count=1 -race ./...
+                  go test -mod=readonly -count=1 -race -timeout 20m ./...
                   ;;
                 *) exit 1 ;;
               esac

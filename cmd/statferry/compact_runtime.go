@@ -240,6 +240,9 @@ func runCompactDoctor(ctx context.Context, c *config.CompactConfig, out io.Write
 				collector.UseBridgeClientEvidenceOnly()
 			}
 			fmt.Fprintf(&r.out, "INFO RouterOS source %d\n", i+1)
+			if settings.ClientAccounting == config.ClientAccountingConntrackObserved {
+				fmt.Fprintln(&r.out, "INFO Optional conntrack observed accounting configured: HTTPS username/password and trust file access validated locally; runtime native LAN proof, View Only role and accounting acceptance not established; no connection rows queried.")
+			}
 			for _, check := range collector.Diagnose(ctx, settings) {
 				fmt.Fprintf(&r.out, "%s %s\n", check.Status, check.Message)
 				if check.Status == "FAIL" {

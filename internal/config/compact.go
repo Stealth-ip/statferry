@@ -26,9 +26,10 @@ type CompactConfig struct {
 	Sources    map[string]CompactSource `yaml:"sources"`
 }
 type CompactController struct {
-	InformURL       compactText   `yaml:"inform_url"`
-	InformInterval  time.Duration `yaml:"inform_interval"`
-	ClientOwnership *compactText  `yaml:"client_ownership"`
+	API             *CompactControllerAPI `yaml:"api"`
+	InformURL       compactText           `yaml:"inform_url"`
+	InformInterval  time.Duration         `yaml:"inform_interval"`
+	ClientOwnership *compactText          `yaml:"client_ownership"`
 }
 type CompactAuth struct {
 	ID         *compactText `yaml:"id"`
@@ -47,6 +48,7 @@ type CompactSource struct {
 	IdentityMAC          *compactText                   `yaml:"identity_mac"`
 	Companion            *CompactCompanion              `yaml:"companion"`
 	WiredClients         *CompactWiredClients           `yaml:"wired_clients"`
+	ClientAccounting     *compactText                   `yaml:"client_accounting"`
 	Mode                 *compactText                   `yaml:"mode"`
 	Bridges              []compactText                  `yaml:"bridges"`
 	Nodes                []compactText                  `yaml:"nodes"`
@@ -324,6 +326,7 @@ func (c CompactConfig) validate() error {
 	}]bool{}
 	knownNodes := 0
 	hasPVE, hasRouterOS := false, false
+	gatewayCount, accountingCount := 0, 0
 	for _, id := range compactSortedKeys(c.Sources) {
 		s := c.Sources[id]
 		if !compactID(id) {
@@ -372,6 +375,16 @@ func (c CompactConfig) validate() error {
 					}
 				}
 			}
+			if *s.Mode == "gateway" {
+				gatewayCount++
+			}
+			if s.ClientAccounting != nil {
+				accountingCount++
+				if *s.ClientAccounting != ClientAccountingConntrackObserved || *s.Mode != "gateway" || s.Companion == nil ||
+					s.Companion.WiredClients == nil || !s.Companion.WiredClients.enabled || s.Companion.WiredClients.settings.UntaggedVLAN != 1 {
+					return errors.New("compact client_accounting requires conntrack-observed, paired gateway mode and explicit companion wired_clients untagged_vlan: 1")
+				}
+			}
 			if s.WiredClients != nil {
 				if *s.Mode != "switch" {
 					return errors.New("compact wired_clients requires RouterOS switch mode")
@@ -390,7 +403,7 @@ func (c CompactConfig) validate() error {
 			}
 		case source.Proxmox:
 			hasPVE = true
-			if s.Mode != nil || s.Companion != nil || s.WiredClients != nil || s.IdentityMAC != nil || s.Uplink != nil || s.PortSpeed != nil || s.PoEInventory != nil || s.PoECapabilityProfile != nil || !compactNames(s.Bridges, 64) || s.Nodes != nil && !compactNames(s.Nodes, MaxPVEInstances) || len(s.NodeOverrides) > MaxPVEInstances {
+			if s.Mode != nil || s.Companion != nil || s.WiredClients != nil || s.ClientAccounting != nil || s.IdentityMAC != nil || s.Uplink != nil || s.PortSpeed != nil || s.PoEInventory != nil || s.PoECapabilityProfile != nil || !compactNames(s.Bridges, 64) || s.Nodes != nil && !compactNames(s.Nodes, MaxPVEInstances) || len(s.NodeOverrides) > MaxPVEInstances {
 				return errors.New("compact Proxmox source requires valid bridges and optional distinct node selection; mode is RouterOS-only")
 			}
 			if c.Polling.Timeout > time.Minute {
@@ -489,6 +502,25 @@ func (c CompactConfig) validate() error {
 		if err := compactCredentials(s.Auth, s.Kind); err != nil {
 			return err
 		}
+	}
+	if accountingCount > 0 && (accountingCount != 1 || gatewayCount != 1) {
+		return errors.New("compact client_accounting requires exactly one RouterOS gateway source")
+	}
+	if accountingCount == 1 {
+		if c.Controller.API == nil {
+			return errors.New("compact client_accounting requires controller.api")
+		}
+		if c.Controller.API.Site != nil && *c.Controller.API.Site == "" {
+			return errors.New("compact controller.api.site must not be empty")
+		}
+		if c.Controller.API.CAFile != nil && *c.Controller.API.CAFile == "" {
+			return errors.New("compact controller.api.ca_file must not be empty")
+		}
+		if err := c.Controller.API.Settings().Validate(); err != nil {
+			return err
+		}
+	} else if c.Controller.API != nil {
+		return errors.New("compact controller.api requires conntrack-observed client_accounting")
 	}
 	if knownNodes > MaxPVEInstances {
 		return errors.New("compact explicit node selection exceeds 8 Proxmox nodes")

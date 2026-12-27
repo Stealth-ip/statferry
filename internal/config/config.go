@@ -23,26 +23,29 @@ import (
 const ModeSwitchOnly = "switch-only"
 
 type Config struct {
-	Compact        *CompactConfig  `yaml:"-"` // version 3 compact source configuration
-	Instances      []Config        `yaml:"-"` // version 3, PVE-only independent projections
-	Projection     *Projection     `yaml:"-"`
-	Proxmox        *Proxmox        `yaml:"-"`
-	PVELLDP        *PVELLDP        `yaml:"-"` // compact node observer only
-	Mode           string          `yaml:"mode"`
-	Switch         *SwitchSettings `yaml:"switch"`
-	RouterOS       RouterOS        `yaml:"routeros"`
-	UniFi          UniFi           `yaml:"unifi"`
-	ReportWANMedia bool            `yaml:"report_wan_media"`
-	ReportWANLease bool            `yaml:"report_wan_lease"`
-	Ports          []Port          `yaml:"ports"`
-	Companion      *Companion      `yaml:"companion"`
-	Polling        Polling         `yaml:"polling"`
-	SNMP           *SNMP           `yaml:"snmp"`
-	IPFIX          *IPFIX          `yaml:"ipfix"`
-	WANMonitor     *WANMonitor     `yaml:"wan_monitor"`
+	ControllerAPI    *ControllerAPI  `yaml:"-"`
+	ClientAccounting string          `yaml:"-"` // compact paired RouterOS only
+	Compact          *CompactConfig  `yaml:"-"` // version 3 compact source configuration
+	Instances        []Config        `yaml:"-"` // version 3, PVE-only independent projections
+	Projection       *Projection     `yaml:"-"`
+	Proxmox          *Proxmox        `yaml:"-"`
+	PVELLDP          *PVELLDP        `yaml:"-"` // compact node observer only
+	Mode             string          `yaml:"mode"`
+	Switch           *SwitchSettings `yaml:"switch"`
+	RouterOS         RouterOS        `yaml:"routeros"`
+	UniFi            UniFi           `yaml:"unifi"`
+	ReportWANMedia   bool            `yaml:"report_wan_media"`
+	ReportWANLease   bool            `yaml:"report_wan_lease"`
+	Ports            []Port          `yaml:"ports"`
+	Companion        *Companion      `yaml:"companion"`
+	Polling          Polling         `yaml:"polling"`
+	SNMP             *SNMP           `yaml:"snmp"`
+	IPFIX            *IPFIX          `yaml:"ipfix"`
+	WANMonitor       *WANMonitor     `yaml:"wan_monitor"`
 }
 
 const PoEProfileRB5009UPr48V = "rb5009upr-48v"
+const ClientAccountingConntrackObserved = "conntrack-observed"
 
 type RouterOS struct {
 	inlineUsername       string // compact auth.id only; not a legacy YAML field

@@ -124,12 +124,94 @@ one directly assigned IPv4 host prefix and one matching directly connected
 active main-table route. It uses a bounded read-only address query; missing,
 denied, ambiguous or stale evidence withdraws that description. This
 does not change the controller management/adoption identity or the WAN,
-declare a physical link speed, or publish LAN/client byte counters.
-The RouterOS prefix is source evidence, not proof that the controller
-has a corresponding native network. A future client-accounting feature
-must independently verify that network, fail closed on mismatch, and
-respect the existing source ownership rules. Legacy and switch-only
-configuration behavior is unchanged.
+declare a physical link speed, or by itself publish LAN/client byte
+counters. The RouterOS prefix is source evidence, not proof that the
+controller has a corresponding native network. The independent opt-in
+accounting path below verifies that network separately and respects
+existing source ownership. Legacy and switch-only behavior is unchanged.
+
+### Optional observed client traffic (unreleased)
+
+This is a post-RC1 **experimental opt-in** path, not part of the stable
+or RC1 image and not a claim of full native Wi-Fi/PVE traffic restoration.
+Use only after explicit native acceptance of the target controller.
+One compact paired RouterOS gateway is supported, with an explicit
+native VLAN 1 companion client scope and independent UniFi OS View Only
+credentials. It works with or without a configured Proxmox source;
+existing topology ownership rules and physical counters are unchanged.
+
+Example additions to the existing compact config (retain the other
+source/identity settings and your verified companion bridge MAC):
+
+```yaml
+version: 3
+controller:
+  inform_url: http://unifi.example.invalid:8080/inform
+  api:
+    endpoint: https://unifi.example.invalid
+    username: statferry-reader
+    password_file: /secrets/unifi-reader-password
+    # ca_file: /secrets/unifi-ca.pem  # optional private CA; system trust otherwise
+    # site: default  # exact short site reference, required if multiple sites accessible
+sources:
+  mikrotik:
+    kind: routeros
+    endpoint: 192.0.2.1:8729
+    ca_file: /secrets/routeros-ca.pem
+    auth: {id: statferry, secret_file: /secrets/routeros-secret}
+    mode: gateway
+    companion:
+      identity_mac: '02:00:00:00:00:31'
+      wired_clients: {untagged_vlan: 1}
+    client_accounting: conntrack-observed
+```
+
+Create a dedicated **Network View Only** local UniFi OS user with
+no Control Plane or other application permissions. Do not use an
+Owner/Super Admin, write-capable account or API key. Specify the actual
+verified HTTPS origin, not an integration URL: certificate hostname/IP
+must match, and TLS verification cannot be disabled. Mount the password
+and optional CA read-only. The process checks the current exact View
+Only role each proof, holds only a session cookie in RAM and uses
+bounded fixed site/device-basic/native-network GETs. The sole auth POST
+is local login. Multi-site accounts require an explicit short site
+reference, not the display name. No other site's device/network records
+are queried.
+
+Only current native LAN FDB and unique reachable IPv4 ARP bindings,
+confirmed routed public IPv4 source-NAT TCP/UDP, inactive FastTrack
+and zero hardware-offloaded connections, a verified WAN lease and
+matching native controller LAN can contribute. The source is bounded
+(128 candidate bindings, 512 scoped rows, global count at most 4096,
+two-second separate session), and only comparable adjacent samples
+are accumulated. New, missing, short-lived, reset, excluded or
+offloaded flows are not charged. No firewall/routing features are
+changed and no raw connection tuples are sent to UniFi. Unknown is
+omitted; measured zero requires a comparable observation. The reported
+totals are a sampled lower bound, not complete accounting or billing
+data. The gateway's logical LAN MAC-table alone receives client-relative
+download/upload counters; these do not represent physical interface
+rates or Proxmox node-wide totals.
+
+The HTTPS proof and source evidence expire within five seconds; no stale
+accounting frame is repeated. The configured polling and inform intervals are unchanged. Only an
+already authenticated gateway's normal scheduled inform may wait for an
+in-flight accounting sample or next source generation, at most half its
+inform interval and never more than three seconds. This does not add
+inform requests or extend the five-second evidence limit (for example,
+10s source poll and 5s inform may still have ordinary frames without
+accounting). Do not shorten normal polling without
+considering router load. A failing optional proof/sample never blocks
+base source polling or other devices; category transitions, comparable
+client counts, and accepted GCM accounting inform row counts are logged
+without identities. Accepted inform is not proof of a native graph.
+An isolated Network 11.1.61 real-source test with synthetic device
+identities did show one native routed client with both download and
+upload rates. Actual home Wi-Fi and PVE device graphs remain unverified. `-doctor` validates local secret/CA access
+and existing source telemetry only, does not contact the controller or
+fetch connection rows, and cannot prove the View Only role or native
+traffic graph. See [security](SECURITY.md) and [scope ADR](adr/0027-observed-conntrack-accounting.md).
+Omit both client_accounting and controller.api to retain default behavior.
 
 With PVE guests, the explicit same-site `client_ownership: pve-preferred`
 option prevents upstream forwarding observations from competing with the

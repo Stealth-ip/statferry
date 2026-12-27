@@ -270,7 +270,12 @@ func automaticRouterFixtureWithInventory(t *testing.T, missing *atomic.Bool, ful
 
 func mappingRouterFixture(t *testing.T, missing *atomic.Bool, full bool, bridgedPort string, bridgedDefault bool, fault string, observed ...func([]string)) (string, []byte) {
 	t.Helper()
-	return routerTLSFixture(t, func(conn net.Conn) {
+	return mappingRouterFixtureWithReplies(t, missing, full, bridgedPort, bridgedDefault, fault, nil, observed...)
+}
+func mappingRouterFixtureWithReplies(t *testing.T, missing *atomic.Bool, full bool, bridgedPort string, bridgedDefault bool, fault string, override func([]string) ([][]string, bool), observed ...func([]string)) (string, []byte) {
+
+	t.Helper()
+	return routerTLSFixtureMode(t, func(conn net.Conn) {
 		reader := bufio.NewReader(conn)
 		if !serveRouterSteps(t, conn, reader, measuredPollSteps("")[:1]) {
 			return
@@ -405,12 +410,20 @@ func mappingRouterFixture(t *testing.T, missing *atomic.Bool, full bool, bridged
 				routes = append(routes, []string{"!re", "=dst-address=192.0.2.0/24", "=routing-table=main", "=active=true", "=immediate-gw=lan-test"})
 			}
 			steps = append(steps, activeRoutesStep(routes))
-			i := slices.IndexFunc(steps, func(step routerStep) bool { return slices.Equal(step.request, request) })
-			if i < 0 {
-				t.Errorf("unexpected RouterOS command: %v", request)
-				return
+			var replies [][]string
+			handled := false
+			if override != nil {
+				replies, handled = override(request)
 			}
-			for _, reply := range steps[i].replies {
+			if !handled {
+				i := slices.IndexFunc(steps, func(step routerStep) bool { return slices.Equal(step.request, request) })
+				if i < 0 {
+					t.Errorf("unexpected RouterOS command: %v", request)
+					return
+				}
+				replies = steps[i].replies
+			}
+			for _, reply := range replies {
 				var encoded []byte
 				for _, word := range reply {
 					encoded = append(append(encoded, byte(len(word))), word...)
@@ -421,7 +434,7 @@ func mappingRouterFixture(t *testing.T, missing *atomic.Bool, full bool, bridged
 				}
 			}
 		}
-	})
+	}, override != nil)
 }
 
 func TestAutomaticLayoutFreshAdoptAndRestart(t *testing.T) {

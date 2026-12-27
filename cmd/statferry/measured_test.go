@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -230,6 +231,11 @@ func TestMeasuredServiceRecoversFromSeparatePeerOutages(t *testing.T) {
 
 func routerTLSFixture(t *testing.T, serve func(net.Conn)) (string, []byte) {
 	t.Helper()
+	return routerTLSFixtureMode(t, serve, false)
+}
+func routerTLSFixtureMode(t *testing.T, serve func(net.Conn), concurrent bool) (string, []byte) {
+
+	t.Helper()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -249,6 +255,7 @@ func routerTLSFixture(t *testing.T, serve func(net.Conn)) (string, []byte) {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
+	var clients sync.WaitGroup
 	go func() {
 		defer close(done)
 		for {
@@ -257,13 +264,18 @@ func routerTLSFixture(t *testing.T, serve func(net.Conn)) (string, []byte) {
 				return
 			}
 			_ = conn.SetDeadline(time.Now().Add(time.Second))
-			serve(conn)
-			conn.Close()
+			if concurrent {
+				clients.Go(func() { defer conn.Close(); serve(conn) })
+			} else {
+				serve(conn)
+				conn.Close()
+			}
 		}
 	}()
 	t.Cleanup(func() {
 		listener.Close()
 		<-done
+		clients.Wait()
 	})
 	return listener.Addr().String(), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
