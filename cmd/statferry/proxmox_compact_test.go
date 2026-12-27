@@ -88,6 +88,9 @@ func TestCompactPVELifecycleAndScopedDoctor(t *testing.T) {
 				return
 			}
 			switch route {
+			case "network/vmbr0":
+				w.WriteHeader(http.StatusForbidden)
+				return
 			case "status":
 				body = `{"pveversion":"pve-manager/9.3.1/example","uptime":1000}`
 			case "qemu":
