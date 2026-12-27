@@ -126,9 +126,10 @@ uses bounded read-only RouterOS connection tracking and a dedicated
 local UniFi OS Network View Only session to verify the matching LAN.
 It reports only comparable sampled public IPv4 SNAT TCP/UDP traffic,
 not total client/physical-port accounting, and does not invent a rate
-when evidence is unavailable. Synthetic end-to-end wire validation and
-the isolated read-only session/schema probes are not proof of native
-Wi-Fi, PVE device graphs, or complete home traffic. No admin API key,
+when evidence is unavailable. An isolated Network 11.1.61 test with
+real RouterOS counters and synthetic device identities verified one
+native routed client reporting nonzero download and upload. This is
+not proof of native home Wi-Fi, PVE device graphs, or complete traffic. No admin API key,
 FastTrack changes, host helper or Prometheus is required or permitted
 by this path.
 

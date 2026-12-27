@@ -32,8 +32,13 @@ traffic acceptance; synthetic tests alone do not establish a fix. Stable and RC1
   physical/PVE counter synthesis. Both 5s and 10s source polling with
   5s informs pass synthetic end-to-end wire fixtures. The actual
   read-only role, legacy site/device-basic/network schema and normal Go
-  TLS trust were confirmed in isolated Network 11.1.61 probes; real-source
-  accounting and native graph acceptance remain pending.
+  TLS trust were confirmed in isolated Network 11.1.61 probes. A later
+  real-source amd64 build (`4a8d45f2ca9766e2e0a1cdd12d7aa011e2e493ec`),
+  with synthetic adopted device identities, reported one comparable
+  routed-client observation, an authenticated accepted accounting inform,
+  and nonzero native download/upload on one gateway-associated client
+  across two readbacks. Real home Wi-Fi and PVE device graphs, broader
+  coverage and candidate release acceptance remain pending.
 
 ### Validation and release blocker
 

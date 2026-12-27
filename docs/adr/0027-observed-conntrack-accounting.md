@@ -208,8 +208,10 @@ attachment or PVE node/physical-port accounting is changed. No separate
 client uptime/hostname, physical speed or guessed bytes are added.
 Existing source/ownership rules remain the topology authority.
 
-Optional status diagnostics report only throttled category transitions
-and aggregate comparable client count, never addresses/flow tuples.
+Optional status diagnostics report only throttled category transitions,
+aggregate comparable client count and accepted GCM accounting inform
+row count, never addresses/flow tuples. Inform acceptance alone does
+not establish native graph ingestion.
 Normal polling and inform intervals are unchanged. An accounting frame
 is sent at most once for a fresh source generation, never by repeating
 an older observation. At 10s normal polling and 5s inform cadence, there
@@ -225,3 +227,5 @@ availability. Validate these before a candidate release.
 RouterOS API property absence is explicit: a field requested in `.proplist` but absent has no value (see [RouterOS API Queries](https://help.mikrotik.com/docs/spaces/ROS/pages/47579160/API)). The exact batch count and data predicates also require a missing `connection-mark`, empty value, or `no-mark`; returned explicit marks invalidate that interval. This supports the actual unmarked RouterOS response without treating any other missing field as known.
 
 To avoid an equal-cadence source/inform phase lock, the optional gateway can wait once at its already scheduled successful adopted inform for current worker completion (at most half the configured interval, maximum three seconds). No extra inform or source requests, no extension of freshness; retry/adoption, non-opted-in devices and other source/companion polls are unchanged.
+
+Isolated Network 11.1.61 actual-source acceptance with synthetic adopted device identities verified one comparable routed client, an accepted authenticated accounting inform and nonzero native download/upload on one gateway-associated client across two readbacks. This is a narrow positive observation, not proof of home Wi-Fi, PVE device graphs, complete accounting or every sparse/reset case.
