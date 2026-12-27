@@ -468,10 +468,11 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 }
 
 type pollConnection struct {
-	conn    net.Conn
-	budget  io.LimitedReader
-	failed  bool
-	session session
+	conn      net.Conn
+	budget    io.LimitedReader
+	readLimit int64
+	failed    bool
+	session   session
 }
 
 func (c *pollConnection) Write(p []byte) (int, error) {
@@ -486,7 +487,10 @@ func (c *pollConnection) Write(p []byte) (int, error) {
 }
 
 func (c *pollConnection) bound(ctx context.Context) (func(), error) {
-	c.budget.N = 2 << 20
+	c.budget.N = c.readLimit
+	if c.budget.N == 0 {
+		c.budget.N = 2 << 20
+	}
 	deadline, _ := ctx.Deadline()
 	if err := c.conn.SetDeadline(deadline); err != nil {
 		return nil, err
@@ -504,6 +508,12 @@ func (c *pollConnection) bound(ctx context.Context) (func(), error) {
 }
 
 func (c *Collector) openConnection(ctx context.Context) (*pollConnection, func(), error) {
+	return c.openConnectionBudget(ctx, 2<<20, nil)
+}
+
+// openConnectionBudget keeps the same TLS and secret handling but permits a
+// strictly smaller dedicated read budget, applied before login.
+func (c *Collector) openConnectionBudget(ctx context.Context, readLimit int64, wrap func(io.Writer) io.Writer) (*pollConnection, func(), error) {
 	username, password, err := c.router.Credentials()
 	if err != nil {
 		return nil, nil, err
@@ -512,8 +522,11 @@ func (c *Collector) openConnection(ctx context.Context) (*pollConnection, func()
 	if err != nil {
 		return nil, nil, pollError(ctx, err, errConnect)
 	}
-	p := &pollConnection{conn: conn, budget: io.LimitedReader{R: conn}}
+	p := &pollConnection{conn: conn, budget: io.LimitedReader{R: conn}, readLimit: readLimit}
 	p.session = session{conn: p, reader: bufio.NewReader(&p.budget), failed: &p.failed}
+	if wrap != nil {
+		p.session.conn = wrap(p)
+	}
 	stop, err := p.bound(ctx)
 	if err != nil {
 		_ = conn.Close()

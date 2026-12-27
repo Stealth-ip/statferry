@@ -300,7 +300,7 @@ func runMeasuredPrepared(ctx context.Context, settings config.Config, state, com
 	// authenticated controller-native LAN matching is proven. The configured
 	// opt-in is not permission to publish or fetch unverified client flows.
 	if settings.ClientAccounting == config.ClientAccountingConntrackObserved {
-		logger.Warn("conntrack observed accounting inactive", "reason", "controller native LAN proof unavailable")
+		logger.Warn("conntrack observed accounting inactive", "reason", "native proof and accounting publication validation pending")
 	}
 	var wiredClients *config.WiredClients
 	if settings.Companion != nil {
@@ -493,6 +493,9 @@ func runMeasuredPrepared(ctx context.Context, settings config.Config, state, com
 		}
 		if link := settings.Companion.LogicalUplink; link != nil {
 			unifi.ConfigureLogicalUplink(client, companion, *link)
+			if settings.ClientAccounting == config.ClientAccountingConntrackObserved {
+				client.ConfigureNativeLANProof(settings.UniFi.InformInterval)
+			}
 		}
 		if tracePortSpeed {
 			companion.EnablePortSpeedTrace(companionLogger)

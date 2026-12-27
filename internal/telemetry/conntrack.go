@@ -113,7 +113,7 @@ func (t *ConntrackTracker) Observe(sample ConntrackSample) []ConntrackDelta {
 	previous := t.last
 	t.last = cloneConntrackSample(sample)
 	gap := sample.At.Sub(previous.At)
-	if previous.At.IsZero() || gap > t.maxGap || sample.Scope != previous.Scope || sample.Uptime < previous.Uptime {
+	if previous.At.IsZero() || gap > t.maxGap || sample.Scope != previous.Scope || !conntrackUptimeComparable(previous.Uptime, sample.Uptime, gap) {
 		return nil
 	}
 	oldFlows, oldBindings, ok := validConntrackSample(previous)
@@ -157,6 +157,17 @@ func (t *ConntrackTracker) Observe(sample ConntrackSample) []ConntrackDelta {
 		}
 	}
 	return out
+}
+
+// RouterOS uptime has whole-second granularity. Allow bounded sampling jitter
+// but require the router's elapsed uptime to agree with elapsed wall time.
+func conntrackUptimeComparable(before, after, elapsed time.Duration) bool {
+	if before <= 0 || after < before || elapsed <= 0 {
+		return false
+	}
+	delta := after - before
+	const tolerance = 2 * time.Second
+	return delta >= max(elapsed-tolerance, 0) && delta <= elapsed+tolerance
 }
 
 func validConntrackSample(s ConntrackSample) (map[ConntrackFlowKey]ConntrackFlow, map[string]ConntrackBinding, bool) {

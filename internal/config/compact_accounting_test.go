@@ -45,6 +45,7 @@ func TestCompactConntrackObservedOptInAndStrictScope(t *testing.T) {
 		strings.Replace(opt, "conntrack-observed", "true", 1),
 		strings.Replace(opt, "conntrack-observed", "unknown", 1),
 		strings.Replace(base, "    kind: proxmox", "    kind: proxmox\n    client_accounting: conntrack-observed", 1),
+		strings.Replace(opt, "  proxmox:", "  second-router:\n    kind: routeros\n    endpoint: 192.0.2.2:8729\n    ca_file: "+f.ca+"\n    auth: {id: statferry, secret_file: "+f.secret+"}\n    mode: gateway\n  proxmox:", 1),
 	} {
 		if _, err := Load(f.write(t, body)); err == nil {
 			t.Fatal("unsupported accounting configuration accepted")

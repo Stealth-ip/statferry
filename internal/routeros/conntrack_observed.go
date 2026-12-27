@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -20,6 +21,10 @@ import (
 // LAN matching is independently verified. It only uses the existing verified
 // read-only RouterOS session. A fresh separate session bounds total bytes and
 // isolates denial, deadline and parser failures from normal telemetry.
+const conntrackBindingMaxAge = 5 * time.Second
+const conntrackWriteBudget = 64 << 10
+const conntrackReadBudget = (512 << 10) - conntrackWriteBudget
+const conntrackCommandCap = 20 // including login
 const conntrackPath = "/ip/firewall/connection/print"
 const conntrackProjection = "=.proplist=.id,protocol,src-address,src-port,dst-address,dst-port,reply-src-address,reply-src-port,reply-dst-address,reply-dst-port,srcnat,dstnat,fasttrack,hw-offload,expected,confirmed,dying,uses-helper,seen-reply,connection-mark,orig-bytes,repl-bytes,orig-packets,repl-packets,orig-fasttrack-bytes,repl-fasttrack-bytes,orig-fasttrack-packets,repl-fasttrack-packets"
 
@@ -47,7 +52,8 @@ type conntrackInput struct {
 // Conflicting or duplicate evidence is excluded without substituting DHCP.
 func makeConntrackInput(sample telemetry.Sample, arp []telemetry.ClientObservation, wan string, vlan int) (conntrackInput, bool) {
 	input := conntrackInput{at: sample.ObservedAt, scope: telemetry.ConntrackScope{LAN: sample.LANAssociation, WANInterface: wan, NativeVLAN: vlan}}
-	if input.at.IsZero() || !sample.LANAssociation.Valid() || len(arp) == 0 {
+	now := time.Now()
+	if input.at.IsZero() || now.Before(input.at) || now.Sub(input.at) > conntrackBindingMaxAge || !sample.LANAssociation.Valid() || len(arp) == 0 {
 		return conntrackInput{}, false
 	}
 	wanCount := 0
@@ -87,7 +93,7 @@ func makeConntrackInput(sample telemetry.Sample, arp []telemetry.ClientObservati
 			badIP[a.IP] = true
 		}
 		byMAC[a.MAC], byIP[a.IP] = a.IP, a.MAC
-		if a.State == telemetry.ClientCurrent && !a.ObservedAt.Before(input.at) {
+		if a.State == telemetry.ClientCurrent && !a.ObservedAt.Before(input.at) && !a.ObservedAt.After(now) && now.Sub(a.ObservedAt) <= conntrackBindingMaxAge {
 			current[p]++
 		}
 	}
@@ -123,19 +129,22 @@ var errConntrackEvidence = errors.New("conntrack observed evidence unavailable")
 func (r conntrackReader) poll(parent context.Context, c *Collector, input conntrackInput) (telemetry.ConntrackSample, error) {
 	now := time.Now()
 	if !input.scope.Valid() || input.at.IsZero() || now.Before(input.at) ||
-		now.Sub(input.at) > min(2*c.polling.Interval+c.polling.Timeout, 30*time.Second) ||
+		now.Sub(input.at) > conntrackBindingMaxAge ||
 		len(input.bindings) == 0 || len(input.bindings) > telemetry.MaxConntrackBindings {
 		return telemetry.ConntrackSample{}, errConntrackEvidence
 	}
-	ctx, cancel := context.WithTimeout(parent, min(c.polling.Timeout, 30*time.Second))
+	ctx, cancel := context.WithTimeout(parent, min(c.polling.Timeout, 2*time.Second))
 	defer cancel()
-	s, close, err := c.openSession(ctx)
+	connection, stop, err := c.openConnectionBudget(ctx, conntrackReadBudget, func(w io.Writer) io.Writer {
+		return &conntrackCommandWriter{writer: w, remaining: conntrackCommandCap, bytes: conntrackWriteBudget}
+	})
 	if err != nil {
 		return telemetry.ConntrackSample{}, errConntrackEvidence
 	}
-	defer close()
-	sample, err := r.sample(s, input)
-	if err != nil || ctx.Err() != nil {
+	defer func() { stop(); _ = connection.conn.Close() }()
+
+	sample, err := r.sample(connection.session, input)
+	if err != nil || ctx.Err() != nil || time.Since(input.at) > conntrackBindingMaxAge {
 		return telemetry.ConntrackSample{}, errConntrackEvidence
 	}
 	return sample, nil
@@ -147,9 +156,7 @@ type conntrackOffload struct {
 
 func (s session) conntrackCount(filters ...string) (int, error) {
 	args := append([]string{conntrackPath, "=count-only="}, filters...)
-	if len(filters) > 1 {
-		args = append(args, "?#"+strings.Repeat("&", len(filters)-1))
-	}
+
 	if err := writeSentence(s.conn, args...); err != nil {
 		return 0, errConntrackEvidence
 	}
@@ -217,7 +224,7 @@ func exactMainScope(routes []activeRoute, scope telemetry.ConntrackScope) bool {
 	return defaults == 1 && connected == 1
 }
 
-func routedToWAN(routes []activeRoute, destination netip.Addr, wan string) bool {
+func routedToWAN(routes []activeRoute, destination netip.Addr, wan string) (bool, bool) {
 	best, count, match := -1, 0, false
 	for _, route := range routes {
 		if !route.prefix.Contains(destination) || route.prefix.Bits() < best {
@@ -229,7 +236,7 @@ func routedToWAN(routes []activeRoute, destination netip.Addr, wan string) bool 
 		count++
 		match = routeInterface(route.immediateGateway) == wan
 	}
-	return count == 1 && match
+	return match, count == 1
 }
 
 type conntrackFilters struct {
@@ -237,8 +244,35 @@ type conntrackFilters struct {
 	protocol string
 }
 
-func (f conntrackFilters) words() []string {
-	return []string{"?src-address=" + f.binding.IP.String(), "?srcnat=true", "?dstnat=false", "?protocol=" + f.protocol, "?confirmed=true", "?seen-reply=true", "?fasttrack=false", "?hw-offload=false", "?expected=false", "?dying=false", "?uses-helper=false"}
+// Sequential API query stack: collapse the exact IP alternatives, collapse
+// the protocol alternatives, then AND every fixed scope predicate. There is
+// no broad fallback and the request remains bounded by the binding cap.
+func conntrackBatchWords(bindings []telemetry.ConntrackBinding) []string {
+	var words []string
+	for _, b := range bindings {
+		words = append(words, "?src-address="+b.IP.String())
+	}
+	if len(bindings) > 1 {
+		words = append(words, "?#"+strings.Repeat("|", len(bindings)-1))
+	}
+	words = append(words, "?protocol=tcp", "?protocol=udp", "?#|")
+	fixed := []string{"?srcnat=true", "?dstnat=false", "?confirmed=true", "?seen-reply=true", "?fasttrack=false", "?hw-offload=false", "?expected=false", "?dying=false", "?uses-helper=false"}
+	words = append(words, fixed...)
+	return append(words, "?#"+strings.Repeat("&", len(fixed)+1))
+}
+
+type conntrackCommandWriter struct {
+	writer           io.Writer
+	remaining, bytes int
+}
+
+func (w *conntrackCommandWriter) Write(p []byte) (int, error) {
+	if w.remaining <= 0 || len(p) > w.bytes {
+		return 0, errConntrackEvidence
+	}
+	w.remaining--
+	w.bytes -= len(p)
+	return w.writer.Write(p)
 }
 
 func (r conntrackReader) sample(s session, input conntrackInput) (telemetry.ConntrackSample, error) {
@@ -246,12 +280,16 @@ func (r conntrackReader) sample(s session, input conntrackInput) (telemetry.Conn
 	if !input.scope.Valid() || len(input.bindings) == 0 || len(input.bindings) > telemetry.MaxConntrackBindings || r.key == ([32]byte{}) {
 		return fail()
 	}
-	macs, ips := map[string]bool{}, map[netip.Addr]bool{}
+	if _, ok := s.conn.(*conntrackCommandWriter); !ok {
+		s.conn = &conntrackCommandWriter{writer: s.conn, remaining: conntrackCommandCap - 1, bytes: conntrackWriteBudget}
+	}
+	started := time.Now()
+	macs, ips := map[string]bool{}, map[netip.Addr]telemetry.ConntrackBinding{}
 	for _, b := range input.bindings {
-		if !input.scope.Accepts(b) || macs[b.MAC] || ips[b.IP] {
+		if !input.scope.Accepts(b) || macs[b.MAC] || ips[b.IP].MAC != "" {
 			return fail()
 		}
-		macs[b.MAC], ips[b.IP] = true, true
+		macs[b.MAC], ips[b.IP] = true, b
 	}
 	initial, err := s.conntrackCount()
 	if err != nil {
@@ -270,57 +308,52 @@ func (r conntrackReader) sample(s session, input conntrackInput) (telemetry.Conn
 		return fail()
 	}
 	flows := make([]telemetry.ConntrackFlow, 0)
-	ids := map[telemetry.ConntrackFlowKey]bool{}
-	rowsRead := 0
-	for _, b := range input.bindings {
-		for _, protocol := range []string{"tcp", "udp"} {
-			filter := conntrackFilters{b, protocol}
-			words := filter.words()
-			count, err := s.conntrackCount(words...)
-			if err != nil || count > telemetry.MaxConntrackRows-rowsRead {
-				return fail()
-			}
-			if count == 0 {
-				continue
-			}
-			args := append([]string{conntrackPath, conntrackProjection}, words...)
-			args = append(args, "?#"+strings.Repeat("&", len(words)-1))
-			if err := writeSentence(s.conn, args...); err != nil {
-				return fail()
-			}
-			n := 0
-			invalid := false
-			err = s.readConntrackRows(count, func(fields map[string]string) {
-				n++
-				if n > count || !rowInQuery(fields, filter) {
-					invalid = true
-					return
-				}
-				flow, ok := r.flow(fields, filter, input.scope, routes)
-				if !ok {
-					// Unsupported/ambiguous matching row makes this sample
-					// unavailable; never turn unknown bytes into measured zero.
-					invalid = true
-					return
-				}
-				if ids[flow.Key] {
-					invalid = true
-					return
-				}
-				ids[flow.Key] = true
-				flows = append(flows, flow)
-			})
-			if err != nil || invalid || n != count {
-				return fail()
-			}
-			rowsRead += n
-		}
+	ids := map[string]bool{}
+	keys := map[telemetry.ConntrackFlowKey]bool{}
+	words := conntrackBatchWords(input.bindings)
+	rowsRead, err := s.conntrackCount(words...)
+	if err != nil || rowsRead > telemetry.MaxConntrackRows {
+		return fail()
 	}
-	for _, binding := range input.bindings {
-		if !s.confirmConntrackBinding(input.scope, binding) {
+	if rowsRead > 0 {
+		args := append([]string{conntrackPath, conntrackProjection}, words...)
+		if err := writeSentence(s.conn, args...); err != nil {
+			return fail()
+		}
+		invalid := false
+		err = s.readConntrackRows(rowsRead, func(fields map[string]string) {
+			ip, err := netip.ParseAddr(fields["src-address"])
+			binding, ok := ips[ip]
+			protocol := fields["protocol"]
+			filter := conntrackFilters{binding, protocol}
+			id := strings.ToUpper(fields[".id"])
+			if err != nil || !ok || !rowInQuery(fields, filter) || !validConntrackID(id) || ids[id] {
+				invalid = true
+				return
+			}
+			ids[id] = true
+			flow, status := r.flow(fields, filter, input.scope, routes)
+			switch status {
+			case conntrackInvalid:
+				invalid = true
+			case conntrackExcluded: // Well-formed but independently outside WAN scope.
+			case conntrackEligible:
+				if keys[flow.Key] {
+					invalid = true
+					return
+				}
+				keys[flow.Key] = true
+				flows = append(flows, flow)
+			}
+		})
+		if err != nil || invalid {
 			return fail()
 		}
 	}
+	if !s.confirmConntrackBindings(input.scope, input.bindings) {
+		return fail()
+	}
+
 	after, err := s.conntrackOffload()
 	if err != nil || before != after {
 		return fail()
@@ -330,7 +363,7 @@ func (r conntrackReader) sample(s session, input conntrackInput) (telemetry.Conn
 		return fail()
 	}
 	end, _, err := s.readResources(false, true)
-	if err != nil || end == nil || end.Uptime < resources.Uptime {
+	if err != nil || end == nil || end.Uptime < resources.Uptime || end.Uptime-resources.Uptime > time.Since(started)+2*time.Second {
 		return fail()
 	}
 	// Reconfirm the route/address boundary after the observations.
@@ -347,23 +380,40 @@ func (r conntrackReader) sample(s session, input conntrackInput) (telemetry.Conn
 // A separate sampler must not charge a reused local IP after the candidate
 // poll. Verify exactly one reachable current main-bridge ARP row by its
 // already eligible address; do not fetch unrelated client records here.
-func (s session) confirmConntrackBinding(scope telemetry.ConntrackScope, binding telemetry.ConntrackBinding) bool {
-	if !scope.Accepts(binding) {
+func (s session) confirmConntrackBindings(scope telemetry.ConntrackScope, bindings []telemetry.ConntrackBinding) bool {
+	if len(bindings) == 0 || len(bindings) > telemetry.MaxConntrackBindings {
 		return false
 	}
-	if err := writeSentence(s.conn, "/ip/arp/print", "=.proplist=address,mac-address,interface,vrf,status,complete,disabled,invalid,published",
-		"?interface="+scope.LAN.Bridge, "?address="+binding.IP.String(), "?vrf=main", "?#&&"); err != nil {
+	args := []string{"/ip/arp/print", "=.proplist=address,mac-address,interface,vrf,status,complete,disabled,invalid,published"}
+	expected := make(map[netip.Addr]telemetry.ConntrackBinding, len(bindings))
+	for _, b := range bindings {
+		if !scope.Accepts(b) || expected[b.IP].MAC != "" {
+			return false
+		}
+		expected[b.IP] = b
+		args = append(args, "?address="+b.IP.String())
+	}
+	if len(bindings) > 1 {
+		args = append(args, "?#"+strings.Repeat("|", len(bindings)-1))
+	}
+	args = append(args, "?interface="+scope.LAN.Bridge, "?vrf=main", "?#&&")
+	if err := writeSentence(s.conn, args...); err != nil {
 		return false
 	}
-	valid := false
-	err := s.readConntrackRows(1, func(fields map[string]string) {
+	valid := true
+	seen := map[netip.Addr]bool{}
+	err := s.readConntrackRows(len(bindings), func(fields map[string]string) {
 		a, ok := arpObservation(fields, time.Now())
-		valid = ok && a.State == telemetry.ClientCurrent && a.MAC == binding.MAC && a.IP == binding.IP &&
-			a.Interface == scope.LAN.Bridge && a.VRF == "main" &&
-			explicitFlag(fields["complete"], true) && explicitFlag(fields["disabled"], false) &&
-			explicitFlag(fields["invalid"], false) && explicitFlag(fields["published"], false)
+		b, known := expected[a.IP]
+		if !ok || !known || seen[a.IP] || a.State != telemetry.ClientCurrent || a.MAC != b.MAC ||
+			a.Interface != scope.LAN.Bridge || a.VRF != "main" || !explicitFlag(fields["complete"], true) ||
+			!explicitFlag(fields["disabled"], false) || !explicitFlag(fields["invalid"], false) || !explicitFlag(fields["published"], false) {
+			valid = false
+			return
+		}
+		seen[a.IP] = true
 	})
-	return err == nil && valid
+	return err == nil && valid && len(seen) == len(bindings)
 }
 
 // Stop at the bounded requested count; a racing/ignored filter that yields
@@ -397,7 +447,7 @@ func (s session) readConntrackRows(limit int, accept func(map[string]string)) er
 }
 
 func rowInQuery(fields map[string]string, filter conntrackFilters) bool {
-	return fields["src-address"] == filter.binding.IP.String() && fields["protocol"] == filter.protocol &&
+	return (filter.protocol == "tcp" || filter.protocol == "udp") && fields["src-address"] == filter.binding.IP.String() && fields["protocol"] == filter.protocol &&
 		explicitFlag(fields["srcnat"], true) && explicitFlag(fields["dstnat"], false) &&
 		explicitFlag(fields["confirmed"], true) && explicitFlag(fields["seen-reply"], true) &&
 		explicitFlag(fields["fasttrack"], false) && explicitFlag(fields["hw-offload"], false) &&
@@ -407,56 +457,104 @@ func rowInQuery(fields map[string]string, filter conntrackFilters) bool {
 func conntrackAddressPort(address, port string) (netip.AddrPort, bool) {
 	ip, ipErr := netip.ParseAddr(address)
 	p, portErr := strconv.ParseUint(port, 10, 16)
-	if ipErr != nil || !ip.Is4() || !ip.IsGlobalUnicast() || portErr != nil || p == 0 {
+	if ipErr != nil || !ip.Is4() || portErr != nil || p == 0 {
 		return netip.AddrPort{}, false
 	}
 	return netip.AddrPortFrom(ip, uint16(p)), true
 }
 
-func (r conntrackReader) flow(fields map[string]string, filter conntrackFilters, scope telemetry.ConntrackScope, routes []activeRoute) (telemetry.ConntrackFlow, bool) {
+type conntrackDisposition uint8
+
+const (
+	conntrackInvalid conntrackDisposition = iota
+	conntrackExcluded
+	conntrackEligible
+)
+
+func validConntrackID(id string) bool {
+	if len(id) < 2 || len(id) > 17 || id[0] != '*' {
+		return false
+	}
+	_, err := strconv.ParseUint(id[1:], 16, 64)
+	return err == nil
+}
+
+// IANA IPv4 special-use ranges are intentionally excluded, including
+// addresses otherwise considered global unicast by netip. Keep this
+// conservative first external scope; WAN-connected addresses are excluded
+// separately by the exact measured WAN prefix.
+var conntrackSpecialIPv4 = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.31.196.0/24"), netip.MustParsePrefix("192.52.193.0/24"), netip.MustParsePrefix("192.175.48.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"), netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+}
+
+func publicConntrackDestination(ip netip.Addr) bool {
+	if !ip.Is4() || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		return false
+	}
+	for _, p := range conntrackSpecialIPv4 {
+		if p.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+func (r conntrackReader) flow(fields map[string]string, filter conntrackFilters, scope telemetry.ConntrackScope, routes []activeRoute) (telemetry.ConntrackFlow, conntrackDisposition) {
 	var flow telemetry.ConntrackFlow
 	if !rowInQuery(fields, filter) || !scope.Accepts(filter.binding) {
-		return flow, false
+		return flow, conntrackInvalid
 	}
 	for _, name := range []string{"fasttrack", "hw-offload", "expected", "dying", "uses-helper"} {
 		if !explicitFlag(fields[name], false) {
-			return flow, false
+			return flow, conntrackInvalid
 		}
 	}
 	if !explicitFlag(fields["confirmed"], true) || !explicitFlag(fields["seen-reply"], true) {
-		return flow, false
+		return flow, conntrackInvalid
 	}
-	if mark, ok := fields["connection-mark"]; !ok || mark != "" && mark != "no-mark" {
-		return flow, false
+	mark, knownMark := fields["connection-mark"]
+	if !knownMark {
+		return flow, conntrackInvalid
 	}
-	id := fields[".id"]
-	if len(id) < 2 || len(id) > 17 || id[0] != '*' {
-		return flow, false
-	}
-	if _, err := strconv.ParseUint(id[1:], 16, 64); err != nil {
-		return flow, false
+	id := strings.ToUpper(fields[".id"])
+	if !validConntrackID(id) {
+		return flow, conntrackInvalid
 	}
 	src, a := conntrackAddressPort(fields["src-address"], fields["src-port"])
 	dst, b := conntrackAddressPort(fields["dst-address"], fields["dst-port"])
 	replySrc, c := conntrackAddressPort(fields["reply-src-address"], fields["reply-src-port"])
 	replyDst, d := conntrackAddressPort(fields["reply-dst-address"], fields["reply-dst-port"])
-	if !a || !b || !c || !d || src.Addr() != filter.binding.IP || dst != replySrc ||
-		replyDst.Addr() != scope.WANPrefix.Addr() || scope.LAN.IPv4.Contains(dst.Addr()) ||
-		dst.Addr() == scope.WANPrefix.Addr() || !routedToWAN(routes, dst.Addr(), scope.WANInterface) {
-		return flow, false
+	if !a || !b || !c || !d || src.Addr() != filter.binding.IP || dst != replySrc {
+		return flow, conntrackInvalid
 	}
 	for _, name := range []string{"orig-fasttrack-bytes", "repl-fasttrack-bytes", "orig-fasttrack-packets", "repl-fasttrack-packets"} {
 		if n, err := strconv.ParseUint(fields[name], 10, 64); err != nil || n != 0 {
-			return flow, false
+			return flow, conntrackInvalid
 		}
 	}
 	for name, counter := range map[string]*uint64{"orig-bytes": &flow.Upload, "repl-bytes": &flow.Download,
 		"orig-packets": &flow.UploadPkts, "repl-packets": &flow.DownloadPkts} {
 		n, err := strconv.ParseUint(fields[name], 10, 64)
 		if err != nil {
-			return telemetry.ConntrackFlow{}, false
+			return telemetry.ConntrackFlow{}, conntrackInvalid
 		}
 		*counter = n
+	}
+	if mark != "" && mark != "no-mark" || replyDst.Addr() != scope.WANPrefix.Addr() || scope.WANPrefix.Contains(dst.Addr()) ||
+		scope.LAN.IPv4.Contains(dst.Addr()) || !publicConntrackDestination(dst.Addr()) {
+		return telemetry.ConntrackFlow{}, conntrackExcluded
+	}
+	viaWAN, knownRoute := routedToWAN(routes, dst.Addr(), scope.WANInterface)
+	if !knownRoute {
+		return telemetry.ConntrackFlow{}, conntrackInvalid
+	}
+	if !viaWAN {
+		return telemetry.ConntrackFlow{}, conntrackExcluded
 	}
 	// Raw tuple retained only while parsing this row. The process-local HMAC
 	// includes the RouterOS connection identifier and BOTH original/reply
@@ -465,5 +563,5 @@ func (r conntrackReader) flow(fields map[string]string, filter conntrackFilters,
 	fmt.Fprintf(mac, "%s\x00%s\x00%s\x00%s\x00%s\x00%s", id, filter.protocol, src, dst, replySrc, replyDst)
 	copy(flow.Key[:], mac.Sum(nil))
 	flow.Binding = filter.binding
-	return flow, true
+	return flow, conntrackEligible
 }

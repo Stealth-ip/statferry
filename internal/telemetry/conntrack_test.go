@@ -70,6 +70,8 @@ func TestConntrackTrackerFailsClosed(t *testing.T) {
 		{"binding change", func(s *ConntrackSample) { s.Bindings[0].Interface = "ether3"; s.Flows[0].Binding = s.Bindings[0] }},
 		{"WAN change", func(s *ConntrackSample) { s.Scope.WANPrefix = netip.MustParsePrefix("198.51.100.3/24") }},
 		{"reboot", func(s *ConntrackSample) { s.Uptime = time.Second }},
+		{"impossible uptime jump", func(s *ConntrackSample) { s.Uptime += time.Hour }},
+		{"stagnant uptime", func(s *ConntrackSample) { s.At = now.Add(5 * time.Second); s.Uptime = time.Hour }},
 		{"counter reset", func(s *ConntrackSample) { s.Flows[0].Upload = 1 }},
 		{"packet reset", func(s *ConntrackSample) { s.Flows[0].UploadPkts = 0 }},
 		{"counter without packets", func(s *ConntrackSample) { s.Flows[0].UploadPkts = 1 }},

@@ -241,7 +241,7 @@ func runCompactDoctor(ctx context.Context, c *config.CompactConfig, out io.Write
 			}
 			fmt.Fprintf(&r.out, "INFO RouterOS source %d\n", i+1)
 			if settings.ClientAccounting == config.ClientAccountingConntrackObserved {
-				fmt.Fprintln(&r.out, "INFO Optional conntrack observed accounting inactive: native LAN proof unavailable; no connection rows queried.")
+				fmt.Fprintln(&r.out, "INFO Optional conntrack observed accounting inactive: native LAN proof/publication validation pending; no connection rows queried.")
 			}
 			for _, check := range collector.Diagnose(ctx, settings) {
 				fmt.Fprintf(&r.out, "%s %s\n", check.Status, check.Message)

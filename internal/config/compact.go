@@ -325,6 +325,7 @@ func (c CompactConfig) validate() error {
 	}]bool{}
 	knownNodes := 0
 	hasPVE, hasRouterOS := false, false
+	gatewayCount, accountingCount := 0, 0
 	for _, id := range compactSortedKeys(c.Sources) {
 		s := c.Sources[id]
 		if !compactID(id) {
@@ -373,7 +374,11 @@ func (c CompactConfig) validate() error {
 					}
 				}
 			}
+			if *s.Mode == "gateway" {
+				gatewayCount++
+			}
 			if s.ClientAccounting != nil {
+				accountingCount++
 				if *s.ClientAccounting != ClientAccountingConntrackObserved || *s.Mode != "gateway" || s.Companion == nil ||
 					s.Companion.WiredClients == nil || !s.Companion.WiredClients.enabled || s.Companion.WiredClients.settings.UntaggedVLAN == 0 {
 					return errors.New("compact client_accounting requires conntrack-observed, paired gateway mode and explicit companion wired_clients untagged_vlan")
@@ -496,6 +501,9 @@ func (c CompactConfig) validate() error {
 		if err := compactCredentials(s.Auth, s.Kind); err != nil {
 			return err
 		}
+	}
+	if accountingCount > 0 && (accountingCount != 1 || gatewayCount != 1) {
+		return errors.New("compact client_accounting requires exactly one RouterOS gateway source")
 	}
 	if knownNodes > MaxPVEInstances {
 		return errors.New("compact explicit node selection exceeds 8 Proxmox nodes")

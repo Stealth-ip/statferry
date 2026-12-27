@@ -41,6 +41,8 @@ type Client struct {
 	switchUplinkSlot       int
 	wiredClients           bool
 	logicalPeer            func(identity.Record) string
+	nativePeer             func(identity.Record) (identity.Record, bool)
+	nativeLAN              *nativeLANProof
 	started                time.Time
 	snapshot               func(time.Time) telemetry.Snapshot
 	portSpeedTrace         *portSpeedTrace
@@ -99,9 +101,54 @@ func ConfigureLogicalUplink(gateway, companion *Client, link config.LogicalUplin
 	gateway.logicalPeer = func(record identity.Record) string {
 		return logicalPeerMAC(record, companion.state.Current(), link.GatewayMAC, link.CompanionMAC)
 	}
+	gateway.nativePeer = func(record identity.Record) (identity.Record, bool) {
+		p := companion.state.Current()
+		return p, logicalPeerMAC(record, p, link.GatewayMAC, link.CompanionMAC) != ""
+	}
 	companion.logicalPeer = func(record identity.Record) string {
 		return logicalPeerMAC(record, gateway.state.Current(), link.CompanionMAC, link.GatewayMAC)
 	}
+}
+
+// ConfigureNativeLANProof enables only the in-memory verification gate for a
+// paired measured gateway. No accounting reads or publication are wired here.
+func (c *Client) ConfigureNativeLANProof(interval time.Duration) {
+	if c.nativePeer != nil && c.snapshot != nil && c.state.Current().Model == identity.Model && interval >= 5*time.Second && interval <= time.Minute {
+		c.nativeLAN = newNativeLANProof(interval)
+	}
+}
+
+// NativeLANVerified is a fail-closed gate for future accounting integration.
+// It is not a persisted configuration or a source authorization decision.
+func (c *Client) NativeLANVerified(now time.Time, snapshot telemetry.Snapshot) bool {
+	if c.nativeLAN == nil || c.nativePeer == nil {
+		return false
+	}
+	gateway := c.state.Current()
+	peer, ok := c.nativePeer(gateway)
+	if !ok {
+		c.nativeLAN.clear()
+		return false
+	}
+	return c.nativeLAN.valid(now, gateway, peer, snapshot)
+}
+
+func (c *Client) acceptNativeLAN(old identity.Record, now time.Time, snapshot telemetry.Snapshot, decoded, frame []byte, useGCM bool) {
+	if c.nativeLAN == nil || c.nativePeer == nil {
+		return
+	}
+	gateway := c.state.Current()
+	peer, ok := c.nativePeer(gateway)
+	if !ok {
+		c.nativeLAN.clear()
+		return
+	}
+	current := c.snapshot(now)
+	if freshLAN(snapshot, now) && freshLAN(current, now) && snapshot.LANAssociation != current.LANAssociation {
+		c.nativeLAN.clear()
+		return
+	}
+	c.nativeLAN.accept(now, old, gateway, peer, current, decoded, frame, useGCM)
 }
 
 func logicalPeerMAC(local, peer identity.Record, localMAC, peerMAC string) string {
@@ -171,6 +218,9 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 		if ownershipFinish != nil {
 			ownershipFinish(accepted)
 		}
+		if c.nativeLAN != nil && !accepted {
+			c.nativeLAN.suspend()
+		}
 	}()
 	record := c.state.Current()
 	key := wire.DefaultKey
@@ -184,9 +234,12 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 	snapshot := c.snapshot
 	var measured telemetry.Snapshot
 	trace := record.Session.Adopted && snapshot != nil && c.portSpeedTrace.active(now)
-	if trace || c.virtualWANPort.Slot != 0 && record.Session.Adopted {
+	if trace || (c.virtualWANPort.Slot != 0 || c.nativeLAN != nil) && record.Session.Adopted {
 		measured = snapshot(now)
 		snapshot = func(time.Time) telemetry.Snapshot { return measured }
+	}
+	if c.nativeLAN != nil {
+		c.NativeLANVerified(now, measured)
 	}
 	var peerMAC string
 	if c.logicalPeer != nil {
@@ -277,6 +330,9 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 	}
 	decoded, err := decodeResponse(body, request.MAC, key, useGCM)
 	if err != nil {
+		if c.nativeLAN != nil {
+			c.nativeLAN.clear()
+		}
 		return err
 	}
 	var validSlot func(int) bool
@@ -289,15 +345,23 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 	}
 	next, err := nextSessionWithWAN(record, decoded, wanSlot, validSlot)
 	if err != nil {
+		if c.nativeLAN != nil {
+			c.nativeLAN.clear()
+		}
 		return err
 	}
 	if next == record.Session {
+		c.acceptNativeLAN(record, time.Now(), measured, decoded, body, useGCM)
 		accepted = true
 		return nil
 	}
 	if err := c.state.SaveSession(next); err != nil {
+		if c.nativeLAN != nil {
+			c.nativeLAN.clear()
+		}
 		return errSave
 	}
+	c.acceptNativeLAN(record, time.Now(), measured, decoded, body, useGCM)
 	accepted = true
 	return nil
 }

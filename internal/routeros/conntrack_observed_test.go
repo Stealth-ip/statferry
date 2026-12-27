@@ -24,7 +24,7 @@ func observedInput() conntrackInput {
 func observedRow() map[string]string {
 	return map[string]string{
 		".id": "*10", "protocol": "tcp", "src-address": "192.0.2.10", "src-port": "49152",
-		"dst-address": "203.0.113.42", "dst-port": "443", "reply-src-address": "203.0.113.42", "reply-src-port": "443",
+		"dst-address": "8.8.8.8", "dst-port": "443", "reply-src-address": "8.8.8.8", "reply-src-port": "443",
 		"reply-dst-address": "198.51.100.2", "reply-dst-port": "49152",
 		"srcnat": "true", "dstnat": "false", "fasttrack": "false", "hw-offload": "false", "expected": "false", "confirmed": "true",
 		"dying": "false", "uses-helper": "false", "seen-reply": "true", "connection-mark": "no-mark",
@@ -43,21 +43,21 @@ func TestConntrackObservedFlowStrictNATAndScope(t *testing.T) {
 	r := conntrackReader{key: [32]byte{1}}
 	row := observedRow()
 	got, ok := r.flow(row, f, input.scope, observedRoutes())
-	if !ok || got.Binding != f.binding || got.Upload != 1000 || got.Download != 2000 || got.Key == (telemetry.ConntrackFlowKey{}) {
+	if ok != conntrackEligible || got.Binding != f.binding || got.Upload != 1000 || got.Download != 2000 || got.Key == (telemetry.ConntrackFlowKey{}) {
 		t.Fatal("valid SNAT flow rejected")
 	}
 	row["orig-bytes"] = "1500"
 	again, ok := r.flow(row, f, input.scope, observedRoutes())
-	if !ok || again.Key != got.Key {
+	if ok != conntrackEligible || again.Key != got.Key {
 		t.Fatal("counter change affected flow identifier")
 	}
 	row["reply-dst-port"] = "49153"
 	again, ok = r.flow(row, f, input.scope, observedRoutes())
-	if !ok || again.Key == got.Key {
+	if ok != conntrackEligible || again.Key == got.Key {
 		t.Fatal("translated port change did not change flow identity")
 	}
 	for _, tc := range []struct{ key, value string }{
-		{"src-address", "192.0.2.11"}, {"reply-dst-address", "198.51.100.3"}, {"reply-src-address", "203.0.113.43"},
+		{"src-address", "192.0.2.11"}, {"reply-dst-address", "198.51.100.3"}, {"reply-src-address", "8.8.8.9"},
 		{"dst-address", "192.0.2.20"}, {"dst-port", "0"}, {"src-port", "65536"}, {"fasttrack", "true"}, {"hw-offload", "true"},
 		{"expected", "true"}, {"confirmed", "false"}, {"dying", "true"}, {"uses-helper", "true"}, {"seen-reply", "false"},
 		{"connection-mark", "routed-other"}, {"orig-fasttrack-bytes", "1"}, {"repl-fasttrack-packets", "1"}, {"orig-bytes", "-1"}, {"repl-packets", "bad"},
@@ -65,22 +65,22 @@ func TestConntrackObservedFlowStrictNATAndScope(t *testing.T) {
 		t.Run(tc.key+"-"+tc.value, func(t *testing.T) {
 			m := observedRow()
 			m[tc.key] = tc.value
-			if _, ok := r.flow(m, f, input.scope, observedRoutes()); ok {
+			if _, disposition := r.flow(m, f, input.scope, observedRoutes()); disposition == conntrackEligible {
 				t.Fatal("ineligible flow accepted")
 			}
 		})
 	}
 	m := observedRow()
 	delete(m, "hw-offload")
-	if _, ok := r.flow(m, f, input.scope, observedRoutes()); ok {
+	if _, disposition := r.flow(m, f, input.scope, observedRoutes()); disposition == conntrackEligible {
 		t.Fatal("unknown offload status accepted")
 	}
-	routes := append(observedRoutes(), activeRoute{netip.MustParsePrefix("203.0.113.0/24"), "other"})
-	if _, ok := r.flow(observedRow(), f, input.scope, routes); ok {
+	routes := append(observedRoutes(), activeRoute{netip.MustParsePrefix("8.8.8.0/24"), "other"})
+	if _, disposition := r.flow(observedRow(), f, input.scope, routes); disposition != conntrackExcluded {
 		t.Fatal("wrong longest route accepted")
 	}
-	routes = append(observedRoutes(), activeRoute{netip.MustParsePrefix("203.0.113.0/24"), "wan"}, activeRoute{netip.MustParsePrefix("203.0.113.0/24"), "other"})
-	if _, ok := r.flow(observedRow(), f, input.scope, routes); ok {
+	routes = append(observedRoutes(), activeRoute{netip.MustParsePrefix("8.8.8.0/24"), "wan"}, activeRoute{netip.MustParsePrefix("8.8.8.0/24"), "other"})
+	if _, disposition := r.flow(observedRow(), f, input.scope, routes); disposition != conntrackInvalid {
 		t.Fatal("ambiguous route accepted")
 	}
 }
@@ -97,6 +97,7 @@ func TestConntrackInputNeedsFreshUniqueFDBAndARP(t *testing.T) {
 	for _, other := range []telemetry.ClientObservation{
 		{Source: telemetry.ClientSourceDHCP, ObservedAt: x.at, IP: b.IP, MAC: b.MAC, State: telemetry.ClientCurrent, Interface: x.scope.LAN.Bridge, VRF: "main"},
 		{Source: telemetry.ClientSourceARP, ObservedAt: x.at, IP: b.IP, MAC: b.MAC, State: telemetry.ClientStale, Interface: x.scope.LAN.Bridge, VRF: "main"},
+		{Source: telemetry.ClientSourceARP, ObservedAt: x.at.Add(time.Minute), IP: b.IP, MAC: b.MAC, State: telemetry.ClientCurrent, Interface: x.scope.LAN.Bridge, VRF: "main"},
 		{Source: telemetry.ClientSourceARP, ObservedAt: x.at.Add(-time.Second), IP: b.IP, MAC: b.MAC, State: telemetry.ClientCurrent, Interface: x.scope.LAN.Bridge, VRF: "main"},
 	} {
 		input, _ := makeConntrackInput(sample, []telemetry.ClientObservation{other}, "wan", 1)
@@ -121,7 +122,7 @@ func TestConntrackInputNeedsFreshUniqueFDBAndARP(t *testing.T) {
 }
 
 func TestConntrackSampleExactReadOnlyQueryAndCaps(t *testing.T) {
-	for _, scenario := range []string{"complete", "global-cap", "fasttrack-active", "fasttrack-count", "hw-count", "row-cap", "wrong-row", "extra-row", "offload-changed", "arp-changed", "route-changed", "denied"} {
+	for _, scenario := range []string{"complete", "global-cap", "fasttrack-active", "fasttrack-count", "hw-count", "row-cap", "wrong-row", "extra-row", "offload-changed", "arp-changed", "route-changed", "denied", "duplicate-raw-id", "valid-excluded"} {
 		t.Run(scenario, func(t *testing.T) {
 			input := observedInput()
 			r := conntrackReader{key: [32]byte{1}}
@@ -137,9 +138,7 @@ func TestConntrackSampleExactReadOnlyQueryAndCaps(t *testing.T) {
 			}
 			count := func(n int, filters ...string) {
 				cmd := append([]string{conntrackPath, "=count-only="}, filters...)
-				if len(filters) > 1 {
-					cmd = append(cmd, "?#"+strings.Repeat("&", len(filters)-1))
-				}
+
 				add(cmd, []string{"!done", "=ret=" + strconv.Itoa(n)})
 			}
 			offload := func(active bool, bytes int, f, h int) {
@@ -175,12 +174,10 @@ func TestConntrackSampleExactReadOnlyQueryAndCaps(t *testing.T) {
 				if changed {
 					mac = "02:00:00:00:00:02"
 				}
-				add([]string{"/ip/arp/print", "=.proplist=address,mac-address,interface,vrf,status,complete,disabled,invalid,published", "?interface=bridge", "?address=192.0.2.10", "?vrf=main", "?#&&"},
+				add([]string{"/ip/arp/print", "=.proplist=address,mac-address,interface,vrf,status,complete,disabled,invalid,published", "?address=192.0.2.10", "?interface=bridge", "?vrf=main", "?#&&"},
 					[]string{"!re", "=address=192.0.2.10", "=mac-address=" + mac, "=interface=bridge", "=vrf=main", "=status=reachable", "=complete=true", "=disabled=false", "=invalid=false", "=published=false"}, []string{"!done"})
 			}
-			tc := conntrackFilters{input.bindings[0], "tcp"}
-			udp := conntrackFilters{input.bindings[0], "udp"}
-			filter := tc.words()
+			filter := []string{"?src-address=192.0.2.10", "?protocol=tcp", "?protocol=udp", "?#|", "?srcnat=true", "?dstnat=false", "?confirmed=true", "?seen-reply=true", "?fasttrack=false", "?hw-offload=false", "?expected=false", "?dying=false", "?uses-helper=false", "?#&&&&&&&&&&"}
 			if scenario == "global-cap" {
 				count(4097)
 			} else {
@@ -198,13 +195,16 @@ func TestConntrackSampleExactReadOnlyQueryAndCaps(t *testing.T) {
 					routes(false)
 					lease()
 					n := 1
+					if scenario == "duplicate-raw-id" || scenario == "valid-excluded" {
+						n = 2
+					}
 					if scenario == "row-cap" {
 						n = 513
 					}
 					count(n, filter...)
-					if n == 1 {
+					if n == 1 || n == 2 {
 						args := append([]string{conntrackPath, conntrackProjection}, filter...)
-						args = append(args, "?#"+strings.Repeat("&", len(filter)-1))
+
 						if scenario == "denied" {
 							add(args, []string{"!trap"}, []string{"!done"})
 						} else {
@@ -218,11 +218,23 @@ func TestConntrackSampleExactReadOnlyQueryAndCaps(t *testing.T) {
 							}
 							if scenario == "extra-row" {
 								add(args, words, words, []string{"!done"})
+							} else if n == 2 {
+								second := observedRow()
+								second["reply-dst-port"] = "49153"
+								if scenario == "valid-excluded" {
+									second[".id"] = "*11"
+									second["dst-address"] = "10.1.1.1"
+									second["reply-src-address"] = "10.1.1.1"
+								}
+								other := []string{"!re"}
+								for k, v := range second {
+									other = append(other, "="+k+"="+v)
+								}
+								add(args, words, other, []string{"!done"})
 							} else {
 								add(args, words, []string{"!done"})
 							}
-							if scenario != "wrong-row" && scenario != "extra-row" {
-								count(0, udp.words()...)
+							if scenario != "wrong-row" && scenario != "extra-row" && scenario != "duplicate-raw-id" {
 								arp(scenario == "arp-changed")
 								if scenario != "arp-changed" {
 									after := 100
@@ -246,7 +258,7 @@ func TestConntrackSampleExactReadOnlyQueryAndCaps(t *testing.T) {
 			}
 			s := session{conn: &commands, reader: bufio.NewReader(&replies)}
 			got, err := r.sample(s, input)
-			if scenario == "complete" {
+			if scenario == "complete" || scenario == "valid-excluded" {
 				if err != nil || !got.Available || len(got.Flows) != 1 || got.Flows[0].Upload != 1000 || got.Flows[0].Download != 2000 {
 					t.Fatalf("bad complete sample: %+v %v", got, err)
 				}
@@ -264,5 +276,108 @@ func TestConntrackSampleExactReadOnlyQueryAndCaps(t *testing.T) {
 				t.Fatal("extra command on unavailable input")
 			}
 		})
+	}
+}
+
+func TestConntrackBatchQueryExactORThenAND(t *testing.T) {
+	in := observedInput()
+	other := in.bindings[0]
+	other.IP = netip.MustParseAddr("192.0.2.11")
+	other.MAC = "02:00:00:00:00:02"
+	in.bindings = append(in.bindings, other)
+	query := conntrackBatchWords(in.bindings)
+	// Evaluate RouterOS's documented boolean stack for the explicit equality
+	// predicates, not an approximation using a broad subnet/source filter.
+	matches := func(row map[string]string) bool {
+		var stack []bool
+		for _, word := range query {
+			if strings.HasPrefix(word, "?#") {
+				for _, op := range word[2:] {
+					if len(stack) < 2 {
+						t.Fatal("invalid query stack")
+					}
+					a, b := stack[len(stack)-2], stack[len(stack)-1]
+					stack = stack[:len(stack)-2]
+					switch op {
+					case '|':
+						stack = append(stack, a || b)
+					case '&':
+						stack = append(stack, a && b)
+					default:
+						t.Fatal("unsupported operation")
+					}
+				}
+			} else {
+				k, v, ok := strings.Cut(word[1:], "=")
+				if !ok {
+					t.Fatal("not exact equality")
+				}
+				stack = append(stack, row[k] == v)
+			}
+		}
+		if len(stack) != 1 {
+			t.Fatal("unbalanced stack")
+		}
+		return stack[0]
+	}
+	row := observedRow()
+	if !matches(row) {
+		t.Fatal("first selected IP not matched")
+	}
+	row["src-address"] = "192.0.2.11"
+	row["protocol"] = "udp"
+	if !matches(row) {
+		t.Fatal("second selected IP and UDP not matched")
+	}
+	row["src-address"] = "192.0.2.12"
+	if matches(row) {
+		t.Fatal("unselected IP matched")
+	}
+	row["src-address"] = "192.0.2.11"
+	row["protocol"] = "icmp"
+	if matches(row) {
+		t.Fatal("unselected protocol matched")
+	}
+	row["protocol"] = "tcp"
+	row["srcnat"] = "false"
+	if matches(row) {
+		t.Fatal("non-SNAT matched")
+	}
+	row["srcnat"] = "true"
+	row["hw-offload"] = "true"
+	if matches(row) {
+		t.Fatal("offloaded flow matched")
+	}
+}
+
+func TestConntrackCommandAndByteCaps(t *testing.T) {
+	var b bytes.Buffer
+	w := conntrackCommandWriter{writer: &b, remaining: 2, bytes: 5}
+	if _, err := w.Write([]byte("12")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("34")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("5")); err == nil {
+		t.Fatal("command cap ignored")
+	}
+	w = conntrackCommandWriter{writer: &b, remaining: 3, bytes: 1}
+	if _, err := w.Write([]byte("12")); err == nil {
+		t.Fatal("write byte cap ignored")
+	}
+	if conntrackReadBudget+conntrackWriteBudget != 512<<10 {
+		t.Fatal("incorrect total byte cap")
+	}
+}
+
+func TestPublicConntrackDestinationExcludesSpecialRanges(t *testing.T) {
+	for _, ip := range []string{"0.1.2.3", "10.1.2.3", "172.16.1.1", "192.168.1.1", "100.64.0.1", "127.0.0.1", "169.254.1.1", "192.0.2.1", "198.18.1.1", "198.51.100.1", "203.0.113.1", "224.1.1.1", "240.0.0.1", "255.255.255.255", "2001:db8::1"} {
+		if publicConntrackDestination(netip.MustParseAddr(ip)) {
+			t.Fatalf("special destination accepted: %s", ip)
+		}
+	}
+	if !publicConntrackDestination(netip.MustParseAddr("8.8.8.8")) {
+		t.Fatal("public destination rejected")
 	}
 }
