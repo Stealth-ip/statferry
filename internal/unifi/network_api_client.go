@@ -103,3 +103,12 @@ func (c *Client) ConfigureObservedAccounting(rows func(time.Time, telemetry.Snap
 	c.observedAccounting = rows
 	return nil
 }
+
+// NetworkLANCounterScope is a stable in-memory identity for the currently
+// verified pair/config/site/network, not a liveness or authorization token.
+func (c *Client) NetworkLANCounterScope() uint64 {
+	if c.networkAPI == nil {
+		return 0
+	}
+	return c.networkAPI.ScopeEpoch()
+}

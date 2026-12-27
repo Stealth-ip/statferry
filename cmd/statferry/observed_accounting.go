@@ -17,6 +17,7 @@ type accountingProof interface {
 	VerifyNetworkLAN(context.Context, telemetry.Snapshot) bool
 	NetworkLANVerified(time.Time, telemetry.Snapshot) bool
 	NetworkLANSessionGeneration(time.Time) uint64
+	NetworkLANCounterScope() uint64
 }
 type accountingWork struct {
 	serial   uint64
@@ -56,7 +57,7 @@ func (a *observedAccounting) current(serial uint64) bool {
 	return a.latest.serial == serial
 }
 func (a *observedAccounting) run(ctx context.Context) {
-	var previous uint64
+	var previous, previousAuth uint64
 	for {
 		select {
 		case <-ctx.Done():
@@ -78,13 +79,18 @@ func (a *observedAccounting) run(ctx context.Context) {
 			continue
 		}
 		epoch := a.proof.NetworkLANSessionGeneration(time.Now())
+		if epoch != previousAuth {
+			a.totals.Gap()
+		}
+		previousAuth = epoch
 		if epoch == 0 || !a.proof.VerifyNetworkLAN(ctx, work.snapshot) {
 			a.totals.Gap()
 			continue
 		}
+		counterScope := a.proof.NetworkLANCounterScope()
 		verified := func() bool {
 			now := time.Now()
-			return ctx.Err() == nil && a.current(work.serial) && a.proof.NetworkLANSessionGeneration(now) == epoch && a.proof.NetworkLANVerified(now, work.snapshot)
+			return ctx.Err() == nil && a.current(work.serial) && a.proof.NetworkLANSessionGeneration(now) == epoch && counterScope != 0 && a.proof.NetworkLANCounterScope() == counterScope && a.proof.NetworkLANVerified(now, work.snapshot)
 		}
 		if !verified() {
 			a.totals.Gap()
@@ -95,7 +101,7 @@ func (a *observedAccounting) run(ctx context.Context) {
 			a.totals.Gap()
 			continue
 		}
-		rows := a.totals.Observe(sample, epoch)
+		rows := a.totals.Observe(sample, counterScope)
 		a.mu.Lock()
 		if a.latest.serial == work.serial {
 			a.output = work

@@ -1,8 +1,8 @@
 # ADR 0027 — Read-only sampled connection accounting
 
 **Status:** experimental local end-to-end runtime implementation,
-validated only against isolated synthetic fixtures. Native read-only key
-role, actual Network API schema, real-source sampling and native UI graph
+validated only against isolated synthetic fixtures. Native read-only session scope and actual legacy schema have been
+confirmed with isolated read-only probes; real-source sampling and native UI graph
 acceptance are mandatory before release or deployment.
 
 Network 11.1.61 mixed adopted gateway sites calculate client/device
@@ -15,14 +15,16 @@ required; combined address:port filters did not match. This is not
 evidence of full per-client history, FastTrack handling, or actual WAN
 physical NIC rates.
 
-The proposed option requires compact version 3 RouterOS gateway, paired companion, explicit native VLAN 1 FDB scope, and an independently scoped local Network Integration read-only key:
+The proposed option requires compact version 3 RouterOS gateway, paired companion, explicit native VLAN 1 FDB scope, and an independently scoped local UniFi OS Network View Only account:
 
 ```yaml
 controller:
   # Existing inform_url remains unchanged; this HTTPS API is independent.
   api:
-    endpoint: https://unifi.example.lan/proxy/network/integration
-    key_file: /run/secrets/unifi-network-key
+    endpoint: https://unifi.example.lan
+    username: statferry-reader
+    password_file: /run/secrets/unifi-reader-password
+    # site: default  # exact short legacy site reference, required if multiple accessible
     # ca_file: /run/secrets/unifi-ca.pem  # optional dedicated trust; default system roots
 sources:
   router:
@@ -39,7 +41,7 @@ The option is omitted by default and is invalid for standalone gateway,
 switch-only, legacy and other source types; exactly one RouterOS gateway
 source is allowed when accounting is requested. The option is explicit and default-off. Runtime requests are gated on
 verified current native LAN, authenticated adopted pair and fresh source
-identity. Doctor validates only local config/key/CA access and existing
+identity. Doctor validates only local config/password/CA access and existing
 source telemetry, with no controller connection or connection-table
 records. Do not deploy this experimental feature as a working traffic
 bridge until native acceptance is complete.
@@ -133,27 +135,54 @@ a new accepted setparam. Bounded replay memory is not a general protocol
 replay defense. The older setparam-only proof is retained as test evidence, not the
 runtime accounting authorization path.
 
-## Independent local Network Integration proof
+## Independent local UniFi OS View Only session proof
 
-The operator must provide a dedicated read-only API key generated in the
-local Network Integrations UI; never a cloud/admin/write credential.
-The client performs HTTPS GET only, using explicit endpoint, optional
-CA or system trust, no redirect/proxy or cloud fallback, and bounded
-response/time limits. Initial discovery requires a unique same-site,
-adopted ONLINE supported exact gateway and companion pair via an exact
-MAC filter. The sole default enabled GATEWAY VLAN 1 network and exact
-network detail must match the fresh RouterOS bridge host IPv4/prefix and
-contain no additional host subnets or autoscale. The cache retains UUID
-hints only. Each subsequent proof reads the exact pair and exact network
-detail again, rejects stale, denied, malformed or ambiguous evidence,
-and expires after at most five seconds. Accepted authenticated GCM
-noops can establish *session liveness only*, not current network prefix.
-An in-flight read cannot restore a withdrawn proof. Tests currently use
-local TLS fixtures; exact application schema and read-only key roles
-require native lab confirmation before activation. Runtime is wired only behind the explicit accounting option and the
-verified independent proof; no native lab or real-source acceptance has
-yet been performed.
+An isolated Network 11.1.61 login under a dedicated View Only account
+confirmed exactly role=custom, isOwner=false, isSuperAdmin=false,
+and only network.management: ["readonly"], no Control Plane grant.
+The official Integration GET with this read-only session returned 401;
+the local legacy read-only site, device-basic, network list and exact
+network detail returned 200 and matched the verified synthetic scope.
+No admin API key or temporary elevation is needed. Never use an admin
+account or a cloud credential for this option.
 
+Configure the explicit local HTTPS origin, username, password secret
+file and optional CA (system roots by default). There is no redirect,
+environment proxy or insecure fallback. The only POST is the fixed
+local authentication endpoint /api/auth/login with rememberMe:false.
+The TOKEN session cookie is in memory only and attached exclusively to
+the exact allowlisted local GET paths. Role proof is re-read before any
+site/device/network data in each proof, and any non-read-only grant,
+expired/changed cookie, denial or ambiguity clears the session and
+withdraws evidence. Reauthentication is bounded after a cooldown; no
+controller configuration writes, logout/POST queries, adoption or
+forced provisioning are performed by this API client.
+
+Implicit site discovery requires exactly one accessible site; on a
+multi-site controller configure site as the exact short legacy
+reference, not a display name or inferred ID. The bounded self/sites
+list is checked for a unique site identity. No other site's devices or
+network settings are read. Each proof checks the same site's minimal
+device-basic response for exactly the adopted ONLINE enabled gateway
+and companion MAC/model identities (no full device stats). The
+scoped network list must contain a unique enabled untagged corporate
+native LAN, same site ID, explicit flags and exact host IPv4/prefix;
+overlapping enabled subnets or additional host aliases invalidate it.
+Exact network detail must equal the current selected record; cached
+site and network IDs are hints, never proof. No raw account/network
+configuration, cookie or client data is logged or persisted.
+
+HTTPS proof expires within five seconds from the start of the
+requests, and the whole exchange is capped at three seconds with
+bounded request/response counts and bytes. Accepted authenticated GCM
+noops can establish *session liveness only*, not current network
+prefix. An in-flight read cannot restore a withdrawn proof. A changed
+actual pair, key, cfgversion, site, native network identity, source or
+router boot resets observed counter scope. A temporary liveness or
+authorization outage only clears adjacency and suppresses reporting;
+unchanged current bindings preserve already-observed totals in RAM
+after fresh independent revalidation, never measuring across the gap.
+Native counter reset and reappearance behavior is not yet established.
 
 ## Scheduling and wire behavior
 

@@ -29,14 +29,14 @@ func TestCompactObservedAccountingNativeGateEndToEnd(t *testing.T) {
 }
 func testCompactObservedAccounting(t *testing.T, interval time.Duration) {
 	const key = "0123456789abcdef0123456789abcdef"
-	const apiKey = "read-only-fixture"
-	const site = "00000000-0000-0000-0000-000000000001"
-	const gatewayID = "00000000-0000-0000-0000-000000000002"
-	const peerID = "00000000-0000-0000-0000-000000000003"
-	const networkID = "00000000-0000-0000-0000-000000000004"
+	const apiPassword = "read-only-fixture-password!"
+	const token = "fixture-session-token"
+	const site = "default"
+	const siteID = "000000000000000000000001"
+	const networkID = "000000000000000000000004"
 	const guest = "02:00:00:00:00:24"
 	const peer = "02:00:00:00:00:2a"
-	const apiBase = "/proxy/network/integration/v1"
+	const apiBase = "/proxy/network/api"
 	var missing, deny atomic.Bool
 	var flowReads, proofReads atomic.Int64
 	var proofReady atomic.Bool
@@ -195,15 +195,26 @@ func testCompactObservedAccounting(t *testing.T, interval time.Duration) {
 	defer controller.Close()
 	controllerURL.Store(controller.URL + "/inform")
 	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" || r.Header.Get("X-API-KEY") != apiKey {
-			t.Error("incorrect Integration auth")
-			w.WriteHeader(403)
-			return
-		}
 		mu.Lock()
 		defer mu.Unlock()
 		if !online[profile.GatewayFiber] || !online[profile.Flex25G8PoE] {
 			t.Error("API before pair live")
+			w.WriteHeader(403)
+			return
+		}
+		if r.URL.Path == "/api/auth/login" {
+			var body map[string]any
+			if r.Method != "POST" || r.Header.Get("Cookie") != "" || json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 3 || body["username"] != "reader" || body["password"] != apiPassword || body["rememberMe"] != false {
+				t.Error("wrong login")
+				w.WriteHeader(403)
+				return
+			}
+			http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: token, Secure: true, HttpOnly: true})
+			_ = json.NewEncoder(w).Encode(map[string]any{})
+			return
+		}
+		if r.Method != "GET" || r.Header.Get("Cookie") != "TOKEN="+token || r.Header.Get("X-API-KEY") != "" || r.URL.RawQuery != "" {
+			t.Error("wrong scoped read")
 			w.WriteHeader(403)
 			return
 		}
@@ -214,26 +225,21 @@ func testCompactObservedAccounting(t *testing.T, interval time.Duration) {
 		}
 		g := devices[profile.GatewayFiber]
 		page := func(rows []any) map[string]any {
-			return map[string]any{"offset": 0, "limit": 25, "count": len(rows), "totalCount": len(rows), "data": rows}
+			return map[string]any{"meta": map[string]any{"rc": "ok"}, "data": rows}
 		}
-		def := map[string]any{"id": networkID, "default": true, "enabled": true, "management": "GATEWAY", "vlanId": 1}
+		def := map[string]any{"_id": networkID, "site_id": siteID, "enabled": true, "purpose": "corporate", "vlan_enabled": false, "ip_subnet": "192.0.2.1/24"}
 		var body any
 		switch r.URL.Path {
-		case apiBase + "/sites":
-			body = page([]any{map[string]any{"id": site}})
-		case apiBase + "/sites/" + site + "/devices":
-			if r.URL.Query().Get("filter") != "macAddress.in('"+g+"','"+peer+"')" {
-				t.Error("wrong device filter")
-			}
-			body = page([]any{map[string]any{"id": gatewayID, "macAddress": g, "model": profile.GatewayFiber, "state": "ONLINE", "supported": true}, map[string]any{"id": peerID, "macAddress": peer, "model": profile.Flex25G8PoE, "state": "ONLINE", "supported": true}})
-		case apiBase + "/sites/" + site + "/networks":
-			if r.URL.Query().Get("filter") != "vlanId.eq(1)" {
-				t.Error("wrong LAN filter")
-			}
+		case "/api/users/self":
+			body = map[string]any{"role": "custom", "isOwner": false, "isSuperAdmin": false, "permissions": map[string]any{"network.management": []string{"readonly"}}}
+		case apiBase + "/self/sites":
+			body = page([]any{map[string]any{"name": site, "_id": siteID}})
+		case apiBase + "/s/" + site + "/stat/device-basic":
+			body = page([]any{map[string]any{"mac": g, "model": profile.GatewayFiber, "state": 1, "adopted": true, "disabled": false}, map[string]any{"mac": peer, "model": profile.Flex25G8PoE, "state": 1, "adopted": true, "disabled": false}})
+		case apiBase + "/s/" + site + "/rest/networkconf":
 			body = page([]any{def})
-		case apiBase + "/sites/" + site + "/networks/" + networkID:
-			def["ipv4Configuration"] = map[string]any{"hostIpAddress": "192.0.2.1", "prefixLength": 24, "autoScaleEnabled": false}
-			body = def
+		case apiBase + "/s/" + site + "/rest/networkconf/" + networkID:
+			body = page([]any{def})
 			proofReady.Store(true)
 			proofReads.Add(1)
 		default:
@@ -241,7 +247,7 @@ func testCompactObservedAccounting(t *testing.T, interval time.Duration) {
 			w.WriteHeader(500)
 			return
 		}
-		json.NewEncoder(w).Encode(body)
+		_ = json.NewEncoder(w).Encode(body)
 	}))
 	defer api.Close()
 	dir := t.TempDir()
@@ -249,13 +255,13 @@ func testCompactObservedAccounting(t *testing.T, interval time.Duration) {
 	ca := writeFixture(t, dir, "ca", rca)
 	apica := writeFixture(t, dir, "api-ca", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw}))
 	pass := writeFixture(t, dir, "pass", []byte(privateMarker))
-	apikey := writeFixture(t, dir, "key", []byte(apiKey))
+	apiPass := writeFixture(t, dir, "reader-password", []byte(apiPassword))
 	body := fmt.Sprintf(`version: 3
 state_root: %s
 polling: {interval: %s, timeout: 4s}
 controller:
   inform_url: %s
-  api: {endpoint: %s/proxy/network/integration, key_file: %s, ca_file: %s}
+  api: {endpoint: %s, username: reader, password_file: %s, ca_file: %s}
 sources:
   router:
     kind: routeros
@@ -265,7 +271,7 @@ sources:
     mode: gateway
     companion: {identity_mac: '%s', wired_clients: {untagged_vlan: 1}}
     client_accounting: conntrack-observed
-`, filepath.Join(dir, "state"), interval, controllerURL.Load(), api.URL, apikey, apica, router, ca, privateMarker, pass, peer)
+`, filepath.Join(dir, "state"), interval, controllerURL.Load(), api.URL, apiPass, apica, router, ca, privateMarker, pass, peer)
 	path := writeFixture(t, dir, "config", []byte(body))
 	var out, logs bytes.Buffer
 	if code := run(t.Context(), []string{"-config", path, "-doctor"}, &out, &logs); code != 0 || flowReads.Load() != 0 || proofReads.Load() != 0 {
@@ -322,7 +328,7 @@ sources:
 	if invalidPublished {
 		t.Error("accounting published without current native proof")
 	}
-	if strings.Contains(logs.String(), apiKey) || strings.Contains(logs.String(), privateMarker) {
+	if strings.Contains(logs.String(), apiPassword) || strings.Contains(logs.String(), token) || strings.Contains(logs.String(), privateMarker) {
 		t.Fatal("credential leaked")
 	}
 }

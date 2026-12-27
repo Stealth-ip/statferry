@@ -510,6 +510,9 @@ func (c CompactConfig) validate() error {
 		if c.Controller.API == nil {
 			return errors.New("compact client_accounting requires controller.api")
 		}
+		if c.Controller.API.Site != nil && *c.Controller.API.Site == "" {
+			return errors.New("compact controller.api.site must not be empty")
+		}
 		if c.Controller.API.CAFile != nil && *c.Controller.API.CAFile == "" {
 			return errors.New("compact controller.api.ca_file must not be empty")
 		}

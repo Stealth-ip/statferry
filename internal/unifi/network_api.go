@@ -1,10 +1,11 @@
 package unifi
 
-// The optional Network Integration client performs only exact, bounded reads
-// of adopted device identity and default LAN configuration. Cached UUIDs are
-// hints, not authorizations; every proof requires current authenticated reads.
+// The optional local UniFi OS session client uses exactly one authentication
+// POST and bounded site-scoped legacy GETs. It refuses an account unless the
+// authenticated self response proves precisely Network View Only.
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -13,7 +14,9 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,46 +26,50 @@ import (
 )
 
 var errNetworkProof = errors.New("controller native LAN API proof unavailable")
-var networkUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var legacyID = regexp.MustCompile(`^[0-9a-f]{24}$`)
 
-func validNetworkUUID(id string) bool {
-	return id != "00000000-0000-0000-0000-000000000000" && networkUUID.MatchString(id)
-}
+func validLegacyID(s string) bool { return s != "000000000000000000000000" && legacyID.MatchString(s) }
 
-const networkAPIPageSize = 25
 const networkAPIByteLimit = 1 << 20
 const networkAPIMaxResponse = 256 << 10
-const networkAPIMaxSites = 8
-const networkAPIMaxRequests = 20
+const networkAPIMaxSites = 64
+const networkAPIMaxDevices = 128
+const networkAPIMaxNetworks = 32
+const networkAPIMaxRequests = 8
+const networkAPISessionTTL = 10 * time.Minute
+const legacyBase = "/proxy/network/api"
 
 type networkAPIHints struct {
-	site, gateway, peer, network string
-	binding                      nativeProofBinding
+	site, siteID, network string
+	binding               nativeProofBinding
 }
 type networkAPIEvidence struct {
 	binding     nativeProofBinding
 	association telemetry.LANAssociation
 	at          time.Time
+	scopeEpoch  uint64
 }
-
 type NetworkAPI struct {
 	pollMu     sync.Mutex
 	mu         sync.Mutex
 	epoch      uint64
 	endpoint   *url.URL
-	key        string
+	settings   config.ControllerAPI
 	http       *http.Client
 	hints      networkAPIHints
 	evidence   networkAPIEvidence
 	retryAfter time.Time
+	token      string // only used under pollMu, never persisted
+	expires    time.Time
+	lastScope  networkAPIHints
+	scopeEpoch uint64
 }
 
 func OpenNetworkAPI(settings config.ControllerAPI) (*NetworkAPI, error) {
-	endpoint, err := settings.URL()
-	if err != nil {
+	if err := settings.Validate(); err != nil {
 		return nil, err
 	}
-	key, err := settings.Key()
+	endpoint, err := settings.URL()
 	if err != nil {
 		return nil, err
 	}
@@ -70,32 +77,85 @@ func OpenNetworkAPI(settings config.ControllerAPI) (*NetworkAPI, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &NetworkAPI{endpoint: endpoint, key: key, http: &http.Client{
-		Timeout: 3 * time.Second,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
-			MaxResponseHeaderBytes: 32 << 10, DisableCompression: true, IdleConnTimeout: 30 * time.Second, MaxIdleConnsPerHost: 1},
+	return &NetworkAPI{endpoint: endpoint, settings: settings, http: &http.Client{
+		Timeout:       3 * time.Second,
+		Transport:     &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}, MaxResponseHeaderBytes: 32 << 10, DisableCompression: true, IdleConnTimeout: 30 * time.Second, MaxIdleConnsPerHost: 1},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}, nil
 }
-
-func (a *NetworkAPI) Close() { a.http.CloseIdleConnections() }
+func (a *NetworkAPI) Close() {
+	a.pollMu.Lock()
+	defer a.pollMu.Unlock()
+	a.dropSession()
+	a.http.CloseIdleConnections()
+}
+func (a *NetworkAPI) dropSession() { a.token = ""; a.expires = time.Time{} }
 
 type networkReadBudget struct{ bytes, requests int }
 
-func (a *NetworkAPI) read(ctx context.Context, b *networkReadBudget, path string, query url.Values) (map[string]any, error) {
+func tokenCookie(resp *http.Response) (*http.Cookie, bool) {
+	var token *http.Cookie
+	for _, header := range resp.Header.Values("Set-Cookie") {
+		first := strings.SplitN(header, ";", 2)[0]
+		name, _, _ := strings.Cut(first, "=")
+		if strings.TrimSpace(name) != "TOKEN" {
+			continue
+		}
+		c, err := http.ParseSetCookie(header)
+		if err != nil || token != nil || c.Name != "TOKEN" || len(c.Value) == 0 || len(c.Value) > 8192 || c.MaxAge < 0 || (!c.Expires.IsZero() && !c.Expires.After(time.Now())) {
+			return nil, false
+		}
+		for _, v := range c.Value {
+			if v < 0x21 || v > 0x7e || v == ';' || v == ',' || v == '"' || v == '\\' {
+				return nil, false
+			}
+		}
+		token = c
+	}
+	return token, true
+}
+
+// Explicit allowlist: a session cookie cannot be attached to any arbitrary
+// controller endpoint, even if a later caller accidentally supplies a path.
+func allowedNetworkReadPath(path string) bool {
+	if path == "/api/users/self" || path == legacyBase+"/self/sites" {
+		return true
+	}
+	rest, ok := strings.CutPrefix(path, legacyBase+"/s/")
+	if !ok {
+		return false
+	}
+	parts := strings.Split(rest, "/")
+	if len(parts) < 3 || !config.ValidControllerSite(parts[0]) {
+		return false
+	}
+	if len(parts) == 3 && parts[1] == "stat" && parts[2] == "device-basic" {
+		return true
+	}
+	return parts[1] == "rest" && parts[2] == "networkconf" && (len(parts) == 3 || len(parts) == 4 && validLegacyID(parts[3]))
+}
+
+func (a *NetworkAPI) request(ctx context.Context, b *networkReadBudget, method, path string, body []byte) (map[string]any, error) {
 	if b.requests >= networkAPIMaxRequests || b.bytes >= networkAPIByteLimit {
+		return nil, errNetworkProof
+	}
+	login := method == http.MethodPost && path == "/api/auth/login"
+	if !login && (method != http.MethodGet || len(body) != 0 || a.token == "" || !allowedNetworkReadPath(path)) {
 		return nil, errNetworkProof
 	}
 	b.requests++
 	u := *a.endpoint
-	u.Path += path
-	u.RawQuery = query.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	u.Path = path
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), bytes.NewReader(body))
 	if err != nil {
 		return nil, errNetworkProof
 	}
-	req.Header.Set("X-API-KEY", a.key)
 	req.Header.Set("Accept", "application/json")
+	if login {
+		req.Header.Set("Content-Type", "application/json")
+	} else {
+		req.AddCookie(&http.Cookie{Name: "TOKEN", Value: a.token})
+	}
 	resp, err := a.http.Do(req)
 	if err != nil {
 		return nil, errNetworkProof
@@ -104,17 +164,63 @@ func (a *NetworkAPI) read(ctx context.Context, b *networkReadBudget, path string
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Encoding") != "" {
 		return nil, errNetworkProof
 	}
-	limit := min(networkAPIMaxResponse, networkAPIByteLimit-b.bytes)
-	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
-	b.bytes += len(body)
-	if err != nil || len(body) > limit {
+	cookie, valid := tokenCookie(resp)
+	if !valid || login && cookie == nil || !login && cookie != nil && cookie.Value != a.token {
 		return nil, errNetworkProof
 	}
-	obj, ok := strictObject(string(body))
+	limit := min(networkAPIMaxResponse, networkAPIByteLimit-b.bytes)
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+	b.bytes += len(raw)
+	if err != nil || len(raw) > limit {
+		return nil, errNetworkProof
+	}
+	obj, ok := strictObject(string(raw))
 	if !ok {
 		return nil, errNetworkProof
 	}
+	if login {
+		a.token = cookie.Value
+		a.expires = time.Now().Add(networkAPISessionTTL)
+		if !cookie.Expires.IsZero() && cookie.Expires.Before(a.expires) {
+			a.expires = cookie.Expires
+		}
+		if cookie.MaxAge > 0 {
+			expiry := time.Now().Add(time.Duration(min(cookie.MaxAge, 600)) * time.Second)
+			if expiry.Before(a.expires) {
+				a.expires = expiry
+			}
+		}
+	}
 	return obj, nil
+}
+func (a *NetworkAPI) read(ctx context.Context, b *networkReadBudget, path string) (map[string]any, error) {
+	return a.request(ctx, b, http.MethodGet, path, nil)
+}
+func (a *NetworkAPI) ensureSession(ctx context.Context, b *networkReadBudget) error {
+	if a.token == "" || !time.Now().Before(a.expires) {
+		a.dropSession()
+		username, password, err := a.settings.Credentials()
+		if err != nil {
+			return errNetworkProof
+		}
+		body, err := json.Marshal(map[string]any{"username": username, "password": password, "rememberMe": false})
+		if err != nil {
+			return errNetworkProof
+		}
+		if _, err = a.request(ctx, b, http.MethodPost, "/api/auth/login", body); err != nil {
+			return err
+		}
+	}
+	self, err := a.read(ctx, b, "/api/users/self")
+	if err != nil {
+		return err
+	}
+	p := asObject(self["permissions"])
+	role, ok := p["network.management"].([]any)
+	if self["role"] != "custom" || self["isOwner"] != false || self["isSuperAdmin"] != false || len(p) != 1 || !ok || len(role) != 1 || role[0] != "readonly" {
+		return errNetworkProof
+	}
+	return nil
 }
 func networkInt(v any) (int, bool) {
 	n, ok := v.(json.Number)
@@ -127,135 +233,172 @@ func networkInt(v any) (int, bool) {
 	}
 	return int(i), true
 }
-func (a *NetworkAPI) page(ctx context.Context, b *networkReadBudget, path, filter string, maximum int) ([]any, error) {
-	q := url.Values{"offset": {"0"}, "limit": {"25"}}
-	if filter != "" {
-		q.Set("filter", filter)
-	}
-	obj, err := a.read(ctx, b, path, q)
+func (a *NetworkAPI) rows(ctx context.Context, b *networkReadBudget, path string, maximum int) ([]any, error) {
+	obj, err := a.read(ctx, b, path)
 	if err != nil {
 		return nil, err
 	}
 	rows, ok := obj["data"].([]any)
-	offset, o := networkInt(obj["offset"])
-	limit, l := networkInt(obj["limit"])
-	count, c := networkInt(obj["count"])
-	total, t := networkInt(obj["totalCount"])
-	if !ok || !o || !l || !c || !t || offset != 0 || limit != networkAPIPageSize || count != len(rows) || count != total || count > maximum {
+	if !ok || len(rows) > maximum || asObject(obj["meta"])["rc"] != "ok" {
 		return nil, errNetworkProof
 	}
 	return rows, nil
 }
-
-func networkDeviceFilter(b nativeProofBinding) string {
-	return "macAddress.in('" + b.gateway + "','" + b.peer + "')"
-}
-
-// Official model field values are checked against exact known model codes;
-// unrecognized controller revisions leave the optional proof unavailable.
-func networkModelMatches(model string, gateway bool) bool {
-	if gateway {
-		return model == identity.Model
-	}
-	return model == identity.CompanionModel
-}
-func matchingPair(rows []any, b nativeProofBinding) (g, p string, ok bool) {
-	seen := map[string]bool{}
-	for _, v := range rows {
-		row := asObject(v)
-		id, mac := asString(row["id"]), asString(row["macAddress"])
-		if !validNetworkUUID(id) || seen[id] || row["state"] != "ONLINE" || row["supported"] != true {
-			return "", "", false
-		}
-		seen[id] = true
-		switch mac {
-		case b.gateway:
-			if g != "" || !networkModelMatches(asString(row["model"]), true) {
-				return "", "", false
-			}
-			g = id
-		case b.peer:
-			if p != "" || !networkModelMatches(asString(row["model"]), false) {
-				return "", "", false
-			}
-			p = id
-		default:
-			return "", "", false
-		}
-	}
-	return g, p, true
-}
-
-func networkDefault(row map[string]any, id string) bool {
-	vlan, ok := networkInt(row["vlanId"])
-	return validNetworkUUID(id) && row["id"] == id && row["default"] == true && row["enabled"] == true && row["management"] == "GATEWAY" && ok && vlan == 1
-}
-func networkPrefix(row map[string]any, id string) (netip.Prefix, bool) {
-	if !networkDefault(row, id) {
-		return netip.Prefix{}, false
-	}
-	ipv4 := asObject(row["ipv4Configuration"])
-	bits, ok := networkInt(ipv4["prefixLength"])
-	addr, err := netip.ParseAddr(asString(ipv4["hostIpAddress"]))
-	if !ok || bits < 8 || bits > 30 || err != nil || !addr.Is4() || ipv4["autoScaleEnabled"] != false {
-		return netip.Prefix{}, false
-	}
-	if extra, exists := ipv4["additionalHostIpSubnets"]; exists && extra != nil {
-		list, ok := extra.([]any)
-		if !ok || len(list) != 0 {
-			return netip.Prefix{}, false
-		}
-	}
-	prefix := netip.PrefixFrom(addr, bits)
-	return prefix, (telemetry.LANAssociation{Bridge: "native", IPv4: prefix}).Valid()
-}
 func (a *NetworkAPI) discover(ctx context.Context, b *networkReadBudget, bind nativeProofBinding) (networkAPIHints, error) {
-	sites, err := a.page(ctx, b, "/v1/sites", "", networkAPIMaxSites)
+	cap := 8
+	if a.settings.Site != "" {
+		cap = networkAPIMaxSites
+	}
+	rows, err := a.rows(ctx, b, legacyBase+"/self/sites", cap)
 	if err != nil {
 		return networkAPIHints{}, err
 	}
+	// Implicit scope requires one site. An explicit operator-supplied reference
+	// pins the allowed site; no device/network queries run for other sites.
+	if a.settings.Site == "" && len(rows) != 1 {
+		return networkAPIHints{}, errNetworkProof
+	}
 	h := networkAPIHints{binding: bind}
 	seen := map[string]bool{}
-	for _, v := range sites {
-		id := asString(asObject(v)["id"])
-		if !validNetworkUUID(id) || seen[id] {
+	ids := map[string]bool{}
+	for _, x := range rows {
+		row := asObject(x)
+		name, id := asString(row["name"]), asString(row["_id"])
+		if !config.ValidControllerSite(name) || !validLegacyID(id) || seen[name] || ids[id] {
 			return networkAPIHints{}, errNetworkProof
 		}
-		seen[id] = true
-		rows, err := a.page(ctx, b, "/v1/sites/"+id+"/devices", networkDeviceFilter(bind), 2)
-		if err != nil {
-			return networkAPIHints{}, err
+		seen[name] = true
+		ids[id] = true
+		if a.settings.Site == "" || name == a.settings.Site {
+			h.site, h.siteID = name, id
 		}
-		g, p, ok := matchingPair(rows, bind)
-		if !ok {
-			return networkAPIHints{}, errNetworkProof
-		}
-		if g == "" && p == "" {
-			continue
-		}
-		if g == "" || p == "" || h.site != "" {
-			return networkAPIHints{}, errNetworkProof
-		}
-		h.site, h.gateway, h.peer = id, g, p
 	}
 	if h.site == "" {
 		return networkAPIHints{}, errNetworkProof
 	}
-	rows, err := a.page(ctx, b, "/v1/sites/"+h.site+"/networks", "vlanId.eq(1)", 1)
-	if err != nil || len(rows) != 1 {
-		return networkAPIHints{}, errNetworkProof
-	}
-	row := asObject(rows[0])
-	h.network = asString(row["id"])
-	if !networkDefault(row, h.network) {
-		return networkAPIHints{}, errNetworkProof
-	}
 	return h, nil
 }
+func matchingPair(rows []any, b nativeProofBinding) bool {
+	seen := map[string]bool{}
+	gateway, peer := false, false
+	for _, x := range rows {
+		row := asObject(x)
+		mac := asString(row["mac"])
+		if !identity.ValidCompanionMAC(mac) || seen[mac] {
+			return false
+		}
+		seen[mac] = true
+		if mac != b.gateway && mac != b.peer {
+			continue
+		}
+		state, ok := networkInt(row["state"])
+		if !ok || state != 1 || row["adopted"] != true || row["disabled"] != false {
+			return false
+		}
+		if mac == b.gateway {
+			gateway = row["model"] == identity.Model
+		} else {
+			peer = row["model"] == identity.CompanionModel
+		}
+	}
+	return gateway && peer
+}
 
-// Verify performs current exact pair and LAN reads, independently of
-// versionless inform replies. Its returned proof must be rechecked against
-// current adopted identity/session and fresh source before any accounting.
+func legacyPrefix(row map[string]any, siteID string) (netip.Prefix, bool) {
+	if !validLegacyID(asString(row["_id"])) || row["site_id"] != siteID || row["enabled"] != true || row["vlan_enabled"] != false || row["purpose"] != "corporate" {
+		return netip.Prefix{}, false
+	}
+	if v, exists := row["vlan"]; exists && v != nil {
+		n, ok := networkInt(v)
+		if !ok || n > 1 {
+			return netip.Prefix{}, false
+		}
+	}
+	p, e := netip.ParsePrefix(asString(row["ip_subnet"]))
+	if e != nil || !p.Addr().Is4() || !(telemetry.LANAssociation{Bridge: "native", IPv4: p}).Valid() {
+		return netip.Prefix{}, false
+	}
+	// Additional IPv4 aliases cannot establish the exact native LAN proof.
+	for _, key := range []string{"additional_ip_subnets", "additional_host_ip_subnets"} {
+		if v, exists := row[key]; exists && v != nil {
+			l, ok := v.([]any)
+			if !ok || len(l) != 0 {
+				return netip.Prefix{}, false
+			}
+		}
+	}
+	return p, true
+}
+func selectLegacyNetwork(rows []any, siteID string) (map[string]any, netip.Prefix, bool) {
+	var chosen map[string]any
+	var prefix netip.Prefix
+	ids := map[string]bool{}
+	var other []netip.Prefix
+	for _, x := range rows {
+		row := asObject(x)
+		id := asString(row["_id"])
+		enabled, ok := row["enabled"].(bool)
+		if !validLegacyID(id) || row["site_id"] != siteID || ids[id] || !ok {
+			return nil, netip.Prefix{}, false
+		}
+		ids[id] = true
+		if !enabled {
+			continue
+		}
+		purpose := asString(row["purpose"])
+		tagged, ok := row["vlan_enabled"].(bool)
+		if purpose == "corporate" && !ok {
+			return nil, netip.Prefix{}, false
+		}
+		if purpose == "corporate" && !tagged {
+			p, ok := legacyPrefix(row, siteID)
+			if !ok || chosen != nil {
+				return nil, netip.Prefix{}, false
+			}
+			chosen, prefix = row, p
+		} else if raw := asString(row["ip_subnet"]); raw != "" {
+			p, e := netip.ParsePrefix(raw)
+			if e != nil || !p.Addr().Is4() {
+				return nil, netip.Prefix{}, false
+			}
+			other = append(other, p)
+		}
+	}
+	if chosen == nil {
+		return nil, netip.Prefix{}, false
+	}
+	for _, p := range other {
+		if p.Masked().Overlaps(prefix.Masked()) {
+			return nil, netip.Prefix{}, false
+		}
+	}
+	return chosen, prefix, true
+}
+func (a *NetworkAPI) readProof(ctx context.Context, b *networkReadBudget, h networkAPIHints) (networkAPIHints, netip.Prefix, error) {
+	base := legacyBase + "/s/" + h.site
+	devices, err := a.rows(ctx, b, base+"/stat/device-basic", networkAPIMaxDevices)
+	if err != nil || !matchingPair(devices, h.binding) {
+		return h, netip.Prefix{}, errNetworkProof
+	}
+	networks, err := a.rows(ctx, b, base+"/rest/networkconf", networkAPIMaxNetworks)
+	if err != nil {
+		return h, netip.Prefix{}, err
+	}
+	selected, prefix, ok := selectLegacyNetwork(networks, h.siteID)
+	if !ok {
+		return h, netip.Prefix{}, errNetworkProof
+	}
+	id := asString(selected["_id"])
+	if h.network != "" && h.network != id {
+		return h, netip.Prefix{}, errNetworkProof
+	}
+	detail, err := a.rows(ctx, b, base+"/rest/networkconf/"+id, 1)
+	if err != nil || len(detail) != 1 || !reflect.DeepEqual(selected, asObject(detail[0])) {
+		return h, netip.Prefix{}, errNetworkProof
+	}
+	h.network = id
+	return h, prefix, nil
+}
 func (a *NetworkAPI) Verify(parent context.Context, gateway, peer identity.Record, snapshot telemetry.Snapshot) bool {
 	a.pollMu.Lock()
 	defer a.pollMu.Unlock()
@@ -279,44 +422,36 @@ func (a *NetworkAPI) Verify(parent context.Context, gateway, peer identity.Recor
 	a.mu.Unlock()
 	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
-	budget := networkReadBudget{}
-	var err error
-	if h.site == "" {
-		h, err = a.discover(ctx, &budget, bind)
-	} else {
-		var rows []any
-		rows, err = a.page(ctx, &budget, "/v1/sites/"+h.site+"/devices", networkDeviceFilter(bind), 2)
-		if err == nil {
-			g, p, ok := matchingPair(rows, bind)
-			if !ok || g != h.gateway || p != h.peer {
-				err = errNetworkProof
-			}
-		}
+	b := networkReadBudget{}
+	err := a.ensureSession(ctx, &b)
+	if err == nil && h.site == "" {
+		h, err = a.discover(ctx, &b, bind)
 	}
 	var prefix netip.Prefix
 	if err == nil {
-		var row map[string]any
-		row, err = a.read(ctx, &budget, "/v1/sites/"+h.site+"/networks/"+h.network, nil)
-		if err == nil {
-			var ok bool
-			prefix, ok = networkPrefix(row, h.network)
-			if !ok {
-				err = errNetworkProof
-			}
-		}
+		h, prefix, err = a.readProof(ctx, &b, h)
 	}
 	complete := time.Now()
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// A withdrawal during IO cannot be overwritten by this old proof. Drop
+	// invalid auth even when the proof was concurrently withdrawn.
+	if err != nil {
+		a.dropSession()
+	}
 	if epoch != a.epoch {
 		return false
 	}
 	if err == nil && ctx.Err() == nil && freshLAN(snapshot, complete) && prefix == snapshot.LANAssociation.IPv4 {
+		if a.lastScope != h {
+			a.scopeEpoch++
+			a.lastScope = h
+		}
 		a.hints = h
-		// Proof age begins before the first request, not at completion.
-		a.evidence = networkAPIEvidence{binding: bind, association: snapshot.LANAssociation, at: now}
+		a.evidence = networkAPIEvidence{binding: bind, association: snapshot.LANAssociation, at: now, scopeEpoch: a.scopeEpoch}
 		return true
 	}
+	a.dropSession()
 	a.hints = networkAPIHints{}
 	a.retryAfter = complete.Add(10 * time.Second)
 	return false
@@ -333,6 +468,13 @@ func (a *NetworkAPI) Verified(now time.Time, gateway, peer identity.Record, snap
 	return true
 }
 
+// ScopeEpoch identifies stable verified site/network/pair/session configuration,
+// not a transient session outage. It cannot authorize a proof on its own.
+func (a *NetworkAPI) ScopeEpoch() uint64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.evidence.scopeEpoch
+}
 func (a *NetworkAPI) Withdraw() {
 	a.mu.Lock()
 	defer a.mu.Unlock()

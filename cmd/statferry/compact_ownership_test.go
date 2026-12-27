@@ -290,7 +290,7 @@ sources:
 	}
 	if accounting {
 		body = strings.Replace(body, "    mode: gateway", "    mode: gateway\n    client_accounting: conntrack-observed", 1)
-		body = strings.Replace(body, "client_ownership: pve-preferred}", "client_ownership: pve-preferred, api: {endpoint: "+pve.URL+"/proxy/network/integration, key_file: "+secret+", ca_file: "+pca+"}}", 1)
+		body = strings.Replace(body, "client_ownership: pve-preferred}", "client_ownership: pve-preferred, api: {endpoint: "+pve.URL+", username: reader, password_file: "+secret+", ca_file: "+pca+"}}", 1)
 	}
 	path := writeFixture(t, dir, "compact.yaml", []byte(body))
 	var out, logs bytes.Buffer

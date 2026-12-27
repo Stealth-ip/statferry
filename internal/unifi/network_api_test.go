@@ -3,61 +3,55 @@ package unifi
 import (
 	"encoding/json"
 	"encoding/pem"
+	wire "github.com/jamesbraid/unifi-emu/inform"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
-	"strings"
-	"testing"
-	"time"
-
-	wire "github.com/jamesbraid/unifi-emu/inform"
 	"statferry/internal/config"
 	"statferry/internal/identity"
 	"statferry/internal/telemetry"
+	"strings"
+	"testing"
+	"time"
 )
 
-const apiSite = "00000000-0000-0000-0000-000000000001"
-const apiGateway = "00000000-0000-0000-0000-000000000002"
-const apiPeer = "00000000-0000-0000-0000-000000000003"
-const apiNetwork = "00000000-0000-0000-0000-000000000004"
-const apiOtherSite = "00000000-0000-0000-0000-000000000005"
-const apiBase = "/proxy/network/integration"
-const apiKeyFixture = "local-only-test-key"
+const apiSite = "default"
+const apiSiteID = "000000000000000000000001"
+const apiNetwork = "000000000000000000000004"
+const apiOtherSiteID = "000000000000000000000005"
+const apiBase = "/proxy/network/api"
+const apiPasswordFixture = "local-only-fixture-password!"
+const apiToken = "local-only-fixture-token"
 
-func apiDefault() map[string]any {
-	return map[string]any{"id": apiNetwork, "default": true, "enabled": true, "management": "GATEWAY", "vlanId": 1}
-}
 func apiNetworkDetail() map[string]any {
-	r := apiDefault()
-	r["ipv4Configuration"] = map[string]any{"hostIpAddress": "192.0.2.1", "prefixLength": 24, "autoScaleEnabled": false}
-	return r
+	return map[string]any{"_id": apiNetwork, "site_id": apiSiteID, "enabled": true, "purpose": "corporate", "vlan_enabled": false, "ip_subnet": "192.0.2.1/24"}
 }
 func apiDevices() []any {
 	return []any{
-		map[string]any{"id": apiGateway, "macAddress": "02:00:00:00:00:01", "model": "UXGA6AA", "state": "ONLINE", "supported": true},
-		map[string]any{"id": apiPeer, "macAddress": "02:00:00:00:00:02", "model": "USWED37", "state": "ONLINE", "supported": true},
+		map[string]any{"mac": "02:00:00:00:00:01", "model": "UXGA6AA", "state": 1, "adopted": true, "disabled": false},
+		map[string]any{"mac": "02:00:00:00:00:02", "model": "USWED37", "state": 1, "adopted": true, "disabled": false},
 	}
 }
 func apiPage(rows []any) map[string]any {
-	return map[string]any{"offset": 0, "limit": 25, "count": len(rows), "totalCount": len(rows), "data": rows}
+	return map[string]any{"meta": map[string]any{"rc": "ok"}, "data": rows}
 }
 func apiSetup(t *testing.T, handler http.HandlerFunc) (config.ControllerAPI, *NetworkAPI) {
 	t.Helper()
 	server := httptest.NewTLSServer(handler)
 	t.Cleanup(server.Close)
 	dir := t.TempDir()
-	key := filepath.Join(dir, "key")
+	pass := filepath.Join(dir, "password")
 	ca := filepath.Join(dir, "ca")
-	if err := os.WriteFile(key, []byte(apiKeyFixture+"\n"), 0600); err != nil {
+	if err := os.WriteFile(pass, []byte(apiPasswordFixture+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s := config.ControllerAPI{Endpoint: server.URL + apiBase, KeyFile: key, CAFile: ca}
+	s := config.ControllerAPI{Endpoint: server.URL, Username: "reader", PasswordFile: pass, CAFile: ca}
 	a, e := OpenNetworkAPI(s)
 	if e != nil {
 		t.Fatal(e)
@@ -65,122 +59,189 @@ func apiSetup(t *testing.T, handler http.HandlerFunc) (config.ControllerAPI, *Ne
 	t.Cleanup(a.Close)
 	return s, a
 }
-
+func assertAPIRead(t *testing.T, r *http.Request) bool {
+	t.Helper()
+	if r.Method != "GET" || r.Header.Get("Cookie") != "TOKEN="+apiToken || r.Header.Get("X-API-KEY") != "" || r.URL.RawQuery != "" || r.Header.Get("Accept") != "application/json" {
+		t.Error("wrong read authentication or path")
+		return false
+	}
+	return true
+}
 func apiHandler(t *testing.T, w http.ResponseWriter, r *http.Request, flaw string) {
 	t.Helper()
-	if r.Method != "GET" || r.Header.Get("X-API-KEY") != apiKeyFixture || r.Header.Get("Accept") != "application/json" {
-		t.Error("wrong read method or authentication")
+	if r.URL.Path == "/api/auth/login" {
+		if r.Method != "POST" || r.Header.Get("Cookie") != "" || r.Header.Get("X-API-KEY") != "" || r.Header.Get("Content-Type") != "application/json" {
+			t.Error("invalid login request")
+			w.WriteHeader(400)
+			return
+		}
+		var body map[string]any
+		if json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 3 || body["username"] != "reader" || body["password"] != apiPasswordFixture || body["rememberMe"] != false {
+			t.Error("invalid read-only auth payload")
+			w.WriteHeader(400)
+			return
+		}
+		if flaw == "login401" {
+			w.WriteHeader(401)
+			return
+		}
+		if flaw == "redirect" {
+			http.Redirect(w, r, "/do-not-follow", 302)
+			return
+		}
+		if flaw != "no-cookie" {
+			http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: apiToken, Secure: true, HttpOnly: true})
+		}
+		if flaw == "duplicate-cookie" {
+			http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "different-cookie"})
+		}
+		if flaw == "expired-cookie" {
+			http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: apiToken, Expires: time.Now().Add(-time.Hour)})
+		}
+		http.SetCookie(w, &http.Cookie{Name: "UNRELATED", Value: "do-not-send"})
+		_ = json.NewEncoder(w).Encode(map[string]any{})
+		return
+	}
+	if !assertAPIRead(t, r) {
 		w.WriteHeader(400)
+		return
+	}
+	if r.URL.Path == "/api/users/self" {
+		p := map[string]any{"network.management": []any{"readonly"}}
+		row := map[string]any{"role": "custom", "isOwner": false, "isSuperAdmin": false, "permissions": p}
+		switch flaw {
+		case "admin":
+			p["network.management"] = []any{"admin"}
+		case "extra-grant":
+			p["system.management"] = []any{"readonly"}
+		case "owner":
+			row["isOwner"] = true
+		case "missing-owner":
+			delete(row, "isOwner")
+		case "superadmin":
+			row["isSuperAdmin"] = true
+		case "role":
+			row["role"] = "owner"
+		case "self401":
+			w.WriteHeader(401)
+			return
+		case "changed-cookie":
+			http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "different-cookie"})
+		}
+		_ = json.NewEncoder(w).Encode(row)
 		return
 	}
 	if flaw == "denied" {
 		w.WriteHeader(403)
 		return
 	}
-	if flaw == "redirect" {
-		http.Redirect(w, r, "/do-not-follow", 302)
+	if flaw == "unauthorized" {
+		w.WriteHeader(401)
+		return
+	}
+	if slices := map[string]bool{"admin": true, "extra-grant": true, "owner": true, "missing-owner": true, "superadmin": true, "role": true}; slices[flaw] {
+		t.Error("data access before exact RO role")
+		w.WriteHeader(500)
 		return
 	}
 	var body any
 	switch r.URL.Path {
-	case apiBase + "/v1/sites":
-		body = apiPage([]any{map[string]any{"id": apiSite}})
-		if flaw == "split" || flaw == "duplicate-pair" {
-			body = apiPage([]any{map[string]any{"id": apiSite}, map[string]any{"id": apiOtherSite}})
+	case apiBase + "/self/sites":
+		rows := []any{map[string]any{"name": apiSite, "_id": apiSiteID}}
+		if flaw == "multi-site" {
+			rows = append(rows, map[string]any{"name": "other", "_id": apiOtherSiteID})
 		}
-	case apiBase + "/v1/sites/" + apiSite + "/devices", apiBase + "/v1/sites/" + apiOtherSite + "/devices":
-		if r.URL.Query().Get("filter") != "macAddress.in('02:00:00:00:00:01','02:00:00:00:00:02')" {
-			t.Error("device filter missing")
+		if flaw == "duplicate-site" {
+			rows = append(rows, map[string]any{"name": apiSite, "_id": apiOtherSiteID})
 		}
+		body = apiPage(rows)
+	case apiBase + "/s/" + apiSite + "/stat/device-basic":
 		rows := apiDevices()
-		if flaw == "split" {
-			if strings.Contains(r.URL.Path, apiOtherSite) {
-				rows = rows[1:]
-			} else {
-				rows = rows[:1]
-			}
-		}
-		if flaw == "offline" {
-			rows[0].(map[string]any)["state"] = "OFFLINE"
-		}
-		if flaw == "model" {
+		switch flaw {
+		case "offline":
+			rows[0].(map[string]any)["state"] = 0
+		case "model":
 			rows[0].(map[string]any)["model"] = "unknown"
-		}
-		if flaw == "unrelated" {
-			rows[0].(map[string]any)["macAddress"] = "02:00:00:00:00:99"
-		}
-		if flaw == "duplicate-id" {
-			rows[1].(map[string]any)["id"] = apiGateway
-		}
-		body = apiPage(rows)
-	case apiBase + "/v1/sites/" + apiSite + "/networks":
-		if r.URL.Query().Get("filter") != "vlanId.eq(1)" {
-			t.Error("network filter missing")
-		}
-		rows := []any{apiDefault()}
-		if flaw == "multiple-networks" {
-			rows = append(rows, apiDefault())
+		case "unrelated":
+			rows[0].(map[string]any)["mac"] = "02:00:00:00:00:99"
+		case "duplicate-mac":
+			rows[1].(map[string]any)["mac"] = "02:00:00:00:00:01"
+		case "disabled-device":
+			rows[0].(map[string]any)["disabled"] = true
+		case "unadopted":
+			rows[1].(map[string]any)["adopted"] = false
 		}
 		body = apiPage(rows)
-	case apiBase + "/v1/sites/" + apiSite + "/networks/" + apiNetwork:
-		if r.URL.RawQuery != "" {
-			t.Error("unexpected detail query")
-		}
+	case apiBase + "/s/" + apiSite + "/rest/networkconf", apiBase + "/s/" + apiSite + "/rest/networkconf/" + apiNetwork:
 		row := apiNetworkDetail()
-		ip := row["ipv4Configuration"].(map[string]any)
 		switch flaw {
 		case "mismatch":
-			ip["hostIpAddress"] = "192.0.2.2"
-		case "autoscale":
-			ip["autoScaleEnabled"] = true
+			row["ip_subnet"] = "192.0.2.2/24"
 		case "additional":
-			ip["additionalHostIpSubnets"] = []any{"192.0.2.2/24"}
+			row["additional_ip_subnets"] = []any{"192.0.2.2/24"}
 		case "vlan":
-			row["vlanId"] = 2
-		case "not-default":
-			row["default"] = false
+			row["vlan_enabled"] = true
+			row["vlan"] = 2
 		case "unmanaged":
-			row["management"] = "UNMANAGED"
+			row["purpose"] = "guest"
 		case "disabled":
 			row["enabled"] = false
 		case "bad-prefix":
-			ip["prefixLength"] = 31
+			row["ip_subnet"] = "192.0.2.1/31"
+		case "wrong-site":
+			row["site_id"] = apiOtherSiteID
+		case "detail-mismatch":
+			if strings.HasSuffix(r.URL.Path, "/"+apiNetwork) {
+				row["ip_subnet"] = "192.0.2.2/24"
+			}
 		case "duplicate-json":
-			ioBody := `{"id":"` + apiNetwork + `","ID":"x"}`
-			_, _ = w.Write([]byte(ioBody))
+			_, _ = w.Write([]byte(`{"data":[],"Data":[]}`))
 			return
 		case "oversize":
 			_, _ = w.Write([]byte(strings.Repeat("x", networkAPIMaxResponse+1)))
 			return
 		}
-		body = row
+		rows := []any{row}
+		if flaw == "multiple-networks" {
+			rows = append(rows, apiNetworkDetail())
+		}
+		if flaw == "overlap" {
+			other := apiNetworkDetail()
+			other["_id"] = "000000000000000000000010"
+			other["vlan_enabled"] = true
+			other["vlan"] = 2
+			rows = append(rows, other)
+		}
+		body = apiPage(rows)
 	default:
 		t.Error("unexpected endpoint")
 		w.WriteHeader(500)
 		return
 	}
-	if pg, ok := body.(map[string]any); ok && strings.HasSuffix(r.URL.Path, "/sites") || ok && strings.HasSuffix(r.URL.Path, "/devices") || ok && strings.HasSuffix(r.URL.Path, "/networks") {
-		if r.URL.Query().Get("offset") != "0" || r.URL.Query().Get("limit") != "25" {
-			t.Error("missing pagination shape")
-		}
-		if flaw == "partial" {
-			pg["totalCount"] = 100
-		}
+	if flaw == "bad-meta" {
+		body.(map[string]any)["meta"] = map[string]any{"rc": "error"}
 	}
 	_ = json.NewEncoder(w).Encode(body)
 }
-
 func TestNetworkAPICurrentProofAndHints(t *testing.T) {
 	flaw := ""
 	calls := 0
-	_, a := apiSetup(t, func(w http.ResponseWriter, r *http.Request) { calls++; apiHandler(t, w, r, flaw) })
+	logins := 0
+	_, a := apiSetup(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.Method == "POST" {
+			logins++
+		}
+		apiHandler(t, w, r, flaw)
+	})
 	g, p, s := proofFixtures(time.Now())
-	if !a.Verify(t.Context(), g, p, s) || !a.Verified(time.Now(), g, p, s) || calls != 4 {
-		t.Fatalf("discovery proof or calls (%d)", calls)
+	if !a.Verify(t.Context(), g, p, s) || !a.Verified(time.Now(), g, p, s) || calls != 6 || logins != 1 {
+		t.Fatalf("initial current proof (%d)", calls)
 	}
+	scope := a.ScopeEpoch()
 	s.ObservedAt = time.Now()
-	if !a.Verify(t.Context(), g, p, s) || calls != 6 {
-		t.Fatalf("current proof must replay only exact two GETs (%d)", calls)
+	if !a.Verify(t.Context(), g, p, s) || calls != 10 || logins != 1 || a.ScopeEpoch() != scope {
+		t.Fatalf("current role+pair+network reads (%d)", calls)
 	}
 	if a.Verified(time.Now().Add(6*time.Second), g, p, s) {
 		t.Fatal("stale proof")
@@ -191,41 +252,66 @@ func TestNetworkAPICurrentProofAndHints(t *testing.T) {
 	}
 	p.Session.ConfigVersion = "changed"
 	if a.Verified(time.Now(), g, p, s) {
-		t.Fatal("changed peer session retained proof")
+		t.Fatal("changed peer retained proof")
 	}
 	p.Session.ConfigVersion = "peer"
 	if !a.Verify(t.Context(), g, p, s) {
 		t.Fatal("proof missing")
 	}
-	flaw = "mismatch"
+	flaw = "unauthorized"
 	s.ObservedAt = time.Now()
-	if a.Verify(t.Context(), g, p, s) || a.Verified(time.Now(), g, p, s) {
-		t.Fatal("native mismatch retained old proof")
+	if a.Verify(t.Context(), g, p, s) || a.Verified(time.Now(), g, p, s) || a.token != "" {
+		t.Fatal("401 retained proof or cookie")
 	}
 	flaw = ""
 	before := calls
 	if a.Verify(t.Context(), g, p, s) || calls != before {
-		t.Fatal("failed scope hot-looped discovery")
+		t.Fatal("failed scope hot-looped")
+	}
+	a.retryAfter = time.Now().Add(-time.Second)
+	if !a.Verify(t.Context(), g, p, s) || logins != 2 || a.ScopeEpoch() != scope {
+		t.Fatal("reauth did not preserve stable scope")
+	}
+	a.expires = time.Now().Add(-time.Second)
+	if !a.Verify(t.Context(), g, p, s) || logins != 3 {
+		t.Fatal("expired cookie reused")
+	}
+	flaw = "extra-grant"
+	if a.Verify(t.Context(), g, p, s) || a.token != "" {
+		t.Fatal("elevated role retained session/proof")
 	}
 }
 func TestNetworkAPIFailClosed(t *testing.T) {
-	for _, flaw := range []string{"denied", "redirect", "split", "duplicate-pair", "offline", "model", "unrelated", "duplicate-id", "multiple-networks", "mismatch", "autoscale", "additional", "vlan", "not-default", "unmanaged", "disabled", "bad-prefix", "duplicate-json", "oversize", "partial"} {
+	for _, flaw := range []string{"denied", "redirect", "login401", "no-cookie", "duplicate-cookie", "expired-cookie", "admin", "extra-grant", "owner", "missing-owner", "superadmin", "role", "self401", "changed-cookie", "multi-site", "duplicate-site", "offline", "model", "unrelated", "duplicate-mac", "disabled-device", "unadopted", "multiple-networks", "mismatch", "additional", "vlan", "unmanaged", "disabled", "bad-prefix", "wrong-site", "detail-mismatch", "duplicate-json", "oversize", "overlap", "bad-meta"} {
 		t.Run(flaw, func(t *testing.T) {
 			_, a := apiSetup(t, func(w http.ResponseWriter, r *http.Request) { apiHandler(t, w, r, flaw) })
 			g, p, s := proofFixtures(time.Now())
-			if a.Verify(t.Context(), g, p, s) || a.Verified(time.Now(), g, p, s) {
-				t.Fatal("invalid API evidence accepted")
+			if a.Verify(t.Context(), g, p, s) || a.Verified(time.Now(), g, p, s) || a.token != "" {
+				t.Fatal("invalid role/config accepted")
 			}
 		})
+	}
+}
+func TestNetworkAPIExplicitSitePin(t *testing.T) {
+	settings, _ := apiSetup(t, func(w http.ResponseWriter, r *http.Request) { apiHandler(t, w, r, "multi-site") })
+	settings.Site = "default"
+	a, e := OpenNetworkAPI(settings)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	g, p, s := proofFixtures(time.Now())
+	if !a.Verify(t.Context(), g, p, s) {
+		t.Fatal("explicit pinned site failed")
 	}
 }
 func TestNetworkAPIBadTLSAndSource(t *testing.T) {
 	settings, a := apiSetup(t, func(w http.ResponseWriter, r *http.Request) { t.Error("untrusted or stale source reached handler") })
 	g, p, s := proofFixtures(time.Now())
 	settings.CAFile = ""
-	bad, err := OpenNetworkAPI(settings)
-	if err != nil {
-		t.Fatal(err)
+	bad, e := OpenNetworkAPI(settings)
+	if e != nil {
+		t.Fatal(e)
 	}
 	defer bad.Close()
 	if bad.Verify(t.Context(), g, p, s) {
@@ -241,11 +327,10 @@ func TestNetworkAPIBadTLSAndSource(t *testing.T) {
 		t.Fatal("invalid host prefix accepted")
 	}
 }
-
 func TestNetworkAPIWithdrawalDuringRead(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	_, a := apiSetup(t, func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/networks/"+apiNetwork) {
+		if strings.HasSuffix(r.URL.Path, "/networkconf/"+apiNetwork) {
 			close(entered)
 			<-release
 		}
@@ -257,12 +342,12 @@ func TestNetworkAPIWithdrawalDuringRead(t *testing.T) {
 	select {
 	case <-entered:
 	case <-time.After(time.Second):
-		t.Fatal("missing scoped detail read")
+		t.Fatal("missing scoped detail")
 	}
 	a.Withdraw()
 	close(release)
 	if <-done || a.Verified(time.Now(), g, p, s) {
-		t.Fatal("in-flight proof revived after withdrawal")
+		t.Fatal("withdrawn proof revived")
 	}
 }
 
@@ -327,12 +412,13 @@ func TestNetworkAPIRequiresAcceptedGCMAndCurrentSourceGeneration(t *testing.T) {
 	calls := 0
 	_, a := apiSetup(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
-		if r.URL.Path == apiBase+"/v1/sites/"+apiSite+"/devices" {
-			if r.URL.Query().Get("filter") != "macAddress.in('"+g.MAC+"','"+p.MAC+"')" {
-				t.Error("scope mismatch")
+		if r.URL.Path == apiBase+"/s/"+apiSite+"/stat/device-basic" {
+			if !assertAPIRead(t, r) {
+				w.WriteHeader(400)
+				return
 			}
 			rows := apiDevices()
-			rows[0].(map[string]any)["macAddress"] = g.MAC
+			rows[0].(map[string]any)["mac"] = g.MAC
 			_ = json.NewEncoder(w).Encode(apiPage(rows))
 			return
 		}
@@ -377,7 +463,7 @@ func TestNetworkAPIRequiresAcceptedGCMAndCurrentSourceGeneration(t *testing.T) {
 	if c.NetworkLANVerified(time.Now(), s) {
 		t.Fatal("noop became LAN proof")
 	}
-	if !c.VerifyNetworkLAN(t.Context(), s) || calls != 4 {
+	if !c.VerifyNetworkLAN(t.Context(), s) || calls != 6 {
 		t.Fatal("fresh independent proof missing")
 	}
 	previous := s

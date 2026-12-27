@@ -4,52 +4,62 @@ import (
 	"crypto/x509"
 	"errors"
 	"net/url"
+	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 type CompactControllerAPI struct {
-	Endpoint compactText  `yaml:"endpoint"`
-	KeyFile  compactText  `yaml:"key_file"`
-	CAFile   *compactText `yaml:"ca_file"`
+	Endpoint     compactText  `yaml:"endpoint"`
+	Username     compactText  `yaml:"username"`
+	PasswordFile compactText  `yaml:"password_file"`
+	CAFile       *compactText `yaml:"ca_file"`
+	Site         *compactText `yaml:"site"`
 }
 
 func (c CompactControllerAPI) Settings() ControllerAPI {
-	s := ControllerAPI{Endpoint: string(c.Endpoint), KeyFile: string(c.KeyFile)}
+	s := ControllerAPI{Endpoint: string(c.Endpoint), Username: string(c.Username), PasswordFile: string(c.PasswordFile)}
 	if c.CAFile != nil {
 		s.CAFile = string(*c.CAFile)
+	}
+	if c.Site != nil {
+		s.Site = string(*c.Site)
 	}
 	return s
 }
 
-type ControllerAPI struct{ Endpoint, KeyFile, CAFile string }
+type ControllerAPI struct{ Endpoint, Username, PasswordFile, CAFile, Site string }
+
+var legacySite = regexp.MustCompile(`^[a-z0-9]{1,32}$`)
+
+func ValidControllerSite(site string) bool { return legacySite.MatchString(site) }
 
 func (s ControllerAPI) URL() (*url.URL, error) {
 	u, e := url.Parse(s.Endpoint)
 	if e != nil || len(s.Endpoint) > 2048 || u.Scheme != "https" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || strings.Contains(s.Endpoint, "#") || u.RawPath != "" ||
-		(u.Path != "/proxy/network/integration" && u.Path != "/integration") || !validHost(u.Hostname()) || strings.HasSuffix(u.Host, ":") || u.Port() != "" && !validPort(u.Port()) {
-		return nil, errors.New("compact controller.api.endpoint must be an explicit HTTPS local Network Integration base URL")
+		(u.Path != "" && u.Path != "/") || !validHost(u.Hostname()) || strings.HasSuffix(u.Host, ":") || u.Port() != "" && !validPort(u.Port()) {
+		return nil, errors.New("compact controller.api.endpoint must be an explicit HTTPS local UniFi OS origin")
 	}
-	// Never route this local integration credential to known cloud API hosts.
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	if host == "api.ui.com" || host == "unifi.ui.com" || host == "account.ui.com" {
 		return nil, errors.New("compact controller.api.endpoint cannot use a UniFi cloud service")
 	}
+	u.Path = ""
 	return u, nil
 }
-func (s ControllerAPI) Key() (string, error) {
-	if !compactPath(s.KeyFile) {
-		return "", errors.New("compact controller.api.key_file must be an absolute safe path")
+func validControllerCredential(value string, limit int) bool {
+	return len(value) > 0 && len(value) <= limit && utf8.ValidString(value) && strings.TrimSpace(value) != "" && !strings.ContainsFunc(value, unicode.IsControl)
+}
+func (s ControllerAPI) Credentials() (string, string, error) {
+	if !validControllerCredential(s.Username, 128) || strings.TrimSpace(s.Username) != s.Username || !compactPath(s.PasswordFile) {
+		return "", "", errors.New("compact controller.api requires valid username and absolute password_file")
 	}
-	key, ok := readSecretFile(s.KeyFile)
-	if !ok || len(key) > 1024 {
-		return "", errors.New("compact controller.api.key_file must contain a bounded readable API key")
+	pw, ok := readSecretFile(s.PasswordFile)
+	if !ok || !validControllerCredential(pw, 1024) {
+		return "", "", errors.New("compact controller.api.password_file must contain a bounded readable password")
 	}
-	for _, c := range key {
-		if c < 0x21 || c > 0x7e {
-			return "", errors.New("compact controller.api.key_file must contain a valid API key")
-		}
-	}
-	return key, nil
+	return s.Username, pw, nil
 }
 func (s ControllerAPI) TrustRoots() (*x509.CertPool, error) {
 	if s.CAFile == "" {
@@ -69,8 +79,11 @@ func (s ControllerAPI) Validate() error {
 	if _, e := s.URL(); e != nil {
 		return e
 	}
-	if _, e := s.Key(); e != nil {
+	if _, _, e := s.Credentials(); e != nil {
 		return e
+	}
+	if s.Site != "" && !ValidControllerSite(s.Site) {
+		return errors.New("compact controller.api.site must be an exact lowercase legacy site reference")
 	}
 	_, e := s.TrustRoots()
 	return e
