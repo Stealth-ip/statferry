@@ -189,6 +189,7 @@ is based on the official PVE source:
 | `/nodes/{node}/{qemu,lxc}/{vmid}/status/current` | `VM.Audit` on `/vms/{vmid}` |
 | `/nodes/{node}/{qemu,lxc}/{vmid}/config?current=1` | `VM.Audit` on `/vms/{vmid}` |
 | `/nodes/{node}/lxc/{vmid}/interfaces` (only with explicit LXC runtime allowlist) | `VM.Audit` on `/vms/{vmid}` |
+| `/cluster/metrics/export?node-list={node}&history=0&start-time={timestamp}` (optional compact node aggregate) | `Sys.Audit` on `/`; non-propagating grant suffices. Do not grant broader privileges. |
 | `/cluster/status` (only with explicit `cluster`) | `Sys.Audit` on `/`; non-propagating grant suffices for this path |
 
 Sources: [QEMU API](https://github.com/proxmox/qemu-server/blob/master/src/PVE/API2/Qemu.pm),
@@ -239,6 +240,32 @@ or conflicting guest status
 remains uncertain; QEMU running requires matching list/current status
 and QMP running, not only a running process. Stopped guests keep their
 configuration evidence.
+
+## Optional compact node aggregate traffic
+
+For compact PVE instances with explicit bridge identity, StatFerry also attempts
+the native Proxmox GET `/cluster/metrics/export` for that already-authorized
+node (exact `node-list`, latest generation only, bounded freshness).
+The existing token needs additional `Sys.Audit` on `/` with propagation
+disabled, which is a cluster-level read-only privilege. With privilege-separated
+tokens both user and token need it. This is optional; do not grant administrator
+or write privileges. If the endpoint is unavailable or denied, inventory,
+guest-port status, and topology remain independent and the graph does not
+receive aggregate counters.
+
+PVE exports `net_in` / `net_out` as cumulative bytes summed over **all physical
+interfaces on the node**, including interfaces outside the selected bridge.
+StatFerry reports the raw totals in the synthetic device's logical uplink
+interface record so UniFi can compute its own device-level chart. It does not
+report these bytes on physical port 48 or on individual guest ports, does not
+invent carrier, negotiated speed, duplex or physical port throughput, and does
+not reconstruct totals from RRD averages. Samples must have one timestamp
+and agree with the node boot epoch; missing, stale, duplicate/conflicting,
+rollback or reset evidence is withheld until valid new observations. No
+additional monitoring service, SSH, host agent, or PVE write permission is needed.
+
+Official source: [PVE metrics export API](https://github.com/proxmox/pve-manager/blob/master/PVE/API2/Cluster/MetricServer.pm)
+and [physical-interface aggregation](https://github.com/proxmox/pve-manager/blob/master/PVE/PullMetric.pm).
 
 ## Optional QEMU port traffic evidence
 

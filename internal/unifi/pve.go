@@ -135,7 +135,13 @@ func buildPVEPayload(record identity.Record, key string, now time.Time, snapshot
 		record.Binding.BridgeMAC == record.MAC && identity.ValidCompanionMAC(record.MAC) {
 		port, _ := model.Port(model.LogicalUplink)
 		fields["uplink"] = port.Interface
-		fields["if_table"] = []map[string]any{{"name": port.Interface, "mac": record.MAC, "num_port": 1}}
+		row := map[string]any{"name": port.Interface, "mac": record.MAC, "num_port": 1}
+		// Device graph uses the raw node aggregate; do not place these
+		// totals on the physical port row or claim a link speed.
+		if sample := snapshot.NodeAggregate; sample.Fresh(now) {
+			row["rx_bytes"], row["tx_bytes"] = sample.RXBytes, sample.TXBytes
+		}
+		fields["if_table"] = []map[string]any{row}
 	}
 	// This is a configured, child-side logical hint, not measured LLDP.
 	// It cannot establish a reciprocal physical link or parent port state.

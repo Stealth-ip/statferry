@@ -65,6 +65,7 @@ type Inventory struct {
 	Guests     []Guest
 	// NodeUptimeSeconds is optional telemetry from the selected node status.
 	NodeUptimeSeconds                         *uint64
+	NodeAggregate                             *NodeAggregate
 	ManagementIPv4                            ManagementIPv4
 	NodeStatusStartedAt, NodeStatusObservedAt time.Time
 	// API lists are filtered by caller VM.Audit privileges. Even a successful
