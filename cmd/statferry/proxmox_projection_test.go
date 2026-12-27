@@ -137,7 +137,7 @@ func testProxmoxProjectionAdoptionOutageAndRestart(t *testing.T, explicit string
 		if explicit != "" && (info["mac"] != explicit || info["serial"] != strings.ReplaceAll(explicit, ":", "") || net.HardwareAddr(body[8:14]).String() != explicit) {
 			t.Error("declared bridge MAC/serial not used on wire")
 		}
-		if info["model"] != "USL48" || info["version"] != "7.5.15.17146" || info["hostname"] != "lab-node" {
+		if info["model"] != "USL48" || info["version"] != "7.6.11.17272" || info["hostname"] != "lab-node" {
 			t.Error("unexpected profile metadata")
 		}
 		if info["default"] == true {

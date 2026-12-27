@@ -13,6 +13,10 @@ are not host-learned FDB, physical carrier, speed or parent-attachment
 evidence; no LXC per-port counters or physical parent edges were invented.
 This does not establish all-guest visibility or production deployment.
 
+The virtual USL48 reports model-compatible firmware version metadata for
+controller presentation only. It contains no UniFi firmware and cannot
+install firmware updates; upgrade StatFerry itself instead.
+
 ## Configuration
 
 Use a dedicated, separate state directory and a verified API origin.
@@ -444,6 +448,12 @@ device. If the bridge attachment or MAC is ambiguous (including duplicate
 MACs or a mismatch with the live upstream evidence), keep generated mode.
 Multi-bridge inventories can retain generated mode; the explicit mode
 does not guess an upstream bridge or split the inventory automatically.
+
+With a fresh, conflict-free explicitly declared bridge identity, StatFerry
+announces only its own logical uplink interface (slot 48). UniFi can then
+resolve the actual upstream device and port using its independent forwarding
+evidence. No physical link state, speed, duplex, or LLDP neighbour is asserted.
+If the controller has no matching learned parent, this cannot establish one.
 
 The Proxmox API queries used here **do not** discover or verify the
 runtime bridge MAC or the parent FDB. Neither the API endpoint nor guest
