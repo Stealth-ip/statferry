@@ -77,20 +77,58 @@ func TestLLDPSnapshotAmbiguityFreshnessAndOpaquePort(t *testing.T) {
 func TestLLDPReadIsFixedGETAndVerifiesMembershipAndTLS(t *testing.T) {
 	var networkPhase, exporterPhase, exporterHits atomic.Int32
 	pve, polling := fixture(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.RequestURI() != nodePath+"/network" || r.Header.Get("Authorization") != authHeader {
+		if r.Method != http.MethodGet || r.Header.Get("Authorization") != authHeader || r.URL.RawQuery != "" {
 			t.Error("unexpected PVE LLDP lookup")
 		}
-		switch networkPhase.Load() {
-		case 0:
-			fmt.Fprint(w, `{"data":[{"iface":"vmbr0","type":"bridge","active":1,"bridge_ports":"eno1"},{"iface":"eno1","type":"eth","exists":1}]}`)
-		case 1:
-			fmt.Fprint(w, `{"data":[{"iface":"vmbr0","type":"bridge","active":1,"bridge_ports":"eno1 eno2"},{"iface":"eno1","type":"eth","exists":1}]}`)
-		case 2:
-			fmt.Fprint(w, `{"data":[{"iface":"vmbr0","type":"bridge","active":1,"bridge_ports":"eno1"},{"iface":"eno1","type":"bond","exists":1}]}`)
-		case 3:
-			fmt.Fprint(w, `{"data":[{"iface":"vmbr0","type":"bridge","active":1,"bridge_ports":"eno1","bridge_ports":"eno2"},{"iface":"eno1","type":"eth","exists":1}]}`)
-		case 4:
-			fmt.Fprint(w, `{"data":[{"iface":"vmbr0","type":"bridge","active":1,"bridge_ports":"eno1"},{"iface":"eno1","type":"eth","exists":1},{"iface":"vmbr1","type":"bridge","bridge_ports":"eno1"}]}`)
+		phase := networkPhase.Load()
+		switch r.URL.Path {
+		case nodePath + "/network/vmbr0":
+			switch phase {
+			case 1:
+				fmt.Fprint(w, `{"data":{"type":"bridge","active":1,"bridge_ports":"eno1 eno2"}}`)
+			case 3:
+				fmt.Fprint(w, `{"data":{"type":"bridge","active":1,"bridge_ports":"eno1","bridge_ports":"eno2"}}`)
+			case 5:
+				w.WriteHeader(403)
+			case 6:
+				fmt.Fprint(w, `{"data":{"iface":"vmbr1","type":"bridge","active":1,"bridge_ports":"eno1"}}`)
+			case 7:
+				fmt.Fprint(w, `{"data":{"type":"bridge","active":1,"bridge_ports":"eno2"}}`)
+			case 8:
+				fmt.Fprint(w, `{"data":{"type":"bridge","active":0,"bridge_ports":"eno1"}}`)
+			default:
+				fmt.Fprint(w, `{"data":{"type":"bridge","active":1,"bridge_ports":"eno1"}}`)
+			}
+		case nodePath + "/network/eno1":
+			switch phase {
+			case 2:
+				fmt.Fprint(w, `{"data":{"type":"bond","exists":1,"active":1}}`)
+			case 9:
+				w.WriteHeader(403)
+			case 10:
+				fmt.Fprint(w, `{"data":{"type":"eth","exists":0,"active":1}}`)
+			case 11:
+				fmt.Fprint(w, `{"data":{"iface":"eno2","type":"eth","exists":1,"active":1}}`)
+			default:
+				fmt.Fprint(w, `{"data":{"type":"eth","exists":1,"active":1}}`)
+			}
+		case nodePath + "/network":
+			switch phase {
+			case 4:
+				fmt.Fprint(w, `{"data":[{"iface":"eno1","type":"eth","exists":1,"active":1},{"iface":"vmbr1","type":"bridge","bridge_ports":"eno1"}]}`)
+			case 12:
+				w.WriteHeader(403)
+			case 13:
+				fmt.Fprint(w, `{"data":[{"iface":"vmbr0","type":"bridge","active":1,"bridge_ports":"eno1"},{"iface":"eno1","type":"eth","exists":1,"active":1}]}`)
+			case 14:
+				fmt.Fprint(w, `{"data":[{"iface":"eno1","type":"eth"}]}`)
+			default:
+				// Real PVE 9 ACL response: the selected bridge is hidden.
+				fmt.Fprint(w, `{"data":[{"iface":"eno1","type":"eth","exists":1,"active":1}]}`)
+			}
+		default:
+			t.Error("unexpected PVE LLDP path")
+			w.WriteHeader(404)
 		}
 	})
 	now := time.Now()
@@ -152,7 +190,7 @@ func TestLLDPReadIsFixedGETAndVerifiesMembershipAndTLS(t *testing.T) {
 		t.Fatalf("valid source not read: %+v / %v", got, err)
 	}
 	initial := exporterHits.Load()
-	for n := int32(1); n <= 4; n++ {
+	for n := int32(1); n <= 11; n++ {
 		networkPhase.Store(n)
 		if _, err := o.Read(t.Context()); !errors.Is(err, ErrLLDPMembership) {
 			t.Fatal("accepted unverified bridge member", n, err)
@@ -161,6 +199,13 @@ func TestLLDPReadIsFixedGETAndVerifiesMembershipAndTLS(t *testing.T) {
 	if exporterHits.Load() != initial {
 		t.Fatal("observer scraped without proven direct member")
 	}
+	for _, n := range []int32{12, 13, 14} {
+		networkPhase.Store(n)
+		if _, err := o.Read(t.Context()); err != nil {
+			t.Fatal("valid exact membership not accepted", n, err)
+		}
+	}
+	initial = exporterHits.Load()
 	networkPhase.Store(0)
 	for n := int32(1); n <= 5; n++ {
 		exporterPhase.Store(n)

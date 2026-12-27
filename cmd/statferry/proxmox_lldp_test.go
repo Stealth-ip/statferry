@@ -44,13 +44,15 @@ func TestCompactPVELLDPDoctorAndRuntime(t *testing.T) {
 			t.Error("wrong PVE auth")
 		}
 		body := map[string]string{
-			"/api2/json/version":              `{"version":"9.3.1"}`,
-			"/api2/json/nodes":                `[{"node":"node-a","status":"online"}]`,
-			"/api2/json/access/permissions":   `{"/nodes/node-a":{"Sys.Audit":1}}`,
-			"/api2/json/nodes/node-a/status":  `{"pveversion":"pve-manager/9.3.1/example","uptime":1000}`,
-			"/api2/json/nodes/node-a/network": `[{"iface":"vmbr0","type":"bridge","active":1,"bridge_ports":"eno1"},{"iface":"eno1","type":"eth","exists":1}]`,
-			"/api2/json/nodes/node-a/qemu":    "[]",
-			"/api2/json/nodes/node-a/lxc":     "[]",
+			"/api2/json/version":                    `{"version":"9.3.1"}`,
+			"/api2/json/nodes":                      `[{"node":"node-a","status":"online"}]`,
+			"/api2/json/access/permissions":         `{"/nodes/node-a":{"Sys.Audit":1}}`,
+			"/api2/json/nodes/node-a/status":        `{"pveversion":"pve-manager/9.3.1/example","uptime":1000}`,
+			"/api2/json/nodes/node-a/network":       `[{"iface":"eno1","type":"eth","exists":1,"active":1}]`,
+			"/api2/json/nodes/node-a/network/vmbr0": `{"type":"bridge","active":1,"bridge_ports":"eno1"}`,
+			"/api2/json/nodes/node-a/network/eno1":  `{"type":"eth","exists":1,"active":1}`,
+			"/api2/json/nodes/node-a/qemu":          "[]",
+			"/api2/json/nodes/node-a/lxc":           "[]",
 		}[r.URL.Path]
 		if body == "" {
 			t.Errorf("unexpected API path %s", r.URL.Path)

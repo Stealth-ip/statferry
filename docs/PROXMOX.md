@@ -517,10 +517,11 @@ in the URL. Use a trusted host-specific exporter; keep it on a management
 network and restrict who can reach it. The read is always
 `GET /metrics?collect[]=textfile`, with no redirect, proxy, or authentication
 headers and no PVE token sent to the exporter. The existing PVE token still
-needs to see the named bridge and Ethernet member in
-`GET /api2/json/nodes/{node}/network`. This list is filtered by the PVE API
-for local bridge access; verify visibility with the existing read-only
-credential rather than granting write or global rights. Unavailable or
+needs to read the exact named bridge and Ethernet member via
+`GET /api2/json/nodes/{node}/network/{iface}`. PVE 9 may hide bridges in
+the network list even when its exact Sys.Audit-protected read succeeds.
+StatFerry uses that list only for supplementary conflict checking; no
+broader bridge-list, global or write rights are required. Unavailable or
 ambiguous membership, a bond, VLAN subinterface, OVS, or a multi-member
 bridge does not produce an observed link.
 

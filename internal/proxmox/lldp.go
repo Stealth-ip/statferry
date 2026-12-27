@@ -93,49 +93,89 @@ func (o *LLDPObserver) Close() {
 }
 
 type lldpNetworkRow struct {
-	Name        string  `json:"iface"`
-	Type        string  `json:"type"`
-	BridgePorts string  `json:"bridge_ports"`
-	OVSPorts    string  `json:"ovs_ports"`
-	Slaves      string  `json:"slaves"`
-	Exists      apiBool `json:"exists"`
-	Active      apiBool `json:"active"`
+	Name        *string  `json:"iface"`
+	Type        string   `json:"type"`
+	BridgePorts string   `json:"bridge_ports"`
+	OVSPorts    string   `json:"ovs_ports"`
+	Slaves      string   `json:"slaves"`
+	Exists      *apiBool `json:"exists"`
+	Active      *apiBool `json:"active"`
 }
 
-func exactLLDPMember(rows []lldpNetworkRow, bridge, iface string) bool {
-	if len(rows) == 0 || len(rows) > 256 {
+func exactLLDPBridge(row lldpNetworkRow, bridge, iface string) bool {
+	return (row.Name == nil || *row.Name == bridge) && row.Type == "bridge" && row.Active != nil && bool(*row.Active) &&
+		row.BridgePorts == iface && row.OVSPorts == "" && row.Slaves == ""
+}
+
+func exactLLDPNIC(row lldpNetworkRow, iface string) bool {
+	return (row.Name == nil || *row.Name == iface) && row.Type == "eth" && row.Exists != nil && bool(*row.Exists) && row.Active != nil && bool(*row.Active) &&
+		row.BridgePorts == "" && row.OVSPorts == "" && row.Slaves == ""
+}
+
+// PVE 9 filters bridge rows from the list separately from the Sys.Audit
+// permission used for exact per-interface GETs. The list is only a
+// supplementary conflict check; it can't establish absence of a bridge.
+func consistentLLDPNetworkList(rows []lldpNetworkRow, bridge, iface string) bool {
+	if len(rows) > 256 {
 		return false
 	}
-	br, eth := false, false
 	seen := map[string]bool{}
 	for _, row := range rows {
-		if row.Name == "" || seen[row.Name] {
+		if row.Name == nil || *row.Name == "" || seen[*row.Name] {
 			return false
 		}
-		seen[row.Name] = true
-		switch row.Name {
+		seen[*row.Name] = true
+		switch *row.Name {
 		case bridge:
-			br = row.Type == "bridge" && bool(row.Active) && row.BridgePorts == iface
-		case iface:
-			eth = row.Type == "eth" && bool(row.Exists)
-		}
-		for _, port := range strings.FieldsFunc(row.BridgePorts+" "+row.OVSPorts+" "+row.Slaves, func(r rune) bool {
-			return r == ' ' || r == ',' || r == '\t' || r == '\n'
-		}) {
-			if port == iface && row.Name != bridge {
+			if row.Type != "bridge" || row.Active != nil && !bool(*row.Active) ||
+				row.BridgePorts != iface || row.OVSPorts != "" || row.Slaves != "" {
 				return false
+			}
+		case iface:
+			if row.Type != "eth" || row.Active != nil && !bool(*row.Active) ||
+				row.Exists != nil && !bool(*row.Exists) || row.BridgePorts != "" || row.OVSPorts != "" || row.Slaves != "" {
+				return false
+			}
+		default:
+			for _, port := range strings.FieldsFunc(row.BridgePorts+" "+row.OVSPorts+" "+row.Slaves, func(r rune) bool {
+				return r == ' ' || r == ',' || r == '\t' || r == '\n'
+			}) {
+				if port == iface {
+					return false
+				}
 			}
 		}
 	}
-	return br && eth
+	return true
+}
+
+func (o *LLDPObserver) confirmedMembership(ctx context.Context) bool {
+	path := "/nodes/" + o.binding.Node + "/network"
+	bridge, iface := o.binding.Bridge, o.settings.Interface
+	var br, nic lldpNetworkRow
+	if err := o.adapter.get(ctx, path+"/"+bridge, false, &br); err != nil || !exactLLDPBridge(br, bridge, iface) {
+		return false
+	}
+	if err := o.adapter.get(ctx, path+"/"+iface, false, &nic); err != nil || !exactLLDPNIC(nic, iface) {
+		return false
+	}
+	var rows []lldpNetworkRow
+	switch err := o.adapter.get(ctx, path, false, &rows); {
+	case err == nil:
+		return consistentLLDPNetworkList(rows, bridge, iface)
+	case errors.Is(err, ErrDenied), errors.Is(err, ErrUnavailable):
+		// Optional list unsupported or filtered; exact GETs and the host's
+		// separate live sysfs membership proof are still required.
+		return true
+	default:
+		return false
+	}
 }
 
 func (o *LLDPObserver) Read(parent context.Context) (LLDPObservation, error) {
 	ctx, cancel := context.WithTimeout(parent, o.timeout)
 	defer cancel()
-	var rows []lldpNetworkRow
-	if err := o.adapter.get(ctx, "/nodes/"+o.binding.Node+"/network", false, &rows); err != nil ||
-		!exactLLDPMember(rows, o.binding.Bridge, o.settings.Interface) {
+	if !o.confirmedMembership(ctx) {
 		return LLDPObservation{}, ErrLLDPMembership
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, o.metricsURL, nil)
