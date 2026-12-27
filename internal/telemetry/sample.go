@@ -18,6 +18,7 @@ type Sample struct {
 	WiredClients       []WiredClient
 	LLDPNeighbors      []LLDPNeighbor
 	WANMonitor         WANMonitorMeasurements
+	LANAssociation     LANAssociation
 	CompanionLAN       *[8]string // Resolved sources in Flex slot order, when available.
 }
 

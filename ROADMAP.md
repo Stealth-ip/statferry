@@ -30,6 +30,13 @@
   graph rates work. **Release blocker:** mixed UXG-Fiber + Flex + PVE
   native PVE DL/UL remains zero despite valid counters on the inform
   wire. Resolve and validate before promoting RC2.
+  Isolated synthetic tests found the controller can consume client-direction
+  cumulative counters from a correctly associated logical gateway LAN.
+  The LAN association itself needs current logical up evidence, not
+  fabricated PHY data. The compact paired LAN association is a first
+  step; safe real per-client accounting, controller network verification
+  and mixed native acceptance are still required. Do not label node-wide
+  PVE aggregate counters as routed per-MAC traffic.
 - Keep stable, latest and RC1 unchanged. See
   [unreleased candidate notes](docs/RELEASE_NOTES.md#unreleased-v020-rc2-candidate).
 

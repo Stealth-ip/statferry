@@ -35,6 +35,7 @@ type Snapshot struct {
 	WiredClients       []WiredClient
 	LLDPNeighbors      []LLDPNeighbor
 	interfaces         map[string]InterfaceStats
+	LANAssociation     LANAssociation
 	CompanionLAN       *[8]string
 }
 
@@ -93,6 +94,9 @@ func (t *Tracker) Observe(sample Sample) {
 	if sample.PoEBudgetWatts != nil {
 		watts := *sample.PoEBudgetWatts
 		current.PoEBudgetWatts = &watts
+	}
+	if sample.LANAssociation.Valid() {
+		current.LANAssociation = sample.LANAssociation
 	}
 	if sample.CompanionLAN != nil {
 		ports := *sample.CompanionLAN

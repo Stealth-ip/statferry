@@ -41,6 +41,7 @@ type Collector struct {
 	tls                      *tls.Config
 	wiredClients             config.WiredClients
 	bridgeClientEvidenceOnly bool
+	compactLANAssociation    bool
 	portSpeedSources         []string
 	poeSources               []string
 	poeExtendedSources       []string
@@ -91,6 +92,10 @@ func NewWithPortTelemetry(router config.RouterOS, polling config.Polling, wiredC
 // to measured bridge forwarding evidence. Legacy routed-ARP representation
 // remains unchanged. Existing optional IPv4 enrichment never creates a row.
 func (c *Collector) UseBridgeClientEvidenceOnly() { c.bridgeClientEvidenceOnly = true }
+
+// ObserveCompactLANAssociation enables optional routed bridge evidence only
+// in the compact paired gateway runtime after auto mapping.
+func (c *Collector) ObserveCompactLANAssociation() { c.compactLANAssociation = true }
 
 // ObservePoEOn configures the mapped physical sources to monitor when PoE
 // inventory is enabled. Call it before starting the collector.
@@ -447,6 +452,14 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 	if !conn.failed && ctx.Err() == nil && companion.wanResolved {
 		s.observeLoopProtection(ctx, sample.Interfaces, inventory, names, companion, bridge)
 		finalOptionalFailed = conn.failed
+	}
+	if c.compactLANAssociation && c.companion != nil && c.autoMapping != nil && !c.switchOnly &&
+		!conn.failed && ctx.Err() == nil && companion.wanResolved && resourceErr == nil {
+		sample.LANAssociation = s.readLANAssociation(bridge, interfaces, names, routes)
+		finalOptionalFailed = conn.failed
+		if ctx.Err() != nil {
+			sample.LANAssociation = telemetry.LANAssociation{}
+		}
 	}
 	if wiredIPv4Poll || len(c.wanSources) != 0 || c.wanMonitor != nil || finalOptionalFailed {
 		return sample, parent.Err()

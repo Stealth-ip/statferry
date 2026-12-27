@@ -331,6 +331,7 @@ func mappingRouterFixture(t *testing.T, missing *atomic.Bool, full bool, bridged
 					[]string{"!done"})
 			}
 			if fault == "ownership-companion-fixture" {
+				steps = append(steps, routerStep{[]string{"/ip/address/print", "=.proplist=address,interface,actual-interface,disabled,invalid", "?interface=lan-test"}, [][]string{{"!re", "=interface=lan-test", "=actual-interface=lan-test", "=address=192.0.2.1/24", "=disabled=false", "=invalid=false"}, {"!done"}}})
 				rows := steps[5].replies[:len(steps[5].replies)-1]
 				rows = append(rows, []string{"!re", "=bridge=lan-test", "=on-interface=renamed-lan", "=mac-address=02:00:00:00:00:29", "=dynamic=true"})
 				steps[5].replies = append(rows, []string{"!done"})
@@ -399,6 +400,9 @@ func mappingRouterFixture(t *testing.T, missing *atomic.Bool, full bool, bridged
 			}
 			if bridgedPort != "" && request[0] == "/ip/route/print" {
 				t.Errorf("explicit L2 mapping queried routes despite available physical bridge data")
+			}
+			if fault == "ownership-companion-fixture" && !missing.Load() {
+				routes = append(routes, []string{"!re", "=dst-address=192.0.2.0/24", "=routing-table=main", "=active=true", "=immediate-gw=lan-test"})
 			}
 			steps = append(steps, activeRoutesStep(routes))
 			i := slices.IndexFunc(steps, func(step routerStep) bool { return slices.Equal(step.request, request) })
