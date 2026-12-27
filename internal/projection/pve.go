@@ -4,6 +4,7 @@ package projection
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -47,6 +48,10 @@ type PVENICKey struct {
 type PVELogicalClient struct {
 	MAC  string
 	VLAN int
+	IPv4 netip.Addr // configured LXC address, or a fresh exact RouterOS join
+	// Router IPv4 joins are forbidden for trunks; the wire VLAN is a filler there.
+	nonTrunk     bool
+	ipv4Conflict bool
 }
 
 // PVESlot describes current configuration and guest process state, not
@@ -89,6 +94,7 @@ type PVESnapshot struct {
 	UplinkConflict    bool
 	Slots             []PVESlot
 	NodeUptimeSeconds *uint64
+	ManagementIPv4    netip.Addr
 }
 type PVEReport struct{ Overflow, Conflicts int }
 
@@ -108,6 +114,9 @@ type evidence struct {
 	tap                  *proxmox.TAPSample
 	configFingerprint    [32]byte
 	bridge, mac          string
+	ipv4                 netip.Addr
+	nonTrunk             bool
+	ipv4Conflict         bool
 	traffic              *PVEPortTraffic
 }
 
@@ -120,6 +129,7 @@ type PVE struct {
 	current                                   map[PVENICKey]evidence
 	observedAt                                time.Time
 	nodeUptimeSeconds                         *uint64
+	managementIPv4                            netip.Addr
 	nodeStatusStartedAt, nodeStatusObservedAt time.Time
 	uplinkConflict                            bool
 }
@@ -152,6 +162,7 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 	p.uplinkConflict = false
 	p.observedAt = time.Time{}
 	p.nodeUptimeSeconds = nil
+	p.managementIPv4 = netip.Addr{}
 	p.nodeStatusStartedAt, p.nodeStatusObservedAt = time.Time{}, time.Time{}
 	if inv.SourceID != p.binding.SourceID || inv.Node != p.binding.Node || inv.ObservedAt.IsZero() ||
 		inv.ObservedAt.After(now) || now.Sub(inv.ObservedAt) > p.maxAge || (!previous.IsZero() && inv.ObservedAt.Before(previous)) {
@@ -193,7 +204,10 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 			if nic.VLAN > 0 && len(nic.Trunks) == 0 {
 				vlan = nic.VLAN
 			}
-			v := evidence{state: guest.State, configFingerprint: nic.ConfigFingerprint, bridge: nic.Bridge, mac: nic.MAC, administrativelyDown: nic.AdministrativelyDown, vlan: vlan}
+			v := evidence{state: guest.State, configFingerprint: nic.ConfigFingerprint, bridge: nic.Bridge, mac: nic.MAC, administrativelyDown: nic.AdministrativelyDown, vlan: vlan, nonTrunk: len(nic.Trunks) == 0}
+			if guest.Kind == proxmox.LXC && v.nonTrunk && nic.ConfiguredIPv4.Is4() && nic.ConfiguredIPv4.IsGlobalUnicast() {
+				v.ipv4 = nic.ConfiguredIPv4
+			}
 			if guest.Kind == proxmox.QEMU && guest.State == proxmox.Running && !nic.AdministrativelyDown && validTAP(nic.TAP, inv.ObservedAt, now, p.maxAge) {
 				copy := *nic.TAP
 				v.tap = &copy
@@ -219,6 +233,21 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 			}
 		}
 	}
+	// Ambiguous configured addresses do not remove a legitimate logical MAC
+	// attachment. Check the full selected inventory, including overflow.
+	ipv4Owners := map[netip.Addr]int{}
+	for _, v := range current {
+		if v.ipv4.IsValid() {
+			ipv4Owners[v.ipv4]++
+		}
+	}
+	for key, v := range current {
+		if ipv4Owners[v.ipv4] > 1 {
+			v.ipv4 = netip.Addr{}
+			v.ipv4Conflict = true
+			current[key] = v
+		}
+	}
 	// Conflicts are checked over the full scope before truncation, including
 	// NICs that will not fit and stopped/disabled NICs.
 	slices.SortFunc(keys, func(a, b PVENICKey) int {
@@ -241,6 +270,10 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 	}
 	p.current = assigned
 	p.observedAt = inv.ObservedAt
+	if management := inv.ManagementIPv4; management.Bridge != "" &&
+		(p.binding.Bridge == "" || p.binding.Bridge == management.Bridge) && management.Addr.Is4() && management.Addr.IsGlobalUnicast() {
+		p.managementIPv4 = management.Addr
+	}
 	if inv.NodeUptimeSeconds != nil {
 		uptime := *inv.NodeUptimeSeconds
 		p.nodeUptimeSeconds = &uptime
@@ -259,6 +292,7 @@ func (p *PVE) Withdraw() {
 	p.uplinkConflict = false
 	p.observedAt = time.Time{}
 	p.nodeUptimeSeconds = nil
+	p.managementIPv4 = netip.Addr{}
 	p.nodeStatusStartedAt, p.nodeStatusObservedAt = time.Time{}, time.Time{}
 }
 
@@ -278,9 +312,10 @@ func (p *PVE) Snapshot(now time.Time) PVESnapshot {
 		p.uplinkConflict = false
 		p.observedAt = time.Time{}
 		p.nodeUptimeSeconds = nil
+		p.managementIPv4 = netip.Addr{}
 		p.nodeStatusStartedAt, p.nodeStatusObservedAt = time.Time{}, time.Time{}
 	}
-	result := PVESnapshot{Fresh: fresh, UplinkConflict: fresh && p.uplinkConflict, Slots: make([]PVESlot, 0, len(p.keys))}
+	result := PVESnapshot{Fresh: fresh, ManagementIPv4: p.managementIPv4, UplinkConflict: fresh && p.uplinkConflict, Slots: make([]PVESlot, 0, len(p.keys))}
 	if fresh && p.nodeUptimeSeconds != nil {
 		uptime := *p.nodeUptimeSeconds
 		result.NodeUptimeSeconds = &uptime
@@ -293,7 +328,7 @@ func (p *PVE) Snapshot(now time.Time) PVESnapshot {
 			entry.Conflict = observation.conflict
 			entry.AdministrativelyDown = observation.administrativelyDown
 			if observation.state == proxmox.Running && !observation.administrativelyDown && !observation.conflict && observation.mac != "" {
-				entry.LogicalClient = &PVELogicalClient{MAC: observation.mac, VLAN: observation.vlan}
+				entry.LogicalClient = &PVELogicalClient{MAC: observation.mac, VLAN: observation.vlan, IPv4: observation.ipv4, nonTrunk: observation.nonTrunk, ipv4Conflict: observation.ipv4Conflict}
 			}
 			if observation.traffic != nil && validTAP(observation.tap, p.observedAt, now, p.maxAge) {
 				traffic := *observation.traffic

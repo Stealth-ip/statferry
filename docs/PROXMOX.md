@@ -7,7 +7,8 @@ The v0.2.0-rc.1 compact mixed-source preview can discover multiple audited
 nodes behind one verified API origin; see [compact configuration](COMPACT_CONFIG.md).
 In a real isolated Network 11.1.61 lab, two PVE 9 nodes reconnected with
 existing identities alongside a real RB5009 gateway. Four scoped running
-VM/LXC NICs appeared at their expected logical ports (green), with
+VM/LXC NICs appeared at their expected logical ports (reported up by the
+controller API), with
 advancing QEMU TAP counters and rates for three VM NICs. These assignments
 are not host-learned FDB, physical carrier, speed or parent-attachment
 evidence; no LXC per-port counters or physical parent edges were invented.
@@ -183,6 +184,7 @@ is based on the official PVE source:
 | --- | --- |
 | `/version` | token authentication |
 | `/nodes/{node}/status` | `Sys.Audit` on `/nodes/{node}` |
+| `/nodes/{node}/network/{bridge}` (optional, exactly one scoped bridge) | same node-scoped `Sys.Audit` |
 | `/nodes/{node}/qemu`, `/nodes/{node}/lxc` | lists filtered by `VM.Audit` on `/vms/{vmid}` |
 | `/nodes/{node}/{qemu,lxc}/{vmid}/status/current` | `VM.Audit` on `/vms/{vmid}` |
 | `/nodes/{node}/{qemu,lxc}/{vmid}/config?current=1` | `VM.Audit` on `/vms/{vmid}` |
@@ -194,6 +196,7 @@ Sources: [QEMU API](https://github.com/proxmox/qemu-server/blob/master/src/PVE/A
 [LXC config](https://github.com/proxmox/pve-container/blob/master/src/PVE/API2/LXC/Config.pm),
 [LXC status](https://github.com/proxmox/pve-container/blob/master/src/PVE/API2/LXC/Status.pm),
 [node API](https://github.com/proxmox/pve-manager/blob/master/PVE/API2/Nodes.pm),
+[network API](https://github.com/proxmox/pve-manager/blob/master/PVE/API2/Network.pm),
 [cluster API](https://github.com/proxmox/pve-manager/blob/master/PVE/API2/Cluster.pm).
 Configured NIC tag and trunk formats are defined in the
 [QEMU network schema](https://github.com/proxmox/qemu-server/blob/master/src/PVE/QemuServer/Network.pm)
@@ -212,7 +215,7 @@ credential, write method or arbitrary API call is used.
 network requests. `statferry -config FILE -doctor` performs one bounded
 inventory poll. It requires PVE major version 9 at the API origin
 and selected node. An incomplete, denied or malformed required response fails
-the poll without returning partial inventory. Optional namespace
+the poll without returning partial inventory. Optional management address and namespace
 observations are best-effort and do not change that requirement. HTTP redirects and proxy
 configuration are not followed. TLS verifies the configured CA and
 hostname; bodies are limited to 1 MiB and headers to 32 KiB. An individual
@@ -362,19 +365,29 @@ not establish that the physical node or any guest is online.
   for untagged/trunk-ambiguous configurations is only a protocol filler,
   not a measured VLAN or confirmed network association.
   The same eligible logical row sets the guest's **logical link up**
-  (`up: true`) for native port highlighting. Running state and an
-  allowed configured NIC with `link_down` omitted or explicitly 0 are
-  interpreted as logically connected, not as an observation of physical
-  carrier or guest reachability. No speed or duplex is supplied. A stopped
-  guest is down; disabled, stale, missing, uncertain, conflicting, overflow
-  and migration-withheld guests cannot be green. In version 3 the
-  ownership coordinator must permit publication before both the logical
-  client and its green link are emitted. Uplink and SFP state are unchanged.
-  Native UI color must be verified on the specific controller version.
-  No guest IP, client traffic, or packet/error/drop counters are invented.
-  Optional real QEMU TAP byte counts and rates
-  remain separate port telemetry. LXC namespace IP observations are
-  never forwarded, logged or persisted.
+  (`up: true`). Running state and an allowed configured NIC with
+  `link_down` omitted or explicitly 0 are interpreted as logically connected,
+  not as physical carrier or guest reachability. A stopped guest is down;
+  disabled, stale, missing, uncertain, conflicting, overflow and
+  migration-withheld guests are not marked up. In version 3 the ownership
+  coordinator must permit publication before both the logical client and its
+  link are emitted. Port Manager can display Auto or gray even when the
+  controller API reports logical up. No physical speed, duplex or SFP state
+  is synthesized to change the color.
+* With exactly one scoped bridge, the optional node-network read can supply
+  its configured static IPv4 as the device management address. This is the
+  bridge's configured address (which may include pending PVE edits), not
+  proof of address assignment, reachability, or the IP of the API server.
+  Denied, malformed, dynamic, ambiguous or stale values are omitted.
+* A matching current LXC `netN` static IPv4 can accompany an eligible logical
+  client. In compact mixed mode, an eligible guest can also inherit a
+  unique fresh same-MAC, same-VLAN RouterOS client IPv4 when RouterOS wired
+  client collection is enabled and PVE owns the logical row. Trunks,
+  conflicting addresses, and unobserved guest addresses are not guessed.
+  This does not add probes, guest agent requests or RouterOS API permissions.
+  LXC namespace IP observations are still never forwarded, logged or
+  persisted. Optional real QEMU TAP byte counts and rates remain separate
+  port telemetry.
 * Duplicate configured MACs are checked across the whole current scoped
   inventory, including stopped NICs and overflow, before choosing the
   first 47. Self/parent identity conflicts suppress the corresponding
@@ -382,7 +395,7 @@ not establish that the physical node or any guest is online.
   identity is stricter: a visible selected guest NIC using that identity
   fails the preflight or stops the active session.
 * Source failure or stale observations immediately clear all logical
-  MAC rows, guest labels, node uptime, and TAP observations. At the next
+  MAC rows, guest labels, addresses, node uptime, and TAP observations. At the next
   complete poll, the current sorted layout returns. If a guest stops or
   disappears, StatFerry stops reporting its MAC immediately. UniFi's
   client-history/aging logic can continue displaying the old association

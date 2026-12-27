@@ -63,6 +63,9 @@ func TestProxmoxMultiCLIIndependenceAndHandoff(t *testing.T) {
 		}
 		var body string
 		switch route {
+		case "network/vmbr0":
+			w.WriteHeader(http.StatusForbidden)
+			return
 		case "status":
 			body = `{"pveversion":"pve-manager/9.3.1/example","uptime":10000}`
 		case "qemu":

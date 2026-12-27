@@ -11,7 +11,7 @@ import (
 )
 
 // Parse only current netN, template and lock. All other guest config, including
-// disk paths, cloud-init settings, addresses and SSH keys, is discarded.
+// disk paths, cloud-init settings and SSH keys, is discarded.
 func parseConfig(raw json.RawMessage, sourceID string, kind GuestKind, vmid int, bridges []string) ([]NIC, bool, bool, error) {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	start, err := d.Token()
@@ -164,6 +164,9 @@ func parseNIC(raw string, key NICKey, bridges []string) (NIC, bool, error) {
 			return NIC{}, false, ErrResponse
 		}
 		nic.AdministrativelyDown = value == "1"
+	}
+	if key.Kind == LXC && nic.MAC != "" && len(nic.Trunks) == 0 {
+		nic.ConfiguredIPv4 = staticIPv4(props["ip"])
 	}
 	return nic, true, nil
 }

@@ -51,6 +51,9 @@ func buildPVEPayload(record identity.Record, key string, now time.Time, snapshot
 	fields := informIdentity(record, key, now)
 	applyModelProfile(fields, model)
 	fields["hostname"] = record.Binding.Node
+	if snapshot.Fresh && !snapshot.UplinkConflict && snapshot.ManagementIPv4.Is4() && snapshot.ManagementIPv4.IsGlobalUnicast() {
+		fields["ip"] = snapshot.ManagementIPv4.String()
+	}
 	if snapshot.Fresh && snapshot.NodeUptimeSeconds != nil {
 		fields["uptime"] = *snapshot.NodeUptimeSeconds
 	}
@@ -95,8 +98,12 @@ func buildPVEPayload(record identity.Record, key string, now time.Time, snapshot
 				(assigned.Key.Kind == "qemu" || assigned.Key.Kind == "lxc") &&
 				identity.ValidCompanionMAC(logical.MAC) && logical.MAC != record.MAC && (uplink == nil || logical.MAC != uplink.ParentMAC) &&
 				logicalMACCounts[logical.MAC] == 1 && logical.VLAN >= 1 && logical.VLAN <= 4094 {
-				row["mac_table"] = []wiredMAC{{MAC: logical.MAC, VLAN: logical.VLAN, Static: true}}
-				// Green represents the eligible logical guest NIC association,
+				client := wiredMAC{MAC: logical.MAC, VLAN: logical.VLAN, Static: true}
+				if logical.IPv4.Is4() && logical.IPv4.IsGlobalUnicast() {
+					client.IP = logical.IPv4.String()
+				}
+				row["mac_table"] = []wiredMAC{client}
+				// Online represents the eligible logical guest NIC association,
 				// not physical carrier, measured speed or duplex. Coordinated
 				// ownership withholding removes LogicalClient and therefore up.
 				row["up"] = true

@@ -49,6 +49,8 @@ func testProxmoxProjectionAdoptionOutageAndRestart(t *testing.T, explicit string
 		switch r.URL.RequestURI() {
 		case "/api2/json/version":
 			body = `{"version":"9.3.1"}`
+		case "/api2/json/nodes/lab-node/network/vmbr0":
+			body = `{"type":"bridge","method":"static","cidr":"192.0.2.10/24","address":"192.0.2.10"}`
 		case "/api2/json/nodes/lab-node/status":
 			body = fmt.Sprintf(`{"pveversion":"pve-manager/9.3.1/example","uptime":%d}`, 86421+int(time.Since(startedAt).Seconds()))
 		case "/api2/json/nodes/lab-node/qemu":
@@ -258,8 +260,8 @@ polling: {interval: 1s, timeout: 500ms}
 						if client["mac"] != expectedMAC || client["static"] != true || client["age"] != float64(0) || client["vlan"] != vlan {
 							t.Fatal("wrong logical client or access tag")
 						}
-						if _, ok := client["ip"]; ok {
-							t.Fatal("invented client IP")
+						if ip := client["ip"]; expectedMAC == "02:00:00:00:00:03" && ip != "192.0.2.44" || expectedMAC != "02:00:00:00:00:03" && ip != nil {
+							t.Fatal("incorrect configured guest IPv4 evidence")
 						}
 					}
 					if (row["up"] == true) != (expectedMAC != "") {
@@ -287,9 +289,6 @@ polling: {interval: 1s, timeout: 500ms}
 						}
 					}
 				}
-				if _, ok := msg["ip"]; ok {
-					t.Fatal("invented management IP")
-				}
 				match := true
 				for slot, label := range want {
 					if rows[slot-1].(map[string]any)["name"] != label {
@@ -302,6 +301,9 @@ polling: {interval: 1s, timeout: 500ms}
 				lldp := msg["lldp_table"].([]any)
 				if (len(lldp) > 0) != hint {
 					continue
+				}
+				if ip := msg["ip"]; hint && ip != "192.0.2.10" || !hint && ip != nil {
+					t.Fatal("management IPv4 was missing or survived expiry")
 				}
 				if v, ok := msg["uptime"].(float64); hint && (!ok || v < 86421) || !hint && ok {
 					t.Fatalf("incorrect fresh/stale node uptime: %v", v)
@@ -343,7 +345,7 @@ polling: {interval: 1s, timeout: 500ms}
 	phase.Store(4)
 	await(map[int]string{1: "VM 100 net0 (running)", 2: "VM 100 net2 (running)", 3: "CT 101 net0 (stopped)", 4: "Port 4"}, true)
 	log := end()
-	if strings.Contains(log, privateMarker) || strings.Contains(log, "198.51.100.77") || strings.Contains(log, "lxcprivate0") || strings.Contains(log, "02:00:00:00:00:03") || strings.Contains(log, "02:00:00:00:00:01") || !strings.Contains(log, "inventory unavailable") || !strings.Contains(log, "inventory resumed") {
+	if strings.Contains(log, privateMarker) || strings.Contains(log, "192.0.2.10") || strings.Contains(log, "192.0.2.44") || strings.Contains(log, "198.51.100.77") || strings.Contains(log, "lxcprivate0") || strings.Contains(log, "02:00:00:00:00:03") || strings.Contains(log, "02:00:00:00:00:01") || !strings.Contains(log, "inventory unavailable") || !strings.Contains(log, "inventory resumed") {
 		t.Fatal("incorrect source outage/redaction logging")
 	}
 	layoutPath := filepath.Join(state, "pve-slots.json")

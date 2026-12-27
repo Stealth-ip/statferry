@@ -54,6 +54,9 @@ func testCompactPreferredClientOwnership(t *testing.T, paired bool) {
 			body = `{"/nodes/a":{"Sys.Audit":1}}`
 		case "/api2/json/version":
 			body = `{"version":"9.3.1"}`
+		case "/api2/json/nodes/a/network/vmbr0":
+			w.WriteHeader(http.StatusForbidden)
+			return
 		case "/api2/json/nodes/a/status":
 			body = `{"pveversion":"pve-manager/9.3.1/x","uptime":1000}`
 		case "/api2/json/nodes/a/qemu":

@@ -416,6 +416,9 @@ func TestCompactPVEConfirmedDeviceCollisionStopsWithoutInform(t *testing.T) {
 			data = `{"/nodes/a":{"Sys.Audit":1}}`
 		case "/api2/json/version":
 			data = `{"version":"9.3.1"}`
+		case "/api2/json/nodes/a/network/vmbr0":
+			w.WriteHeader(http.StatusForbidden)
+			return
 		case "/api2/json/nodes/a/status":
 			data = `{"pveversion":"pve-manager/9.3.1/x","uptime":1000}`
 		case "/api2/json/nodes/a/qemu":

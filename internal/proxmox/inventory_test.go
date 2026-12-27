@@ -41,6 +41,7 @@ func fixtureResponses() map[string]string {
 	return map[string]string{
 		"/api2/json/version":                    `{"version":"9.3.1"}`,
 		"/api2/json/cluster/status":             `[{"type":"cluster","name":"lab-cluster","quorate":true},{"type":"node","name":"lab-node","online":true},{"type":"node","name":"other-node","online":1}]`,
+		nodePath + "/network/vmbr0":             `{"iface":"vmbr0","type":"bridge","method":"static","cidr":"192.0.2.2/24","address":"192.0.2.2"}`,
 		nodePath + "/status":                    `{"pveversion":"pve-manager/9.3.1/example"}`,
 		nodePath + "/qemu":                      `[{"vmid":100,"status":"running"},{"vmid":102,"status":"running"},{"vmid":103,"status":"stopped","template":1},{"vmid":500,"status":"running"}]`,
 		nodePath + "/lxc":                       `[{"vmid":101,"status":"stopped"}]`,
@@ -76,7 +77,7 @@ func TestInventoryScopedAndReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ObservedAt.IsZero() || !got.VisibleOnly || got.Node != "lab-node" || len(got.Guests) != 3 {
+	if got.ObservedAt.IsZero() || !got.VisibleOnly || got.Node != "lab-node" || len(got.Guests) != 3 || got.ManagementIPv4.Bridge != "vmbr0" || got.ManagementIPv4.Addr.String() != "192.0.2.2" {
 		t.Fatalf("wrong selected inventory: %+v", got)
 	}
 	g := got.Guests
@@ -84,7 +85,7 @@ func TestInventoryScopedAndReadOnly(t *testing.T) {
 		t.Fatalf("wrong guest membership/state: %+v", g)
 	}
 	nic := g[0].NICs[0]
-	if nic.Key.String() != "lab-source/qemu/100/net0" || nic.VLAN != 40 || nic.MAC != "02:00:00:00:00:01" || !reflect.DeepEqual(nic.Trunks, []VLANRange{{1, 1}, {20, 22}}) || !g[0].NICs[1].AdministrativelyDown || g[1].NICs[0].VLAN != 5 {
+	if nic.Key.String() != "lab-source/qemu/100/net0" || nic.VLAN != 40 || nic.MAC != "02:00:00:00:00:01" || !reflect.DeepEqual(nic.Trunks, []VLANRange{{1, 1}, {20, 22}}) || !g[0].NICs[1].AdministrativelyDown || g[1].NICs[0].VLAN != 5 || g[1].NICs[0].ConfiguredIPv4.String() != "192.0.2.3" {
 		t.Fatalf("wrong NIC inventory: %+v", g)
 	}
 }

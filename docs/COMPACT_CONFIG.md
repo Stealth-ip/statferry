@@ -407,7 +407,10 @@ do not bypass these guards to force adoption.
 A compact RouterOS switch or paired companion without explicit `wired_clients` still
 does not publish client rows or query client inventory. With opt-in,
 the same state-root and ownership coordinator reserves device identities
-across source kinds. A declared physical PVE bridge learned on RouterOS
+across source kinds. Eligible PVE-owned logical clients can reuse the
+existing fresh, uniquely matched RouterOS IPv4 evidence for the same MAC
+and VLAN, without another API request; see [address and link
+semantics](PROXMOX.md). A declared physical PVE bridge learned on RouterOS
 is omitted as a client; the PVE device waits for any outstanding
 RouterOS client claim to be acknowledged withdrawn, without pretending
 the physical learning proves a parent port. Generated virtual identities

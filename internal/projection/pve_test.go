@@ -237,7 +237,7 @@ func TestPVELogicalClientInventoryEligibilityAndOrdering(t *testing.T) {
 	if len(slots) != 7 || slots[0].Key.VMID != 100 || slots[1].Key.Index != 2 || slots[2].Key.Index != 10 {
 		t.Fatal("numeric order not deterministic")
 	}
-	for i, expected := range []PVELogicalClient{{"02:00:00:00:00:01", 1}, {"02:00:00:00:00:02", 1}, {"02:00:00:00:00:10", 20}} {
+	for i, expected := range []PVELogicalClient{{MAC: "02:00:00:00:00:01", VLAN: 1, nonTrunk: true}, {MAC: "02:00:00:00:00:02", VLAN: 1}, {MAC: "02:00:00:00:00:10", VLAN: 20, nonTrunk: true}} {
 		if slots[i].LogicalClient == nil || *slots[i].LogicalClient != expected {
 			t.Fatal("incorrect logical client/configured access tag")
 		}

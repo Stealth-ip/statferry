@@ -2,6 +2,7 @@ package projection
 
 import (
 	"errors"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -303,7 +304,7 @@ func (c *PVEMulti) Discovery(index int, now time.Time) PVESnapshot {
 		return PVESnapshot{}
 	}
 	snap := c.freshSnapshots(now)[index]
-	return PVESnapshot{Fresh: snap.Fresh, NodeUptimeSeconds: snap.NodeUptimeSeconds}
+	return PVESnapshot{Fresh: snap.Fresh, NodeUptimeSeconds: snap.NodeUptimeSeconds, ManagementIPv4: snap.ManagementIPv4}
 }
 
 // Prepare takes the exact outgoing adopted snapshot under a single lock.
@@ -327,6 +328,7 @@ func (c *PVEMulti) Prepare(index int, now time.Time) (PVESnapshot, func(bool), P
 	var report PVEMultiReport
 	macCount, guestCount := c.factCounts(all)
 	routerCounts := c.routerCounts(now)
+	routerIPv4 := c.routerIPv4Facts(now)
 	reserved := c.reservedMACs()
 	var blockedBaselines []PVENICKey
 	if out.Fresh && (macCount[n.scope.KnownMAC] > 0 || macCount[n.scope.ParentMAC] > 0) {
@@ -376,8 +378,17 @@ func (c *PVEMulti) Prepare(index int, now time.Time) (PVESnapshot, func(bool), P
 		for _, key := range keys {
 			sent[key] = true
 		}
-		if s.LogicalClient != nil {
+		if client := s.LogicalClient; client != nil {
 			sentLogical[mac] = true
+			// Only enrich the already-owned logical client. Trunk VLAN 1 is
+			// geometry filler, not evidence for a RouterOS address join.
+			if fact, ok := routerIPv4[mac]; ok && routerCounts[mac] == 1 && client.nonTrunk && !client.ipv4Conflict && client.VLAN == fact.vlan {
+				if !client.IPv4.IsValid() {
+					client.IPv4 = fact.addr
+				} else if client.IPv4 != fact.addr {
+					client.IPv4 = netip.Addr{}
+				}
+			}
 		}
 	}
 	// Bound unresolved claims without forgetting any potentially accepted
