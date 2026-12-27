@@ -648,7 +648,7 @@ configuration, or reciprocal LLDP advertisement is performed.
 In a separate, isolated UniFi Network 11.1.61 synthetic-only experiment,
 we represented an upstream USMINI (Flex Mini, firmware metadata 2.1.6.762)
 and a downstream USL48 (firmware metadata 7.6.11.17272). Each test used
-fresh synthetic device identities, a new isolated site for the matrix,
+fresh synthetic device identities, isolated sites for the matrices,
 and three post-adoption API snapshots. The expected child uplink was
 logical port 48 and the expected parent port was 2.
 
@@ -663,6 +663,8 @@ logical port 48 and the expected parent port was 2.
 | Object replacing the child `uplink` interface string | Native uplink absent |
 | Matching child MAC in synthetic Mini forwarding table | Native Mini port FDB omitted; no numeric upstream port |
 | Reciprocal parent LLDP on port 2 with child chassis MAC and port ID `eth47` (no FDB) | Correct parent, child port 48 and `uplink_remote_port: 2` |
+| Reciprocal parent LLDP with matching child chassis MAC, port ID and description `nic0` (no FDB) | Same |
+| Reciprocal parent LLDP with matching child chassis MAC, opaque MAC port ID and description `nic0` (no FDB) | Same |
 
 The final two snapshots in each arm agreed. These results reproduce the
 missing upstream port number in the controller's device API even when the
@@ -671,8 +673,11 @@ as `undefined` on an otherwise correctly attached switch. No child-only
 encoding tested here reliably supplied the number. The reciprocal LLDP
 control requires a parent-side observation; StatFerry cannot invent that
 observation for a real Mini. The test did **not** establish that a physical
-Mini reports a PVE host's outgoing LLDP, that a physical NIC's opaque port
-ID maps to virtual port 48, or that the topology browser renders a correct
-numeric label. No firmware, real PVE host or production controller change
+Mini reports a PVE host's outgoing LLDP or that the topology browser
+renders a correct numeric label. The two additional positive synthetic
+controls indicate that the reciprocal parent report need not use the
+virtual child interface name: a matching chassis and a literal physical
+port name or opaque MAC port ID also allowed the controller to resolve
+parent port 2 and child port 48. No firmware, real PVE host or production controller change
 was made, and these synthetic test inputs are not supported production
 configuration or proposed Inform fields.
