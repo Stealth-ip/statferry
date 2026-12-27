@@ -43,6 +43,8 @@ type Client struct {
 	logicalPeer            func(identity.Record) string
 	nativePeer             func(identity.Record) (identity.Record, bool)
 	nativeLAN              *nativeLANProof
+	networkAPI             *NetworkAPI
+	apiSession             *apiSessionLiveness
 	started                time.Time
 	snapshot               func(time.Time) telemetry.Snapshot
 	portSpeedTrace         *portSpeedTrace
@@ -221,6 +223,9 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 		if c.nativeLAN != nil && !accepted {
 			c.nativeLAN.suspend()
 		}
+		if c.networkAPI != nil && !accepted {
+			c.suspendNetworkLAN()
+		}
 	}()
 	record := c.state.Current()
 	key := wire.DefaultKey
@@ -352,6 +357,7 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 	}
 	if next == record.Session {
 		c.acceptNativeLAN(record, time.Now(), measured, decoded, body, useGCM)
+		c.acceptNetworkLANAuth(record, time.Now(), decoded, body, useGCM)
 		accepted = true
 		return nil
 	}
@@ -362,6 +368,7 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 		return errSave
 	}
 	c.acceptNativeLAN(record, time.Now(), measured, decoded, body, useGCM)
+	c.acceptNetworkLANAuth(record, time.Now(), decoded, body, useGCM)
 	accepted = true
 	return nil
 }

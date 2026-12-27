@@ -3,6 +3,7 @@ package unifi
 import (
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -12,7 +13,10 @@ import (
 	"testing"
 	"time"
 
+	wire "github.com/jamesbraid/unifi-emu/inform"
 	"statferry/internal/config"
+	"statferry/internal/identity"
+	"statferry/internal/telemetry"
 )
 
 const apiSite = "00000000-0000-0000-0000-000000000001"
@@ -310,5 +314,95 @@ func TestNetworkAPIRejectsChangedBridge(t *testing.T) {
 	s.LANAssociation.Bridge = "different-bridge"
 	if a.Verified(time.Now(), g, p, s) {
 		t.Fatal("identical prefix on another source bridge retained proof")
+	}
+}
+
+func TestNetworkAPIRequiresAcceptedGCMAndCurrentSourceGeneration(t *testing.T) {
+	_, state := openTestState(t)
+	if err := state.SaveSession(identity.Session{Adopted: true, Key: adoptedKey, Mode: identity.GCM, ConfigVersion: "known"}); err != nil {
+		t.Fatal(err)
+	}
+	g := state.Current()
+	_, p, s := proofFixtures(time.Now())
+	calls := 0
+	_, a := apiSetup(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Path == apiBase+"/v1/sites/"+apiSite+"/devices" {
+			if r.URL.Query().Get("filter") != "macAddress.in('"+g.MAC+"','"+p.MAC+"')" {
+				t.Error("scope mismatch")
+			}
+			rows := apiDevices()
+			rows[0].(map[string]any)["macAddress"] = g.MAC
+			_ = json.NewEncoder(w).Encode(apiPage(rows))
+			return
+		}
+		apiHandler(t, w, r, "")
+	})
+	tracker, _ := telemetry.NewTracker(time.Minute)
+	observe := func() {
+		tracker.Observe(telemetry.Sample{ObservedAt: time.Now(), LANAssociation: s.LANAssociation})
+		s = tracker.Snapshot(time.Now())
+	}
+	observe()
+	c := NewWithTelemetry(state, []config.Port{{Slot: 5, Role: "wan", CounterSource: "wan"}}, tracker.Snapshot)
+	c.logicalPeer = func(identity.Record) string { return p.MAC }
+	c.nativePeer = func(identity.Record) (identity.Record, bool) { return p, true }
+	if err := c.ConfigureNetworkLANProof(a, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	reply := func(status int, body string) {
+		c.http.Transport = fakeTransport(func(req *http.Request) (*http.Response, error) {
+			defer req.Body.Close()
+			raw, e := io.ReadAll(req.Body)
+			if e != nil {
+				t.Fatal(e)
+			}
+			pkt, e := wire.Decode(raw, adoptedKey)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if body == "" {
+				return response(status, nil), nil
+			}
+			return response(status, makeReply(t, pkt.MAC, adoptedKey, true, body)), nil
+		})
+	}
+	if c.VerifyNetworkLAN(t.Context(), s) || calls != 0 {
+		t.Fatal("API accessed before accepted authentication")
+	}
+	reply(http.StatusOK, `{"_type":"noop"}`)
+	if err := c.exchange(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if c.NetworkLANVerified(time.Now(), s) {
+		t.Fatal("noop became LAN proof")
+	}
+	if !c.VerifyNetworkLAN(t.Context(), s) || calls != 4 {
+		t.Fatal("fresh independent proof missing")
+	}
+	previous := s
+	observe()
+	if c.NetworkLANVerified(time.Now(), previous) {
+		t.Fatal("old source generation remained authorized")
+	}
+	if !c.VerifyNetworkLAN(t.Context(), s) {
+		t.Fatal("fresh generation proof missing")
+	}
+	reply(http.StatusNoContent, "")
+	if err := c.exchange(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if c.NetworkLANVerified(time.Now(), s) {
+		t.Fatal("no-content reply retained proof")
+	}
+	reply(http.StatusOK, `{"_type":"noop"}`)
+	if err := c.exchange(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if c.NetworkLANVerified(time.Now(), s) {
+		t.Fatal("noop restored withdrawn independent API proof")
+	}
+	if !c.VerifyNetworkLAN(t.Context(), s) {
+		t.Fatal("fresh independent revalidation missing")
 	}
 }
