@@ -66,7 +66,7 @@ func runProxmoxDoctor(ctx context.Context, settings config.Config, out io.Writer
 		}
 		fmt.Fprintln(out, "INFO Namespace interface matches do not establish bridge attachment, reachability or link state. Observed addresses are not included in inform or saved state.")
 	} else {
-		fmt.Fprintln(out, "INFO No guest IP, link, or MAC attachment observations were made.")
+		fmt.Fprintln(out, "INFO No live guest IP, link, or MAC attachment observations were made.")
 	}
 	fmt.Fprintln(out, "INFO Optional QEMU TAP counters are not reported by doctor. No controller connection, inform, adoption, identity write or source change was attempted.")
 	if nics > projection.PVECapacity {

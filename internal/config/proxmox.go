@@ -22,6 +22,7 @@ type Proxmox struct {
 	Cluster         string             `yaml:"cluster"`
 	Node            string             `yaml:"node"`
 	Bridges         []string           `yaml:"bridges"`
+	NativeVLAN      int                `yaml:"-"` // validated compact-only hint for the sole bridge
 	GuestIDs        []int              `yaml:"guest_ids"`
 	LXCRuntime      *ProxmoxLXCRuntime `yaml:"lxc_runtime"`
 }
@@ -75,6 +76,8 @@ func (p Proxmox) Credentials() (string, string, error) {
 	return id, secret, nil
 }
 
+func validPVENativeVLAN(n int) bool { return n >= 1 && n <= 4094 }
+
 func (p Proxmox) Validate(polling Polling) error {
 	if _, err := p.APIURL(); err != nil {
 		return err
@@ -84,6 +87,9 @@ func (p Proxmox) Validate(polling Polling) error {
 	}
 	if len(p.Bridges) == 0 || len(p.Bridges) > 64 {
 		return errors.New("source.proxmox.bridges requires 1 to 64 explicit bridge names")
+	}
+	if p.NativeVLAN != 0 && (len(p.Bridges) != 1 || !validPVENativeVLAN(p.NativeVLAN)) {
+		return errors.New("Proxmox native VLAN requires 1 to 4094 and exactly one selected bridge")
 	}
 	bridges := map[string]bool{}
 	for _, bridge := range p.Bridges {

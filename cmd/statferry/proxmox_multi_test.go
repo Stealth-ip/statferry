@@ -63,6 +63,9 @@ func TestProxmoxMultiCLIIndependenceAndHandoff(t *testing.T) {
 		}
 		var body string
 		switch route {
+		case "network/vmbr0":
+			w.WriteHeader(http.StatusForbidden)
+			return
 		case "status":
 			body = `{"pveversion":"pve-manager/9.3.1/example","uptime":10000}`
 		case "qemu":
@@ -171,9 +174,12 @@ func TestProxmoxMultiCLIIndependenceAndHandoff(t *testing.T) {
 			}
 			table := row["mac_table"].([]any)
 			if (row["up"] == true) != (len(table) == 1) {
-				t.Error("green logical link must match fully eligible ownership")
+				t.Error("logical link must match fully eligible ownership")
 			}
-			for _, field := range []string{"speed", "duplex", "full_duplex"} {
+			if speed := row["speed"]; len(table) == 1 && speed != float64(1000) || len(table) != 1 && speed != nil {
+				t.Error("nominal GbE did not match logical ownership")
+			}
+			for _, field := range []string{"duplex", "full_duplex"} {
 				if _, ok := row[field]; ok {
 					t.Errorf("invented %s", field)
 				}

@@ -50,6 +50,7 @@ type CompactSource struct {
 	Mode                 *compactText                   `yaml:"mode"`
 	Bridges              []compactText                  `yaml:"bridges"`
 	Nodes                []compactText                  `yaml:"nodes"`
+	NativeVLAN           *int                           `yaml:"native_vlan"`
 	NodeOverrides        map[string]CompactNodeOverride `yaml:"node_overrides"`
 }
 
@@ -60,6 +61,7 @@ type CompactCompanion struct {
 }
 type CompactNodeOverride struct {
 	Bridges        []compactText          `yaml:"bridges"`
+	NativeVLAN     *int                   `yaml:"native_vlan"`
 	BridgeIdentity *compactBridgeIdentity `yaml:"bridge_identity"`
 	GuestIDs       []int                  `yaml:"guest_ids"`
 	LXCRuntime     *ProxmoxLXCRuntime     `yaml:"lxc_runtime"`
@@ -117,6 +119,7 @@ func compactMappingKeys(node *yaml.Node, path []string) bool {
 		// match a field name (e.g. a node named guest_ids).
 		polling := len(path) == 1 && path[0] == "polling"
 		controller := len(path) == 1 && path[0] == "controller"
+		sourceBlock := len(path) == 2 && path[0] == "sources"
 		override := len(path) == 4 && path[0] == "sources" && path[2] == "node_overrides"
 		lxc := len(path) == 5 && path[0] == "sources" && path[2] == "node_overrides" && path[4] == "lxc_runtime"
 		uplink := len(path) == 5 && path[0] == "sources" && path[2] == "node_overrides" && path[4] == "uplink"
@@ -126,7 +129,7 @@ func compactMappingKeys(node *yaml.Node, path []string) bool {
 				return false
 			}
 			seen[key.Value] = true
-			if uplink && key.Value == "parent_port" && !compactDecimal(value) {
+			if (uplink && key.Value == "parent_port" || (sourceBlock || override) && key.Value == "native_vlan") && !compactDecimal(value) {
 				return false
 			}
 			if (override || lxc) && key.Value == "guest_ids" {
@@ -333,7 +336,7 @@ func (c CompactConfig) validate() error {
 		switch s.Kind {
 		case source.RouterOS:
 			hasRouterOS = true
-			if s.Mode == nil || (*s.Mode != "switch" && *s.Mode != "gateway") || s.Bridges != nil || s.Nodes != nil || s.NodeOverrides != nil {
+			if s.Mode == nil || (*s.Mode != "switch" && *s.Mode != "gateway") || s.Bridges != nil || s.Nodes != nil || s.NodeOverrides != nil || s.NativeVLAN != nil {
 				return errors.New("compact RouterOS source requires mode switch or gateway and excludes Proxmox settings")
 			}
 			if s.Uplink != nil {
@@ -393,6 +396,9 @@ func (c CompactConfig) validate() error {
 			if c.Polling.Timeout > time.Minute {
 				return errors.New("compact Proxmox polling timeout must not exceed 60s")
 			}
+			if s.NativeVLAN != nil && (len(s.Bridges) != 1 || !validPVENativeVLAN(*s.NativeVLAN)) {
+				return errors.New("compact Proxmox native_vlan requires 1 to 4094 and exactly one selected bridge")
+			}
 			p := Proxmox{Endpoint: string(s.Endpoint), CAFile: string(s.CAFile)}
 			var err error
 			if origin, err = p.CanonicalOrigin(); err != nil {
@@ -418,6 +424,9 @@ func (c CompactConfig) validate() error {
 						return errors.New("compact node override bridges must be distinct valid names")
 					}
 					bridges = o.Bridges
+				}
+				if o.NativeVLAN != nil && (len(bridges) != 1 || !validPVENativeVLAN(*o.NativeVLAN)) {
+					return errors.New("compact Proxmox node override native_vlan requires 1 to 4094 and exactly one selected bridge")
 				}
 				if !compactGuestIDs(o.GuestIDs) {
 					return errors.New("compact node override guest_ids must be distinct valid VM/CT IDs")

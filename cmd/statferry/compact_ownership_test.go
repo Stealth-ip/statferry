@@ -54,6 +54,9 @@ func testCompactPreferredClientOwnership(t *testing.T, paired bool) {
 			body = `{"/nodes/a":{"Sys.Audit":1}}`
 		case "/api2/json/version":
 			body = `{"version":"9.3.1"}`
+		case "/api2/json/nodes/a/network/vmbr0":
+			w.WriteHeader(http.StatusForbidden)
+			return
 		case "/api2/json/nodes/a/status":
 			body = `{"pveversion":"pve-manager/9.3.1/x","uptime":1000}`
 		case "/api2/json/nodes/a/qemu":
@@ -184,6 +187,9 @@ func testCompactPreferredClientOwnership(t *testing.T, paired bool) {
 				if m != disputed && m != healthy {
 					t.Error("unexpected client MAC")
 				}
+				if m == disputed && entry.(map[string]any)["ip"] != "192.0.2.24" {
+					t.Error("fresh same-MAC RouterOS IPv4 did not survive ownership transfer")
+				}
 				if model == profile.Switch48G2 && entry.(map[string]any)["static"] != true {
 					t.Error("PVE row lost logical provenance")
 				}
@@ -251,6 +257,7 @@ sources:
     wired_clients: {untagged_vlan: 1}
   pve:
     kind: proxmox
+    native_vlan: 1
     endpoint: %s
     ca_file: %s
     auth: {id: 'lab@pve!audit', secret_file: %s}

@@ -230,6 +230,7 @@ sources:
       id_file: /secrets/pve-token-id
       secret_file: /secrets/pve-token-secret
     bridges: [vmbr0]
+    # native_vlan: 1 # Optional; confirm this bridge's native VLAN first.
     nodes: [node-a, node-b]
     node_overrides:
       node-a:
@@ -240,8 +241,8 @@ sources:
 ```
 
 An override can specify `bridges`, `guest_ids`, `lxc_runtime`,
-`bridge_identity`, `uplink`, or optional `lldp`. For observed uplinks,
-see [PVE LLDP setup](PROXMOX.md#optional-observed-pve-uplink-lldp).
+`bridge_identity`, `uplink`, `native_vlan`, or optional `lldp`. For
+observed uplinks, see [PVE LLDP setup](PROXMOX.md#optional-observed-pve-uplink-lldp).
 Other overrides use the same scope and validity rules
 as the explicit PVE configuration. The bridge identity is an
 operator-verified declaration, and uplink a logical hint, not physical
@@ -250,6 +251,16 @@ declared MACs/parent ports, invalid types, aliases, anchors, merge keys
 and null values are rejected. An omitted `guest_ids` will use
 ACL-visible guests. An explicit allowlist
 retains the existing stationary scope semantics.
+
+`native_vlan` is an optional integer from 1 to 4094 declaring the verified
+native VLAN of the sole selected bridge. It defaults to unknown. Set it on
+the source only if that bridge uses the same native VLAN on its discovered
+nodes; a node override can supply its own value. A node override that
+changes bridge scope does not inherit the source's value. Explicit NIC
+tags take precedence, and trunk-ambiguous ports do not use this setting.
+With scoped RouterOS wired clients enabled, the address join still
+requires the same MAC and VLAN, one fresh unambiguous IPv4, and PVE
+ownership. Do not configure a value just to fill an empty address field.
 
 ## Optional wired clients and ownership
 
@@ -409,7 +420,11 @@ do not bypass these guards to force adoption.
 A compact RouterOS switch or paired companion without explicit `wired_clients` still
 does not publish client rows or query client inventory. With opt-in,
 the same state-root and ownership coordinator reserves device identities
-across source kinds. A declared physical PVE bridge learned on RouterOS
+across source kinds. Eligible PVE-owned logical clients can reuse the
+existing fresh, uniquely matched RouterOS IPv4 evidence for the same MAC
+and an explicit access tag or declared native VLAN, without another API
+request; see [address and link
+semantics](PROXMOX.md). A declared physical PVE bridge learned on RouterOS
 is omitted as a client; the PVE device waits for any outstanding
 RouterOS client claim to be acknowledged withdrawn, without pretending
 the physical learning proves a parent port. Generated virtual identities
@@ -557,7 +572,8 @@ preflight was successful; the combined run preserved all three identities.
   desired/known/saved controller configuration version.
 - Proxmox: four selected guest NICs across the two nodes (three on one,
   one on the other) appeared at the expected ordered logical slots in
-  both native device/client APIs; all four logical ports were green.
+  both native device/client APIs; all four eligible logical ports reported
+  `up: true` in the device API.
   Three QEMU NICs had advancing measured TAP byte/rate pairs. The LXC
   logical client had no invented per-port counters. No negotiated speed
   or physical carrier is asserted for virtual ports.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,9 +41,11 @@ type NIC struct {
 	Bridge               string
 	MAC                  string
 	VLAN                 int // zero means no explicitly configured tag
+	NativeVLAN           int // optional operator-confirmed bridge native VLAN, never measured
 	Trunks               []VLANRange
 	AdministrativelyDown bool
-	ConfigFingerprint    [32]byte // in-memory network configuration identity only
+	ConfiguredIPv4       netip.Addr // static LXC netN address, not a runtime observation
+	ConfigFingerprint    [32]byte   // in-memory network configuration identity only
 	TAP                  *TAPSample
 	lxcRuntime           *LXCRuntimeSample
 }
@@ -62,6 +65,7 @@ type Inventory struct {
 	Guests     []Guest
 	// NodeUptimeSeconds is optional telemetry from the selected node status.
 	NodeUptimeSeconds                         *uint64
+	ManagementIPv4                            ManagementIPv4
 	NodeStatusStartedAt, NodeStatusObservedAt time.Time
 	// API lists are filtered by caller VM.Audit privileges. Even a successful
 	// poll cannot establish all guests on the node unless ACLs are known.
@@ -263,11 +267,21 @@ func (a *Adapter) Poll(parent context.Context) (Inventory, error) {
 	// the required inventory or revive an old runtime sample.
 	a.revalidateTAPConfigs(ctx, guests, tapPlans)
 	runtimeEligible := a.observeLXCRuntime(ctx, guests, runtimePlans)
+	management := a.managementIPv4(ctx, nodePath)
 	// A positive revalidation can replace a previously observed config
 	// with a newer uncertain NIC set. Retain the whole-inventory bound.
 	nicCount = 0
-	for _, g := range guests {
-		nicCount += len(g.NICs)
+	for i := range guests {
+		nics := guests[i].NICs
+		nicCount += len(nics)
+		// Apply the configured scope to the final revalidated NIC set.
+		if a.settings.NativeVLAN > 0 && len(a.settings.Bridges) == 1 {
+			for j := range nics {
+				if nics[j].Bridge == a.settings.Bridges[0] && nics[j].VLAN == 0 && len(nics[j].Trunks) == 0 {
+					nics[j].NativeVLAN = a.settings.NativeVLAN
+				}
+			}
+		}
 	}
 	if nicCount > 4096 {
 		return Inventory{}, ErrIncomplete
@@ -276,7 +290,7 @@ func (a *Adapter) Poll(parent context.Context) (Inventory, error) {
 		return Inventory{}, err
 	}
 	slices.SortFunc(guests, func(a, b Guest) int { return a.VMID - b.VMID })
-	return Inventory{SourceID: a.sourceID, Node: a.settings.Node, ObservedAt: time.Now(), Guests: guests, NodeUptimeSeconds: parseNodeUptime(nodeStatus.Uptime), NodeStatusStartedAt: nodeStatusStarted, NodeStatusObservedAt: nodeStatusObserved, VisibleOnly: true, LXCEligibleNICs: runtimeEligible}, nil
+	return Inventory{SourceID: a.sourceID, Node: a.settings.Node, ObservedAt: time.Now(), Guests: guests, NodeUptimeSeconds: parseNodeUptime(nodeStatus.Uptime), ManagementIPv4: management, NodeStatusStartedAt: nodeStatusStarted, NodeStatusObservedAt: nodeStatusObserved, VisibleOnly: true, LXCEligibleNICs: runtimeEligible}, nil
 }
 
 func (k NICKey) String() string {

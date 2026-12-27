@@ -2,6 +2,7 @@ package unifi
 
 import (
 	"encoding/json"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -64,5 +65,45 @@ func TestPVEObservedLLDPUsesOpaqueIDAndDoesNotInventRemoteLink(t *testing.T) {
 				t.Fatalf("unsafe or wrong observed LLDP: %+v", row)
 			}
 		})
+	}
+}
+
+// Optional observed LLDP must not couple or overwrite independent logical
+// guest speed and address metadata. The physical uplink remains unmeasured.
+func TestPVECombinedLLDPIPv4NominalGuestSpeed(t *testing.T) {
+	const own = "00:00:5e:00:53:11"
+	const parent = "00:00:5e:00:53:22"
+	record := identity.Record{Model: profile.Switch48G2, MAC: own,
+		Binding: identity.Binding{Node: "test-pve", Bridge: "vmbr0", BridgeMAC: own},
+		Session: identity.Session{Adopted: true}}
+	now := time.Now()
+	snap := projection.PVESnapshot{
+		Fresh: true, LLDPObservedOnly: true,
+		ManagementIPv4: netip.MustParseAddr("192.0.2.11"),
+		Slots: []projection.PVESlot{{Slot: 1, Present: true, Key: projection.PVENICKey{Kind: "lxc", VMID: 100}, State: proxmox.Running,
+			LogicalClient: &projection.PVELogicalClient{MAC: "00:00:5e:00:53:33", VLAN: 20, IPv4: netip.MustParseAddr("192.0.2.33")}}},
+		LLDP: &proxmox.LLDPObservation{SnapshotAt: now, ChassisMAC: parent, PortID: "opaque", PortDescription: "Port 3"},
+	}
+	for _, observed := range []bool{true, false} {
+		if !observed {
+			snap.LLDP.SnapshotAt = now.Add(-21 * time.Second)
+		}
+		payload, err := buildPVEPayload(record, "", now, snap, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(payload, &fields); err != nil {
+			t.Fatal(err)
+		}
+		rows := fields["port_table"].([]any)
+		guest := rows[0].(map[string]any)
+		client := guest["mac_table"].([]any)[0].(map[string]any)
+		uplink := rows[47].(map[string]any)
+		if fields["ip"] != "192.0.2.11" || guest["up"] != true || guest["speed"] != float64(1000) ||
+			client["ip"] != "192.0.2.33" || client["vlan"] != float64(20) || uplink["speed"] != nil ||
+			(len(fields["lldp_table"].([]any)) == 1) != observed {
+			t.Fatal("independent LLDP, address and nominal speed fields did not compose")
+		}
 	}
 }

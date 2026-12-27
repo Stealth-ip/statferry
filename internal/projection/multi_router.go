@@ -184,6 +184,7 @@ func (c *PVEMulti) routerCounts(now time.Time) map[string]int {
 	}
 	return out
 }
+
 func (c *PVEMulti) outstandingRouterMAC(except string, mac string) bool {
 	for id, n := range c.routers {
 		if id != except && n.claims[mac] {

@@ -13,6 +13,10 @@ import (
 	"statferry/internal/proxmox"
 )
 
+// UniFi's virtual USL48 access ports use a nominal GbE presentation to
+// highlight eligible logical client links. This is not PHY or TAP telemetry.
+const pveNominalGuestSpeedMbps = 1000
+
 func NewPVE(state *identity.Store, uplink *config.PVEUplink, snapshot func(time.Time) projection.PVESnapshot) (*Client, error) {
 	record := state.Current()
 	if record.Model != profile.Switch48G2 || record.Binding.Node == "" || snapshot == nil {
@@ -51,6 +55,9 @@ func buildPVEPayload(record identity.Record, key string, now time.Time, snapshot
 	fields := informIdentity(record, key, now)
 	applyModelProfile(fields, model)
 	fields["hostname"] = record.Binding.Node
+	if snapshot.Fresh && !snapshot.UplinkConflict && snapshot.ManagementIPv4.Is4() && snapshot.ManagementIPv4.IsGlobalUnicast() {
+		fields["ip"] = snapshot.ManagementIPv4.String()
+	}
 	if snapshot.Fresh && snapshot.NodeUptimeSeconds != nil {
 		fields["uptime"] = *snapshot.NodeUptimeSeconds
 	}
@@ -95,11 +102,15 @@ func buildPVEPayload(record identity.Record, key string, now time.Time, snapshot
 				(assigned.Key.Kind == "qemu" || assigned.Key.Kind == "lxc") &&
 				identity.ValidCompanionMAC(logical.MAC) && logical.MAC != record.MAC && (uplink == nil || logical.MAC != uplink.ParentMAC) &&
 				logicalMACCounts[logical.MAC] == 1 && logical.VLAN >= 1 && logical.VLAN <= 4094 {
-				row["mac_table"] = []wiredMAC{{MAC: logical.MAC, VLAN: logical.VLAN, Static: true}}
-				// Green represents the eligible logical guest NIC association,
-				// not physical carrier, measured speed or duplex. Coordinated
-				// ownership withholding removes LogicalClient and therefore up.
-				row["up"] = true
+				client := wiredMAC{MAC: logical.MAC, VLAN: logical.VLAN, Static: true}
+				if logical.IPv4.Is4() && logical.IPv4.IsGlobalUnicast() {
+					client.IP = logical.IPv4.String()
+				}
+				row["mac_table"] = []wiredMAC{client}
+				// Nominal visual status follows logical ownership only. Do
+				// not emit it on physical uplinks, stopped, stale, missing,
+				// or ownership-withheld rows, and do not claim duplex.
+				row["up"], row["speed"] = true, pveNominalGuestSpeedMbps
 			}
 			if traffic := assigned.Traffic; snapshot.Fresh && assigned.Present && !assigned.Conflict && assigned.State == proxmox.Running && !assigned.AdministrativelyDown && assigned.Key.Kind == "qemu" && traffic != nil {
 				row["rx_bytes"], row["tx_bytes"] = traffic.RXBytes, traffic.TXBytes

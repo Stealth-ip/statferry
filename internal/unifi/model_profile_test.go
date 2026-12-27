@@ -165,13 +165,17 @@ func TestPVEStaticLogicalMACRowsAndGreenLogicalLinkDefensiveConflicts(t *testing
 			} else if len(macs) != 0 {
 				t.Fatal("invalid/stale/duplicate logical row")
 			}
-			if (row["up"] == true) != (fresh && (i == 0 || i == 13)) {
-				t.Fatal("green logical link must match eligible static logical client")
+			eligible := fresh && (i == 0 || i == 13)
+			if (row["up"] == true) != eligible {
+				t.Fatal("logical link must match eligible static logical client")
+			}
+			if speed := row["speed"]; eligible && speed != float64(1000) || !eligible && speed != nil {
+				t.Fatal("nominal GbE must appear only on eligible logical guest links")
 			}
 			if fresh && i == 1 && row["up"] != false {
 				t.Fatal("stopped guest must stay down")
 			}
-			for _, key := range []string{"speed", "duplex", "full_duplex", "ip", "rx_bytes", "tx_bytes", "rx_rate", "tx_rate", "rx_packets", "tx_packets"} {
+			for _, key := range []string{"duplex", "full_duplex", "ip", "rx_bytes", "tx_bytes", "rx_rate", "tx_rate", "rx_packets", "tx_packets"} {
 				if _, ok := row[key]; ok {
 					t.Fatal("fabricated traffic/link fields")
 				}
@@ -192,7 +196,7 @@ func TestCompactPVEIndependentTrafficWithoutLogicalClientDoesNotInventGreen(t *t
 		t.Fatal("bad payload")
 	}
 	row := fields["port_table"].([]any)[0].(map[string]any)
-	if len(row["mac_table"].([]any)) != 0 || row["up"] != nil {
+	if len(row["mac_table"].([]any)) != 0 || row["up"] != nil || row["speed"] != nil {
 		t.Fatal("ownership-withheld row fabricated client/green")
 	}
 	if row["rx_bytes"] != float64(100) || row["tx_bytes"] != float64(230) || row["rx_rate"] != float64(320) || row["tx_rate"] != float64(800) {

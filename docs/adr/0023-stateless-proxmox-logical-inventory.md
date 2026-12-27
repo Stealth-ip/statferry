@@ -39,9 +39,13 @@ that traffic, physical carrier, physical network association or IP is measured.
 The eligible static row also drives logical link-up for port highlighting;
 omitted or 0 `link_down` on a confirmed running configured NIC is logically
 connected, not measured carrier. Ineligible or ownership-withheld rows
-never assert positive link. Speed and duplex remain absent.
-Only a singular configured access tag is reflected; untagged or ambiguous
-trunk rows use conventional VLAN 1 solely to encode the logical record.
+never assert positive link. The UniFi projection can encode this logical
+state with nominal 1 GbE on eligible guest slots only for native
+highlighting; it is not measured or configured link speed. Uplink speed
+and duplex are not inferred.
+A singular configured access tag or operator-declared native VLAN is
+reflected. Unknown untagged or ambiguous trunk rows use conventional
+VLAN 1 solely to encode the logical record.
 Existing optional LXC namespace observations remain private diagnostics.
 
 ## Traffic and controller semantics

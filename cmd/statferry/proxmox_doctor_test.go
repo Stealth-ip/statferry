@@ -31,6 +31,9 @@ func TestProxmoxDoctorCLI(t *testing.T) {
 		switch r.URL.RequestURI() {
 		case "/api2/json/version":
 			fmt.Fprint(w, `{"data":{"version":"9.3.1"}}`)
+		case "/api2/json/nodes/example-node/network/vmbr0":
+			w.WriteHeader(http.StatusForbidden)
+			return
 		case "/api2/json/nodes/example-node/status":
 			fmt.Fprint(w, `{"data":{"pveversion":"pve-manager/9.3.1/example"}}`)
 		case "/api2/json/nodes/example-node/qemu":
@@ -83,7 +86,7 @@ projection:
 	}
 	out.Reset()
 	log.Reset()
-	if code := run(t.Context(), []string{"-config", path, "-doctor"}, &out, &log); code != 0 || requests.Load() != 6 || !strings.Contains(out.String(), "1 running, 0 stopped, 0 uncertain; 1 configured NICs") {
+	if code := run(t.Context(), []string{"-config", path, "-doctor"}, &out, &log); code != 0 || requests.Load() != 7 || !strings.Contains(out.String(), "1 running, 0 stopped, 0 uncertain; 1 configured NICs") {
 		t.Fatalf("doctor: %d %s %s", code, out.String(), log.String())
 	}
 	if strings.Contains(out.String(), privateMarker) || strings.Contains(out.String(), "02:00:00:00:00:44") || strings.Contains(out.String(), server.URL) {
@@ -199,6 +202,9 @@ func TestProxmoxLXCRuntimeDoctorCountsOnly(t *testing.T) {
 		switch r.URL.RequestURI() {
 		case "/api2/json/version":
 			body = `{"version":"9.3.1"}`
+		case "/api2/json/nodes/example-node/network/vmbr0":
+			w.WriteHeader(http.StatusForbidden)
+			return
 		case "/api2/json/nodes/example-node/status":
 			body = `{"pveversion":"pve-manager/9.3.1/example"}`
 		case "/api2/json/nodes/example-node/qemu":
