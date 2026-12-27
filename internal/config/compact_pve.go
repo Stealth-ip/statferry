@@ -83,8 +83,13 @@ func (c CompactConfig) PVEInstance(sourceID, node string) (Config, error) {
 	if !compactPath(stateDir) {
 		return Config{}, errors.New("compact derived state path exceeds supported bounds")
 	}
-	return (versionedConfig{Version: 2, Source: versionedSource{Kind: source.Proxmox, ID: derived, Proxmox: &p},
+	cfg, err := (versionedConfig{Version: 2, Source: versionedSource{Kind: source.Proxmox, ID: derived, Proxmox: &p},
 		Projection: versionedProjection{ID: compactDerivedID("switch", sourceID, node), Profile: profile.Switch48G2, InformURL: string(c.Controller.InformURL), InformInterval: c.Controller.InformInterval, StateDir: stateDir, Uplink: o.Uplink, BridgeIdentity: declared}, Polling: c.Polling}).translate()
+	if err == nil && o.LLDP != nil {
+		observer := o.LLDP.settings()
+		cfg.PVELLDP = &observer
+	}
+	return cfg, err
 }
 
 // ConfiguredPVEInstances includes explicit selectors and overrides even

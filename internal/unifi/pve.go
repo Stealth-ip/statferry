@@ -139,8 +139,22 @@ func buildPVEPayload(record identity.Record, key string, now time.Time, snapshot
 	}
 	// This is a configured, child-side logical hint, not measured LLDP.
 	// It cannot establish a reciprocal physical link or parent port state.
-	if snapshot.Fresh && !snapshot.UplinkConflict && uplink != nil {
-		populateLogicalPeer(fields, uplink.ParentMAC, model.LogicalUplink, uplink.ParentPort)
+	if snapshot.Fresh && !snapshot.UplinkConflict {
+		if snapshot.LLDPObservedOnly {
+			if neighbor := snapshot.LLDP; neighbor != nil && neighbor.Fresh(now) && neighbor.MatchesHint(uplink) &&
+				record.Binding.Bridge != "" && record.Binding.BridgeMAC == record.MAC &&
+				identity.ValidCompanionMAC(neighbor.ChassisMAC) && neighbor.ChassisMAC != record.MAC {
+				port, _ := model.Port(model.LogicalUplink)
+				row := map[string]any{"local_port_idx": model.LogicalUplink, "local_port_name": port.Interface, "is_wired": true,
+					"chassis_id": neighbor.ChassisMAC, "port_id": neighbor.PortID}
+				if neighbor.PortDescription != "" {
+					row["port_descr"] = neighbor.PortDescription
+				}
+				fields["lldp_table"] = []map[string]any{row}
+			}
+		} else if uplink != nil {
+			populateLogicalPeer(fields, uplink.ParentMAC, model.LogicalUplink, uplink.ParentPort)
+		}
 	}
 	return json.Marshal(fields)
 }

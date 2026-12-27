@@ -92,6 +92,8 @@ func (s PVESlot) Label() string {
 type PVESnapshot struct {
 	Fresh             bool
 	UplinkConflict    bool
+	LLDPObservedOnly  bool
+	LLDP              *proxmox.LLDPObservation
 	Slots             []PVESlot
 	NodeUptimeSeconds *uint64
 	ManagementIPv4    netip.Addr

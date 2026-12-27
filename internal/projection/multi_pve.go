@@ -16,6 +16,7 @@ type PVEMultiScope struct {
 	Origin              string // canonical HTTPS API origin for cluster VMID comparisons
 	KnownMAC, ParentMAC string
 	MaxAge              time.Duration
+	ObserveLLDP         bool
 }
 type claimKey struct {
 	mac, origin string
@@ -25,6 +26,8 @@ type pveMultiNode struct {
 	scope      PVEMultiScope
 	layout     *PVE
 	observedAt time.Time
+	lldp       proxmox.LLDPObservation
+	lastLLDPAt time.Time
 	nics       map[PVENICKey]string // all visible selected configured NICs, even overflow
 	guests     map[int]bool
 	ipv4       []configuredIPv4Claim
@@ -201,6 +204,7 @@ func (n *pveMultiNode) clearFacts() {
 	n.nics = nil
 	n.guests = nil
 	n.ipv4 = nil
+	n.lldp = proxmox.LLDPObservation{}
 }
 func (c *PVEMulti) Withdraw(index int) {
 	c.mu.Lock()
@@ -343,6 +347,11 @@ func (c *PVEMulti) Prepare(index int, now time.Time) (PVESnapshot, func(bool), P
 	addresses := c.ipv4Ledger(now, all)
 	out.ManagementIPv4 = addresses.confirmed(out.ManagementIPv4, n.scope.KnownMAC)
 	reserved := c.reservedMACs()
+	out.LLDPObservedOnly = n.scope.ObserveLLDP
+	if out.Fresh && n.lldp.Fresh(now) && macCount[n.lldp.ChassisMAC] == 0 {
+		neighbor := n.lldp
+		out.LLDP = &neighbor
+	}
 	var blockedBaselines []PVENICKey
 	if out.Fresh && (macCount[n.scope.KnownMAC] > 0 || macCount[n.scope.ParentMAC] > 0) {
 		out.UplinkConflict = true

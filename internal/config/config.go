@@ -27,6 +27,7 @@ type Config struct {
 	Instances      []Config        `yaml:"-"` // version 3, PVE-only independent projections
 	Projection     *Projection     `yaml:"-"`
 	Proxmox        *Proxmox        `yaml:"-"`
+	PVELLDP        *PVELLDP        `yaml:"-"` // compact node observer only
 	Mode           string          `yaml:"mode"`
 	Switch         *SwitchSettings `yaml:"switch"`
 	RouterOS       RouterOS        `yaml:"routeros"`
