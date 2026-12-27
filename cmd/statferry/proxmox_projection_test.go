@@ -265,9 +265,12 @@ polling: {interval: 1s, timeout: 500ms}
 						}
 					}
 					if (row["up"] == true) != (expectedMAC != "") {
-						t.Fatal("green logical link must match eligible current logical client")
+						t.Fatal("logical link must match eligible current logical client")
 					}
-					for _, field := range []string{"speed", "duplex", "full_duplex", "ip", "rx_bytes-r", "tx_bytes-r", "rx_packets", "tx_packets", "rx_errors", "tx_errors", "rx_dropped", "tx_dropped"} {
+					if speed := row["speed"]; expectedMAC != "" && speed != float64(1000) || expectedMAC == "" && speed != nil {
+						t.Fatal("nominal GbE on incorrect slot")
+					}
+					for _, field := range []string{"duplex", "full_duplex", "ip", "rx_bytes-r", "tx_bytes-r", "rx_packets", "tx_packets", "rx_errors", "tx_errors", "rx_dropped", "tx_dropped"} {
 						if _, ok := row[field]; ok {
 							t.Fatalf("invented %s", field)
 						}

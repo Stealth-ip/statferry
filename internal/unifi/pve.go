@@ -13,6 +13,10 @@ import (
 	"statferry/internal/proxmox"
 )
 
+// UniFi's virtual USL48 access ports use a nominal GbE presentation to
+// highlight eligible logical client links. This is not PHY or TAP telemetry.
+const pveNominalGuestSpeedMbps = 1000
+
 func NewPVE(state *identity.Store, uplink *config.PVEUplink, snapshot func(time.Time) projection.PVESnapshot) (*Client, error) {
 	record := state.Current()
 	if record.Model != profile.Switch48G2 || record.Binding.Node == "" || snapshot == nil {
@@ -103,10 +107,10 @@ func buildPVEPayload(record identity.Record, key string, now time.Time, snapshot
 					client.IP = logical.IPv4.String()
 				}
 				row["mac_table"] = []wiredMAC{client}
-				// Online represents the eligible logical guest NIC association,
-				// not physical carrier, measured speed or duplex. Coordinated
-				// ownership withholding removes LogicalClient and therefore up.
-				row["up"] = true
+				// Nominal visual status follows logical ownership only. Do
+				// not emit it on physical uplinks, stopped, stale, missing,
+				// or ownership-withheld rows, and do not claim duplex.
+				row["up"], row["speed"] = true, pveNominalGuestSpeedMbps
 			}
 			if traffic := assigned.Traffic; snapshot.Fresh && assigned.Present && !assigned.Conflict && assigned.State == proxmox.Running && !assigned.AdministrativelyDown && assigned.Key.Kind == "qemu" && traffic != nil {
 				row["rx_bytes"], row["tx_bytes"] = traffic.RXBytes, traffic.TXBytes

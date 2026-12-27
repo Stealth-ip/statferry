@@ -371,9 +371,11 @@ not establish that the physical node or any guest is online.
   disabled, stale, missing, uncertain, conflicting, overflow and
   migration-withheld guests are not marked up. In version 3 the ownership
   coordinator must permit publication before both the logical client and its
-  link are emitted. Port Manager can display Auto or gray even when the
-  controller API reports logical up. No physical speed, duplex or SFP state
-  is synthesized to change the color.
+  link are emitted. Eligible guest slots report a **nominal 1 GbE** link
+  display hint so UniFi can highlight logical connections. This does not
+  measure, configure or limit a guest's speed. Physical uplink and SFP
+  slots never receive this value, and no duplex is claimed. QEMU TAP
+  byte counters and measured rates remain independent of this hint.
 * With exactly one scoped bridge, the optional node-network read can supply
   its configured static IPv4 as the device management address. This is the
   bridge's configured address (which may include pending PVE edits), not
@@ -381,9 +383,10 @@ not establish that the physical node or any guest is online.
   Denied, malformed, dynamic, ambiguous or stale values are omitted.
 * A matching current LXC `netN` static IPv4 can accompany an eligible logical
   client. In compact mixed mode, an eligible guest can also inherit a
-  unique fresh same-MAC RouterOS client IPv4 with the same explicit access VLAN when RouterOS wired
-  client collection is enabled and PVE owns the logical row. Untagged and trunk-ambiguous slots have no verified RouterOS VLAN for
-  this transfer. Conflicting addresses are omitted without clearing port
+  unique fresh same-MAC RouterOS client IPv4 with the same explicit access
+  VLAN when RouterOS wired client collection is enabled and PVE owns the
+  logical row. Untagged and trunk-ambiguous slots have no verified RouterOS
+  VLAN for this transfer. Conflicting addresses are omitted without clearing port
   ownership, including conflicts with management addresses and known
   stopped and overflow guest configurations.
   This does not add probes, guest agent requests or RouterOS API permissions.

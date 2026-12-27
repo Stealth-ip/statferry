@@ -558,7 +558,8 @@ preflight was successful; the combined run preserved all three identities.
   desired/known/saved controller configuration version.
 - Proxmox: four selected guest NICs across the two nodes (three on one,
   one on the other) appeared at the expected ordered logical slots in
-  both native device/client APIs; all four logical ports were green.
+  both native device/client APIs; all four eligible logical ports reported
+  `up: true` in the device API.
   Three QEMU NICs had advancing measured TAP byte/rate pairs. The LXC
   logical client had no invented per-port counters. No negotiated speed
   or physical carrier is asserted for virtual ports.

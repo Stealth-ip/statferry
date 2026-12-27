@@ -89,7 +89,7 @@ secret permissions for the container (UID/GID 10001). See the full
 A real isolated Network 11.1.61 lab verified one UXG-Fiber and two USL48
 nodes Online together with their existing identities, observed WAN IPv4,
 ISP metadata, SFP link and counters/rates, and four scoped VM/LXC clients
-on logical green ports. QEMU TAP measurements are separate from guest
+on logical ports marked up by the controller API. QEMU TAP measurements are separate from guest
 logical activity; LXC per-port traffic and physical parent links were not
 inferred. Gateway mode still has the WAN/Wi-Fi limitation above, even
 while the adopted gateway is offline. Changing from switch-only to
@@ -280,9 +280,9 @@ The v0.2.0-rc.1 candidate contains an opt-in
 [Proxmox inventory projection](docs/PROXMOX.md) for PVE 9: represent each
 selected node as a virtual 48-port switch, map current VM/LXC NICs in
 numeric order and show eligible running configured MACs as logical wired
-clients with logical link-up for native port highlighting. It does not
-claim physical attachment, carrier, link speed or learned
-forwarding data. Only the controller identity persists; guest port
+clients with logical link-up and nominal 1 GbE for native port
+highlighting. That display hint does not claim physical attachment,
+carrier, negotiated link speed or learned forwarding data. Only the controller identity persists; guest port
 positions are recomputed. Optional QEMU TAP measurements and restricted
 read-only LXC namespace diagnostics are separate evidence. Version 3 can
 run up to eight independent PVE nodes with conservative logical
