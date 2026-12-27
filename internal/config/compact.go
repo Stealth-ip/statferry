@@ -47,6 +47,7 @@ type CompactSource struct {
 	IdentityMAC          *compactText                   `yaml:"identity_mac"`
 	Companion            *CompactCompanion              `yaml:"companion"`
 	WiredClients         *CompactWiredClients           `yaml:"wired_clients"`
+	ClientAccounting     *compactText                   `yaml:"client_accounting"`
 	Mode                 *compactText                   `yaml:"mode"`
 	Bridges              []compactText                  `yaml:"bridges"`
 	Nodes                []compactText                  `yaml:"nodes"`
@@ -372,6 +373,12 @@ func (c CompactConfig) validate() error {
 					}
 				}
 			}
+			if s.ClientAccounting != nil {
+				if *s.ClientAccounting != ClientAccountingConntrackObserved || *s.Mode != "gateway" || s.Companion == nil ||
+					s.Companion.WiredClients == nil || !s.Companion.WiredClients.enabled || s.Companion.WiredClients.settings.UntaggedVLAN == 0 {
+					return errors.New("compact client_accounting requires conntrack-observed, paired gateway mode and explicit companion wired_clients untagged_vlan")
+				}
+			}
 			if s.WiredClients != nil {
 				if *s.Mode != "switch" {
 					return errors.New("compact wired_clients requires RouterOS switch mode")
@@ -390,7 +397,7 @@ func (c CompactConfig) validate() error {
 			}
 		case source.Proxmox:
 			hasPVE = true
-			if s.Mode != nil || s.Companion != nil || s.WiredClients != nil || s.IdentityMAC != nil || s.Uplink != nil || s.PortSpeed != nil || s.PoEInventory != nil || s.PoECapabilityProfile != nil || !compactNames(s.Bridges, 64) || s.Nodes != nil && !compactNames(s.Nodes, MaxPVEInstances) || len(s.NodeOverrides) > MaxPVEInstances {
+			if s.Mode != nil || s.Companion != nil || s.WiredClients != nil || s.ClientAccounting != nil || s.IdentityMAC != nil || s.Uplink != nil || s.PortSpeed != nil || s.PoEInventory != nil || s.PoECapabilityProfile != nil || !compactNames(s.Bridges, 64) || s.Nodes != nil && !compactNames(s.Nodes, MaxPVEInstances) || len(s.NodeOverrides) > MaxPVEInstances {
 				return errors.New("compact Proxmox source requires valid bridges and optional distinct node selection; mode is RouterOS-only")
 			}
 			if c.Polling.Timeout > time.Minute {

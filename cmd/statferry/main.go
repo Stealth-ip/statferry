@@ -296,6 +296,12 @@ func runMeasured(ctx context.Context, settings config.Config, state *identity.St
 // runMeasuredPrepared shares one RouterOS poll for the bound gateway and
 // separate companion. Compact state is already opened through the global gate.
 func runMeasuredPrepared(ctx context.Context, settings config.Config, state, companionState *identity.Store, ownership *projection.PVEMulti, logger *slog.Logger, tracePortSpeed bool, autoMapping *routeros.AutoMapping, version string) error {
+	// The local conntrack implementation is deliberately not activated until
+	// authenticated controller-native LAN matching is proven. The configured
+	// opt-in is not permission to publish or fetch unverified client flows.
+	if settings.ClientAccounting == config.ClientAccountingConntrackObserved {
+		logger.Warn("conntrack observed accounting inactive", "reason", "controller native LAN proof unavailable")
+	}
 	var wiredClients *config.WiredClients
 	if settings.Companion != nil {
 		wiredClients = settings.Companion.WiredClients

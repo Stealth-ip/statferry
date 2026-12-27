@@ -104,6 +104,9 @@ func (c CompactConfig) RouterOSInstance(id string) (Config, error) {
 	// measured bound DHCP lease. Existing legacy defaults and switch mode
 	// stay unchanged. Missing/denied reads remain unavailable, not invented.
 	instance.ReportWANLease = model == profile.GatewayFiber
+	if s.ClientAccounting != nil {
+		instance.ClientAccounting = string(*s.ClientAccounting)
+	}
 	instance.Projection.Binding.SourceEndpoint = "routeros+tls://" + origin
 	if s.IdentityMAC != nil {
 		instance.Projection.Binding.DeviceMAC = string(*s.IdentityMAC)
@@ -145,6 +148,7 @@ func (c CompactConfig) RouterOSCompanionInstance(id string, primary Config) (Con
 	}
 	out := primary
 	out.Companion, out.Switch = nil, nil
+	out.ClientAccounting = ""
 	out.Mode = ModeSwitchOnly
 	out.Projection = &Projection{Model: profile.Flex25G8PoE, Binding: b}
 	out.UniFi.StateDir = dir
