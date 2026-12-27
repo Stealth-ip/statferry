@@ -60,6 +60,9 @@ func compactPoll(ctx context.Context, settings config.Config, knownMAC string) (
 	if err == nil {
 		err = projection.CheckBridgeIdentity(inv, knownMAC)
 	}
+	if err == nil && settings.Projection.Binding.Bridge != "" && settings.Projection.Binding.BridgeMAC == knownMAC {
+		adapter.ObserveNodeAggregate(ctx, &inv)
+	}
 	return inv, err
 }
 

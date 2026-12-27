@@ -97,6 +97,7 @@ type PVESnapshot struct {
 	Slots             []PVESlot
 	NodeUptimeSeconds *uint64
 	ManagementIPv4    netip.Addr
+	NodeAggregate     *proxmox.NodeAggregate
 }
 type PVEReport struct{ Overflow, Conflicts int }
 
@@ -134,6 +135,9 @@ type PVE struct {
 	managementIPv4                            netip.Addr
 	nodeStatusStartedAt, nodeStatusObservedAt time.Time
 	uplinkConflict                            bool
+	nodeAggregate                             *proxmox.NodeAggregate
+	aggregateBaseline                         *proxmox.NodeAggregate
+	aggregateAccepted                         bool
 }
 
 // NewPVE receives the immutable adopted identity, never a writable store.
@@ -152,6 +156,12 @@ func NewPVE(record identity.Record, maxAge time.Duration, parentMAC string) (*PV
 func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	validInventory := false
+	defer func() {
+		if !validInventory {
+			p.aggregateAccepted = false
+		}
+	}()
 	previous := p.observedAt
 	prior := p.current
 	priorNodeUptime := p.nodeUptimeSeconds
@@ -164,6 +174,7 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 	p.uplinkConflict = false
 	p.observedAt = time.Time{}
 	p.nodeUptimeSeconds = nil
+	p.nodeAggregate = nil
 	p.managementIPv4 = netip.Addr{}
 	p.nodeStatusStartedAt, p.nodeStatusObservedAt = time.Time{}, time.Time{}
 	if inv.SourceID != p.binding.SourceID || inv.Node != p.binding.Node || inv.ObservedAt.IsZero() ||
@@ -291,6 +302,8 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 			p.nodeStatusStartedAt, p.nodeStatusObservedAt = inv.NodeStatusStartedAt, inv.NodeStatusObservedAt
 		}
 	}
+	p.observeAggregate(inv.NodeAggregate, now)
+	validInventory = true
 	return report, nil
 }
 
@@ -302,6 +315,8 @@ func (p *PVE) Withdraw() {
 	p.uplinkConflict = false
 	p.observedAt = time.Time{}
 	p.nodeUptimeSeconds = nil
+	p.nodeAggregate = nil
+	p.aggregateAccepted = false
 	p.managementIPv4 = netip.Addr{}
 	p.nodeStatusStartedAt, p.nodeStatusObservedAt = time.Time{}, time.Time{}
 }
@@ -322,6 +337,8 @@ func (p *PVE) Snapshot(now time.Time) PVESnapshot {
 		p.uplinkConflict = false
 		p.observedAt = time.Time{}
 		p.nodeUptimeSeconds = nil
+		p.nodeAggregate = nil
+		p.aggregateAccepted = false
 		p.managementIPv4 = netip.Addr{}
 		p.nodeStatusStartedAt, p.nodeStatusObservedAt = time.Time{}, time.Time{}
 	}
@@ -329,6 +346,10 @@ func (p *PVE) Snapshot(now time.Time) PVESnapshot {
 	if fresh && p.nodeUptimeSeconds != nil {
 		uptime := *p.nodeUptimeSeconds
 		result.NodeUptimeSeconds = &uptime
+	}
+	if fresh && !p.uplinkConflict && p.nodeAggregate.Fresh(now) {
+		copy := *p.nodeAggregate
+		result.NodeAggregate = &copy
 	}
 	for i, key := range p.keys {
 		entry := PVESlot{Slot: i + 1, Key: key}

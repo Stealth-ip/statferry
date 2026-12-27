@@ -189,6 +189,7 @@ is based on the official PVE source:
 | `/nodes/{node}/{qemu,lxc}/{vmid}/status/current` | `VM.Audit` on `/vms/{vmid}` |
 | `/nodes/{node}/{qemu,lxc}/{vmid}/config?current=1` | `VM.Audit` on `/vms/{vmid}` |
 | `/nodes/{node}/lxc/{vmid}/interfaces` (only with explicit LXC runtime allowlist) | `VM.Audit` on `/vms/{vmid}` |
+| `/cluster/metrics/export?node-list={node}&history=0&start-time={timestamp}` (optional compact node aggregate) | `Sys.Audit` on `/`; non-propagating grant suffices. Do not grant broader privileges. |
 | `/cluster/status` (only with explicit `cluster`) | `Sys.Audit` on `/`; non-propagating grant suffices for this path |
 
 Sources: [QEMU API](https://github.com/proxmox/qemu-server/blob/master/src/PVE/API2/Qemu.pm),
@@ -239,6 +240,45 @@ or conflicting guest status
 remains uncertain; QEMU running requires matching list/current status
 and QMP running, not only a running process. Stopped guests keep their
 configuration evidence.
+
+## Optional compact node aggregate traffic
+
+For compact PVE instances with explicit bridge identity, StatFerry also attempts
+the native Proxmox GET `/cluster/metrics/export` for that already-authorized
+node (exact `node-list`, latest generation only, bounded freshness).
+The existing token needs additional `Sys.Audit` on `/` with propagation
+disabled, which is a cluster-level read-only privilege. With privilege-separated
+tokens both user and token need it. This is optional; do not grant administrator
+or write privileges. If the endpoint is unavailable or denied, inventory,
+guest-port status, and topology remain independent and the graph does not
+receive aggregate counters.
+
+PVE exports `net_in` / `net_out` as cumulative bytes summed over **all physical
+interfaces on the node**, including interfaces outside the selected bridge.
+StatFerry reports the raw totals in the synthetic device's logical uplink
+interface record so UniFi can compute its own device-level chart. It does not
+report these bytes on physical port 48 or on individual guest ports, does not
+invent carrier, negotiated speed, duplex or physical port throughput, and does
+not reconstruct totals from RRD averages. Samples must have one timestamp
+and agree with the node boot epoch; missing, stale, duplicate/conflicting,
+rollback or reset evidence is withheld until valid new observations. No
+additional monitoring service, SSH, host agent, or PVE write permission is needed.
+
+The native PVE metric cache normally updates every ten seconds. If UniFi
+inform or StatFerry polling intervals differ from that cadence, the native
+short-interval graph can alternate between repeated totals (displayed as zero)
+and increases (displayed over the controller's own interval). A zero on that
+repeated frame does not establish that the node had no traffic. No rate is
+invented to smooth this presentation. A real isolated Network 11.1.61 API
+acceptance test with ten-second polling/five-second informs showed nonzero
+device-level download/upload rates on both real PVE nodes in each of four
+alternating fresh-sample frames, and zero in the repeated-sample frames.
+The native device API continued to omit physical port 48 counters, carrier
+and speed. These checks establish native API graph inputs, not a visual
+UI screenshot or per-port throughput.
+
+Official source: [PVE metrics export API](https://github.com/proxmox/pve-manager/blob/master/PVE/API2/Cluster/MetricServer.pm)
+and [physical-interface aggregation](https://github.com/proxmox/pve-manager/blob/master/PVE/PullMetric.pm).
 
 ## Optional QEMU port traffic evidence
 
@@ -602,3 +642,42 @@ advertise the same MAC as the opaque ID on every port and distinguish their
 ports in descriptions such as `Port 3`; whether UniFi maps this to a numeric
 parent port depends on the controller. No firmware update, native switch
 configuration, or reciprocal LLDP advertisement is performed.
+
+#### Flex Mini upstream port-number limitation
+
+In a separate, isolated UniFi Network 11.1.61 synthetic-only experiment,
+we represented an upstream USMINI (Flex Mini, firmware metadata 2.1.6.762)
+and a downstream USL48 (firmware metadata 7.6.11.17272). Each test used
+fresh synthetic device identities, isolated sites for the matrices,
+and three post-adoption API snapshots. The expected child uplink was
+logical port 48 and the expected parent port was 2.
+
+| Synthetic input | Native device API result |
+| --- | --- |
+| Existing child-side logical hint (`eth1`) | Correct Mini parent, child port 48; no numeric upstream port |
+| Numeric child LLDP port ID (`2`) | Same |
+| Child LLDP port ID equal to the parent MAC, description `Port 2` | Same |
+| Explicit top-level `uplink_remote_port` and additional child LLDP port fields | Same |
+| Full child `uplink_table` row containing the remote port | Same; native uplink table empty |
+| Minimal child `uplink_table` row containing the remote port | Same; native uplink table empty |
+| Object replacing the child `uplink` interface string | Native uplink absent |
+| Matching child MAC in synthetic Mini forwarding table | Native Mini port FDB omitted; no numeric upstream port |
+| Reciprocal parent LLDP on port 2 with child chassis MAC and port ID `eth47` (no FDB) | Correct parent, child port 48 and `uplink_remote_port: 2` |
+| Reciprocal parent LLDP with matching child chassis MAC, port ID and description `nic0` (no FDB) | Same |
+| Reciprocal parent LLDP with matching child chassis MAC, opaque MAC port ID and description `nic0` (no FDB) | Same |
+
+The final two snapshots in each arm agreed. These results reproduce the
+missing upstream port number in the controller's device API even when the
+parent switch is resolved. Depending on the frontend, it may be displayed
+as `undefined` on an otherwise correctly attached switch. No child-only
+encoding tested here reliably supplied the number. The reciprocal LLDP
+control requires a parent-side observation; StatFerry cannot invent that
+observation for a real Mini. The test did **not** establish that a physical
+Mini reports a PVE host's outgoing LLDP or that the topology browser
+renders a correct numeric label. The two additional positive synthetic
+controls indicate that the reciprocal parent report need not use the
+virtual child interface name: a matching chassis and a literal physical
+port name or opaque MAC port ID also allowed the controller to resolve
+parent port 2 and child port 48. No firmware, real PVE host or production controller change
+was made, and these synthetic test inputs are not supported production
+configuration or proposed Inform fields.
