@@ -255,10 +255,13 @@ func conntrackBatchWords(bindings []telemetry.ConntrackBinding) []string {
 	if len(bindings) > 1 {
 		words = append(words, "?#"+strings.Repeat("|", len(bindings)-1))
 	}
-	words = append(words, "?protocol=tcp", "?protocol=udp", "?#|")
+	// RouterOS API documents a missing projected property as having no
+	// value. Restrict count AND data to unmarked flows, including that
+	// exact absence predicate; an explicitly marked reply is invalid.
+	words = append(words, "?protocol=tcp", "?protocol=udp", "?#|", "?-connection-mark", "?connection-mark=no-mark", "?connection-mark=", "?#||")
 	fixed := []string{"?srcnat=true", "?dstnat=false", "?confirmed=true", "?seen-reply=true", "?fasttrack=false", "?hw-offload=false", "?expected=false", "?dying=false", "?uses-helper=false"}
 	words = append(words, fixed...)
-	return append(words, "?#"+strings.Repeat("&", len(fixed)+1))
+	return append(words, "?#"+strings.Repeat("&", len(fixed)+2))
 }
 
 type conntrackCommandWriter struct {
@@ -451,7 +454,8 @@ func rowInQuery(fields map[string]string, filter conntrackFilters) bool {
 		explicitFlag(fields["srcnat"], true) && explicitFlag(fields["dstnat"], false) &&
 		explicitFlag(fields["confirmed"], true) && explicitFlag(fields["seen-reply"], true) &&
 		explicitFlag(fields["fasttrack"], false) && explicitFlag(fields["hw-offload"], false) &&
-		explicitFlag(fields["expected"], false) && explicitFlag(fields["dying"], false) && explicitFlag(fields["uses-helper"], false)
+		explicitFlag(fields["expected"], false) && explicitFlag(fields["dying"], false) && explicitFlag(fields["uses-helper"], false) &&
+		(fields["connection-mark"] == "" || fields["connection-mark"] == "no-mark")
 }
 
 func conntrackAddressPort(address, port string) (netip.AddrPort, bool) {
@@ -520,10 +524,6 @@ func (r conntrackReader) flow(fields map[string]string, filter conntrackFilters,
 	if !explicitFlag(fields["confirmed"], true) || !explicitFlag(fields["seen-reply"], true) {
 		return flow, conntrackInvalid
 	}
-	mark, knownMark := fields["connection-mark"]
-	if !knownMark {
-		return flow, conntrackInvalid
-	}
 	id, validID := canonicalConntrackID(fields[".id"])
 	if !validID {
 		return flow, conntrackInvalid
@@ -548,7 +548,7 @@ func (r conntrackReader) flow(fields map[string]string, filter conntrackFilters,
 		}
 		*counter = n
 	}
-	if mark != "" && mark != "no-mark" || replyDst.Addr() != scope.WANPrefix.Addr() || scope.WANPrefix.Contains(dst.Addr()) ||
+	if replyDst.Addr() != scope.WANPrefix.Addr() || scope.WANPrefix.Contains(dst.Addr()) ||
 		scope.LAN.IPv4.Contains(dst.Addr()) || !publicConntrackDestination(dst.Addr()) {
 		return telemetry.ConntrackFlow{}, conntrackExcluded
 	}

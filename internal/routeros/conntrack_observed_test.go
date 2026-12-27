@@ -122,7 +122,7 @@ func TestConntrackInputNeedsFreshUniqueFDBAndARP(t *testing.T) {
 }
 
 func TestConntrackSampleExactReadOnlyQueryAndCaps(t *testing.T) {
-	for _, scenario := range []string{"complete", "global-cap", "fasttrack-active", "fasttrack-count", "hw-count", "row-cap", "wrong-row", "extra-row", "offload-changed", "arp-changed", "route-changed", "denied", "duplicate-raw-id", "valid-excluded", "LAN-host-changed"} {
+	for _, scenario := range []string{"complete", "omitted-mark", "marked-reply", "global-cap", "fasttrack-active", "fasttrack-count", "hw-count", "row-cap", "wrong-row", "extra-row", "offload-changed", "arp-changed", "route-changed", "denied", "duplicate-raw-id", "valid-excluded", "LAN-host-changed"} {
 		t.Run(scenario, func(t *testing.T) {
 			input := observedInput()
 			r := conntrackReader{key: [32]byte{1}}
@@ -177,7 +177,7 @@ func TestConntrackSampleExactReadOnlyQueryAndCaps(t *testing.T) {
 				add([]string{"/ip/arp/print", "=.proplist=address,mac-address,interface,vrf,status,complete,disabled,invalid,published", "?address=192.0.2.10", "?interface=bridge", "?vrf=main", "?#&&"},
 					[]string{"!re", "=address=192.0.2.10", "=mac-address=" + mac, "=interface=bridge", "=vrf=main", "=status=reachable", "=complete=true", "=disabled=false", "=invalid=false", "=published=false"}, []string{"!done"})
 			}
-			filter := []string{"?src-address=192.0.2.10", "?protocol=tcp", "?protocol=udp", "?#|", "?srcnat=true", "?dstnat=false", "?confirmed=true", "?seen-reply=true", "?fasttrack=false", "?hw-offload=false", "?expected=false", "?dying=false", "?uses-helper=false", "?#&&&&&&&&&&"}
+			filter := []string{"?src-address=192.0.2.10", "?protocol=tcp", "?protocol=udp", "?#|", "?-connection-mark", "?connection-mark=no-mark", "?connection-mark=", "?#||", "?srcnat=true", "?dstnat=false", "?confirmed=true", "?seen-reply=true", "?fasttrack=false", "?hw-offload=false", "?expected=false", "?dying=false", "?uses-helper=false", "?#&&&&&&&&&&&"}
 			if scenario == "global-cap" {
 				count(4097)
 			} else {
@@ -209,6 +209,12 @@ func TestConntrackSampleExactReadOnlyQueryAndCaps(t *testing.T) {
 							add(args, []string{"!trap"}, []string{"!done"})
 						} else {
 							row := observedRow()
+							if scenario == "omitted-mark" {
+								delete(row, "connection-mark")
+							}
+							if scenario == "marked-reply" {
+								row["connection-mark"] = "routed-other"
+							}
 							if scenario == "wrong-row" {
 								row["src-address"] = "192.0.2.99"
 							}
@@ -235,7 +241,7 @@ func TestConntrackSampleExactReadOnlyQueryAndCaps(t *testing.T) {
 							} else {
 								add(args, words, []string{"!done"})
 							}
-							if scenario != "wrong-row" && scenario != "extra-row" && scenario != "duplicate-raw-id" {
+							if scenario != "wrong-row" && scenario != "marked-reply" && scenario != "extra-row" && scenario != "duplicate-raw-id" {
 								arp(scenario == "arp-changed")
 								if scenario != "arp-changed" {
 									after := 100
@@ -264,7 +270,7 @@ func TestConntrackSampleExactReadOnlyQueryAndCaps(t *testing.T) {
 			}
 			s := session{conn: &commands, reader: bufio.NewReader(&replies)}
 			got, err := r.sample(s, input)
-			if scenario == "complete" || scenario == "valid-excluded" {
+			if scenario == "complete" || scenario == "omitted-mark" || scenario == "valid-excluded" {
 				if err != nil || !got.Available || len(got.Flows) != 1 || got.Flows[0].Upload != 1000 || got.Flows[0].Download != 2000 {
 					t.Fatalf("bad complete sample: %+v %v", got, err)
 				}
@@ -314,11 +320,17 @@ func TestConntrackBatchQueryExactORThenAND(t *testing.T) {
 					}
 				}
 			} else {
+				if strings.HasPrefix(word, "?-") {
+					_, present := row[word[2:]]
+					stack = append(stack, !present)
+					continue
+				}
 				k, v, ok := strings.Cut(word[1:], "=")
 				if !ok {
 					t.Fatal("not exact equality")
 				}
-				stack = append(stack, row[k] == v)
+				value, present := row[k]
+				stack = append(stack, present && value == v)
 			}
 		}
 		if len(stack) != 1 {
@@ -330,6 +342,19 @@ func TestConntrackBatchQueryExactORThenAND(t *testing.T) {
 	if !matches(row) {
 		t.Fatal("first selected IP not matched")
 	}
+	delete(row, "connection-mark")
+	if !matches(row) {
+		t.Fatal("unmarked omitted property not matched")
+	}
+	row["connection-mark"] = ""
+	if !matches(row) {
+		t.Fatal("unmarked empty property not matched")
+	}
+	row["connection-mark"] = "marked"
+	if matches(row) {
+		t.Fatal("marked connection matched")
+	}
+	row["connection-mark"] = "no-mark"
 	row["src-address"] = "192.0.2.11"
 	row["protocol"] = "udp"
 	if !matches(row) {

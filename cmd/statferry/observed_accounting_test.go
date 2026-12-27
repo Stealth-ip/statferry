@@ -69,7 +69,7 @@ func testCompactObservedAccounting(t *testing.T, interval time.Duration) {
 			if len(req) == 3 && req[1] == "=count-only=" && (req[2] == "?fasttrack=true" || req[2] == "?hw-offload=true") {
 				return [][]string{{"!done", "=ret=0"}}, true
 			}
-			filters := []string{"?src-address=192.0.2.24", "?protocol=tcp", "?protocol=udp", "?#|", "?srcnat=true", "?dstnat=false", "?confirmed=true", "?seen-reply=true", "?fasttrack=false", "?hw-offload=false", "?expected=false", "?dying=false", "?uses-helper=false", "?#&&&&&&&&&&"}
+			filters := []string{"?src-address=192.0.2.24", "?protocol=tcp", "?protocol=udp", "?#|", "?-connection-mark", "?connection-mark=no-mark", "?connection-mark=", "?#||", "?srcnat=true", "?dstnat=false", "?confirmed=true", "?seen-reply=true", "?fasttrack=false", "?hw-offload=false", "?expected=false", "?dying=false", "?uses-helper=false", "?#&&&&&&&&&&&"}
 			if len(req) < 2 || !slices.Equal(req[2:], filters) {
 				t.Error("unscoped test conntrack request")
 				return [][]string{{"!trap"}, {"!done"}}, true
@@ -82,7 +82,7 @@ func testCompactObservedAccounting(t *testing.T, interval time.Duration) {
 				return [][]string{{"!trap"}, {"!done"}}, true
 			}
 			n := flowReads.Add(1)
-			return [][]string{{"!re", "=.id=*10", "=protocol=tcp", "=src-address=192.0.2.24", "=src-port=49152", "=dst-address=8.8.8.8", "=dst-port=443", "=reply-src-address=8.8.8.8", "=reply-src-port=443", "=reply-dst-address=1.1.1.15", "=reply-dst-port=49152", "=srcnat=true", "=dstnat=false", "=fasttrack=false", "=hw-offload=false", "=expected=false", "=confirmed=true", "=dying=false", "=uses-helper=false", "=seen-reply=true", "=connection-mark=no-mark", fmt.Sprintf("=orig-bytes=%d", n*100), fmt.Sprintf("=repl-bytes=%d", n*700), fmt.Sprintf("=orig-packets=%d", n), fmt.Sprintf("=repl-packets=%d", n), "=orig-fasttrack-bytes=0", "=repl-fasttrack-bytes=0", "=orig-fasttrack-packets=0", "=repl-fasttrack-packets=0"}, {"!done"}}, true
+			return [][]string{{"!re", "=.id=*10", "=protocol=tcp", "=src-address=192.0.2.24", "=src-port=49152", "=dst-address=8.8.8.8", "=dst-port=443", "=reply-src-address=8.8.8.8", "=reply-src-port=443", "=reply-dst-address=1.1.1.15", "=reply-dst-port=49152", "=srcnat=true", "=dstnat=false", "=fasttrack=false", "=hw-offload=false", "=expected=false", "=confirmed=true", "=dying=false", "=uses-helper=false", "=seen-reply=true", fmt.Sprintf("=orig-bytes=%d", n*100), fmt.Sprintf("=repl-bytes=%d", n*700), fmt.Sprintf("=orig-packets=%d", n), fmt.Sprintf("=repl-packets=%d", n), "=orig-fasttrack-bytes=0", "=repl-fasttrack-bytes=0", "=orig-fasttrack-packets=0", "=repl-fasttrack-packets=0"}, {"!done"}}, true
 		case "/ip/arp/print":
 			if len(req) > 2 {
 				if !slices.Equal(req[2:], []string{"?address=192.0.2.24", "?interface=lan-test", "?vrf=main", "?#&&"}) {
