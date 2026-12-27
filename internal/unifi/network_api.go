@@ -27,8 +27,11 @@ import (
 
 var errNetworkProof = errors.New("controller native LAN API proof unavailable")
 var legacyID = regexp.MustCompile(`^[0-9a-f]{24}$`)
+var legacyUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-func validLegacyID(s string) bool { return s != "000000000000000000000000" && legacyID.MatchString(s) }
+func validLegacyID(s string) bool {
+	return s != "000000000000000000000000" && s != "00000000-0000-0000-0000-000000000000" && (legacyID.MatchString(s) || legacyUUID.MatchString(s))
+}
 
 const networkAPIByteLimit = 1 << 20
 const networkAPIMaxResponse = 256 << 10
@@ -307,8 +310,23 @@ func matchingPair(rows []any, b nativeProofBinding) bool {
 }
 
 func legacyPrefix(row map[string]any, siteID string) (netip.Prefix, bool) {
-	if !validLegacyID(asString(row["_id"])) || row["site_id"] != siteID || row["enabled"] != true || row["vlan_enabled"] != false || row["purpose"] != "corporate" || row["networkgroup"] != "LAN" || row["gateway_type"] != "default" {
+	if !validLegacyID(asString(row["_id"])) || row["site_id"] != siteID || row["enabled"] != true || row["vlan_enabled"] != false || row["purpose"] != "corporate" || row["networkgroup"] != "LAN" {
 		return netip.Prefix{}, false
+	}
+	// Verified legacy 11.1.61 LAN records omit newer default/management
+	// discriminators. Explicit contradictory values are never ignored.
+	for key, want := range map[string]any{"gateway_type": "default", "management": "GATEWAY", "default": true, "is_default": true, "ipv4_enabled": true} {
+		if v, exists := row[key]; exists && v != want {
+			return netip.Prefix{}, false
+		}
+	}
+	if _, exists := row["network_type"]; exists {
+		return netip.Prefix{}, false
+	}
+	for _, key := range []string{"switch_id", "switch_device_id", "network_switch_id"} {
+		if value, exists := row[key]; exists && value != nil && value != "" {
+			return netip.Prefix{}, false
+		}
 	}
 	if v, exists := row["vlan"]; exists && v != nil {
 		n, ok := networkInt(v)

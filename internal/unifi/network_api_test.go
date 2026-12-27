@@ -19,15 +19,15 @@ import (
 )
 
 const apiSite = "default"
-const apiSiteID = "000000000000000000000001"
-const apiNetwork = "000000000000000000000004"
-const apiOtherSiteID = "000000000000000000000005"
+const apiSiteID = "00000000-0000-0000-0000-000000000001"
+const apiNetwork = "00000000-0000-0000-0000-000000000004"
+const apiOtherSiteID = "00000000-0000-0000-0000-000000000005"
 const apiBase = "/proxy/network/api"
 const apiPasswordFixture = "local-only-fixture-password!"
 const apiToken = "local-only-fixture-token"
 
 func apiNetworkDetail() map[string]any {
-	return map[string]any{"_id": apiNetwork, "site_id": apiSiteID, "enabled": true, "purpose": "corporate", "networkgroup": "LAN", "gateway_type": "default", "vlan_enabled": false, "ip_subnet": "192.0.2.1/24"}
+	return map[string]any{"_id": apiNetwork, "site_id": apiSiteID, "enabled": true, "purpose": "corporate", "networkgroup": "LAN", "vlan_enabled": false, "ip_subnet": "192.0.2.1/24"}
 }
 func apiDevices() []any {
 	return []any{
@@ -194,8 +194,12 @@ func apiHandler(t *testing.T, w http.ResponseWriter, r *http.Request, flaw strin
 			row["gateway_type"] = "switch"
 		case "missing-group":
 			delete(row, "networkgroup")
-		case "missing-gateway":
-			delete(row, "gateway_type")
+		case "contradictory-management":
+			row["management"] = "SWITCH"
+		case "contradictory-default":
+			row["is_default"] = false
+		case "unknown-type":
+			row["network_type"] = "unmanaged"
 		case "wrong-site":
 			row["site_id"] = apiOtherSiteID
 		case "detail-mismatch":
@@ -215,7 +219,7 @@ func apiHandler(t *testing.T, w http.ResponseWriter, r *http.Request, flaw strin
 		}
 		if flaw == "overlap" {
 			other := apiNetworkDetail()
-			other["_id"] = "000000000000000000000010"
+			other["_id"] = "00000000-0000-0000-0000-000000000010"
 			other["vlan_enabled"] = true
 			other["vlan"] = 2
 			rows = append(rows, other)
@@ -290,7 +294,7 @@ func TestNetworkAPICurrentProofAndHints(t *testing.T) {
 	}
 }
 func TestNetworkAPIFailClosed(t *testing.T) {
-	for _, flaw := range []string{"denied", "redirect", "login401", "no-cookie", "duplicate-cookie", "expired-cookie", "admin", "extra-grant", "owner", "missing-owner", "superadmin", "role", "self401", "changed-cookie", "multi-site", "duplicate-site", "offline", "model", "unrelated", "duplicate-mac", "disabled-device", "unadopted", "multiple-networks", "mismatch", "additional", "vlan", "unmanaged", "disabled", "bad-prefix", "wrong-site", "wide-prefix", "switch-gateway", "missing-group", "missing-gateway", "detail-mismatch", "duplicate-json", "oversize", "overlap", "bad-meta"} {
+	for _, flaw := range []string{"denied", "redirect", "login401", "no-cookie", "duplicate-cookie", "expired-cookie", "admin", "extra-grant", "owner", "missing-owner", "superadmin", "role", "self401", "changed-cookie", "multi-site", "duplicate-site", "offline", "model", "unrelated", "duplicate-mac", "disabled-device", "unadopted", "multiple-networks", "mismatch", "additional", "vlan", "unmanaged", "disabled", "bad-prefix", "wrong-site", "wide-prefix", "switch-gateway", "missing-group", "contradictory-management", "contradictory-default", "unknown-type", "detail-mismatch", "duplicate-json", "oversize", "overlap", "bad-meta"} {
 		t.Run(flaw, func(t *testing.T) {
 			_, a := apiSetup(t, func(w http.ResponseWriter, r *http.Request) { apiHandler(t, w, r, flaw) })
 			g, p, s := proofFixtures(time.Now())
@@ -498,5 +502,47 @@ func TestNetworkAPIRequiresAcceptedGCMAndCurrentSourceGeneration(t *testing.T) {
 	}
 	if !c.VerifyNetworkLAN(t.Context(), s) {
 		t.Fatal("fresh independent revalidation missing")
+	}
+}
+
+func TestVerifiedLegacyNativeSchemaWithoutOptionalRoleAndDHCP(t *testing.T) {
+	for _, id := range []string{"0123456789abcdef01234567", "01234567-89ab-cdef-0123-456789abcdef"} {
+		if !validLegacyID(id) {
+			t.Fatal("known canonical ID rejected")
+		}
+	}
+	for _, id := range []string{"", "../default", "0123456789ABCDEF01234567", "00000000-0000-0000-0000-000000000000", "000000000000000000000000"} {
+		if validLegacyID(id) {
+			t.Fatal("unsafe ID accepted")
+		}
+	}
+	for _, dhcp := range []any{nil, false, true} {
+		row := apiNetworkDetail()
+		row["dhcpd_enabled"] = dhcp
+		// JSON-normalized shape preserves actual numeric type semantics.
+		raw, _ := json.Marshal(row)
+		obj, ok := strictObject(string(raw))
+		if !ok {
+			t.Fatal("fixture")
+		}
+		if _, ok := legacyPrefix(obj, apiSiteID); !ok {
+			t.Fatal("DHCP owner incorrectly required")
+		}
+		row["gateway_type"] = "default"
+		row["management"] = "GATEWAY"
+		row["default"] = true
+		row["ipv4_enabled"] = true
+		raw, _ = json.Marshal(row)
+		obj, ok = strictObject(string(raw))
+		if !ok {
+			t.Fatal("fixture")
+		}
+		if _, ok = legacyPrefix(obj, apiSiteID); !ok {
+			t.Fatal("affirmative optional role rejected")
+		}
+		obj["switch_device_id"] = "unverified"
+		if _, ok = legacyPrefix(obj, apiSiteID); ok {
+			t.Fatal("explicit switch role accepted")
+		}
 	}
 }

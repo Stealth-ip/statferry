@@ -18,7 +18,9 @@ with an optional Flex companion.
 > remain frozen. Stopping StatFerry alone did not restore them. A gateway
 > path for client counters exists, but duplicating AP counters through it
 > risks double-counting traffic; no correct native-WAN-plus-Wi-Fi fix has
-> been verified.
+> been verified for ordinary home Wi-Fi client activity. A post-RC1
+> opt-in sampled RouterOS accounting path is under native acceptance; see
+> [observed client traffic](docs/COMPACT_CONFIG.md#optional-observed-client-traffic-unreleased).
 >
 > The [switch-only mode](docs/CONFIGURATION.md#switch-only-mode-rb5009)
 > is available in v0.1.0. On the same test controller,
@@ -118,6 +120,17 @@ node aggregate traffic. Physical port 48 telemetry and gateway-mode Wi-Fi
 activity remain limitations. See the
 [unreleased candidate notes](docs/RELEASE_NOTES.md#unreleased-v020-rc2-candidate).
 Stable and RC1 remain unchanged.
+
+An unreleased opt-in [observed client traffic path](docs/COMPACT_CONFIG.md#optional-observed-client-traffic-unreleased)
+uses bounded read-only RouterOS connection tracking and a dedicated
+local UniFi OS Network View Only session to verify the matching LAN.
+It reports only comparable sampled public IPv4 SNAT TCP/UDP traffic,
+not total client/physical-port accounting, and does not invent a rate
+when evidence is unavailable. Synthetic end-to-end wire validation and
+the isolated read-only session/schema probes are not proof of native
+Wi-Fi, PVE device graphs, or complete home traffic. No admin API key,
+FastTrack changes, host helper or Prometheus is required or permitted
+by this path.
 
 ## Quick start
 

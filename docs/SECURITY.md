@@ -50,6 +50,39 @@ own retention for learned records. The bridge keeps these observations in
 memory and excludes them from identity state and logs. See
 [ADR 0007](adr/0007-publish-wired-clients-from-bridge-hosts.md).
 
+For the unreleased opt-in sampled routed client accounting path,
+use a dedicated local UniFi OS **Network View Only** account with no
+other grants. Never provide an administrator, API key or Control Plane
+credential. The optional API origin is independently operator-configured
+HTTPS with exact certificate validation and optional trusted CA.
+The only auth POST is login with rememberMe false; the session TOKEN
+is in memory, never persisted or logged, and is attached only to the
+fixed local self/site/device-basic/native-network GET paths. Before
+each proof the current role must be precisely non-owner, non-super-admin,
+custom only Network readonly, and the explicit site scope and matched
+adopted gateway/companion must verify. No redirect/proxy, unauthenticated
+fallback, controller configuration write, adoption action or role
+elevation is available via this API path. Expiration, denial, malformed
+or changed cookie, role/scope/config mismatch and stale data withdraw
+accounting. Doctor remains source-only.
+
+The optional accounting sampler opens a separate bounded verified
+RouterOS API-SSL session. It requires exact current native FDB/ARP
+bindings and WAN/route scope, explicit inactive/stable FastTrack and
+zero hardware-offloaded connections. It performs only scoped
+count/print reads, bounded to 20 commands, two seconds, 512 KiB combined
+I/O, 128 client candidates, 512 scoped records and 4096 global count.
+It never enables features, resets counters, modifies rules or reads
+an unfiltered connection table of records. Remote address/port tuples
+are used transiently to validate a read and create a process-keyed opaque
+flow digest; they are not retained in logs or persistent state, or sent
+to UniFi. Only fresh exact per-client MAC/IP/VLAN and sampled cumulative
+observed bytes go to the authorized controller. In-memory identity-bound
+baselines break on gaps, resets or ambiguity. This is a lower bound on
+sampled public IPv4 SNAT traffic, not total activity, complete history,
+or a forensic/billing source. Opt-out leaves existing source access
+and controller behavior unchanged.
+
 Run the container as a non-root user with minimal permissions, a read-only
 root filesystem, and a dedicated writable state mount. Protect the adoption
 key as a credential. Restrict state to the process owner and keep backups, if
