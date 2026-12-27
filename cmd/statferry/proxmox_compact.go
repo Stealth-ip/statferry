@@ -131,11 +131,26 @@ type compactInformWorker struct {
 	done     chan error
 }
 
-func (w *compactInformWorker) start(ctx context.Context, logger *slog.Logger) {
+func (w *compactInformWorker) start(ctx context.Context, logger *slog.Logger, coord *projection.PVEMulti) {
 	child, cancel := context.WithCancel(ctx)
 	w.cancel = cancel
 	w.done = make(chan error, 1)
-	go func() { w.done <- w.client.Run(child, logger, w.settings.UniFi.InformInterval); close(w.done) }()
+	go func() {
+		observerDone := make(chan struct{})
+		if w.settings.PVELLDP != nil {
+			go func() {
+				defer close(observerDone)
+				w.runLLDP(child, logger, coord)
+			}()
+		} else {
+			close(observerDone)
+		}
+		err := w.client.Run(child, logger, w.settings.UniFi.InformInterval)
+		cancel()
+		<-observerDone
+		w.done <- err
+		close(w.done)
+	}()
 }
 
 func (w *compactInformWorker) stop(ctx context.Context, coord *projection.PVEMulti, withdraw bool) error {
@@ -143,6 +158,7 @@ func (w *compactInformWorker) stop(ctx context.Context, coord *projection.PVEMul
 	if w.cancel != nil {
 		w.cancel()
 		<-w.done
+		coord.Withdraw(w.index)
 	}
 	if withdraw && ctx.Err() == nil {
 		child, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -201,7 +217,7 @@ func (s *compactSupervisor) openWorker(ctx context.Context, c compactCandidate, 
 		return nil, err
 	}
 	if !known {
-		idx, err = s.coord.AddScope(projection.PVEMultiScope{Binding: settings.Projection.Binding, Origin: metadata.Origin, KnownMAC: metadata.KnownMAC, ParentMAC: metadata.ParentMAC, MaxAge: 2*settings.Polling.Interval + settings.Polling.Timeout})
+		idx, err = s.coord.AddScope(projection.PVEMultiScope{Binding: settings.Projection.Binding, Origin: metadata.Origin, KnownMAC: metadata.KnownMAC, ParentMAC: metadata.ParentMAC, ObserveLLDP: settings.PVELLDP != nil, MaxAge: 2*settings.Polling.Interval + settings.Polling.Timeout})
 		if err != nil {
 			state.Close()
 			return nil, err
@@ -375,7 +391,7 @@ func (s *compactSupervisor) reconcile(ctx context.Context) error {
 		start = append(start, w)
 	}
 	for _, w := range start {
-		w.start(ctx, s.logger)
+		w.start(ctx, s.logger, s.coord)
 	}
 	return nil
 }
@@ -458,6 +474,10 @@ func runCompactPVEDoctor(ctx context.Context, c *config.CompactConfig, out io.Wr
 			nics += len(g.NICs)
 		}
 		fmt.Fprintf(out, "PASS Proxmox node %d: %d visible guests, %d configured NICs on selected bridges\n", i+1, len(r.inventory.Guests), nics)
+		if r.candidate.settings.PVELLDP != nil {
+			level, reason := checkPVELLDP(ctx, r.candidate.settings)
+			fmt.Fprintf(out, "%s Proxmox node %d LLDP: %s\n", level, i+1, reason)
+		}
 	}
 	fmt.Fprintln(out, "INFO Read-only scoped discovery and inventory; no state write, controller connection, inform or adoption. Identity writability/locking and native UI acceptance are not proven.")
 	if failed {

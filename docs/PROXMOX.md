@@ -491,3 +491,90 @@ behavior in that synthetic fixture, not proof of real-node parent
 placement, actual bridge MAC or topology browser rendering. No reciprocal
 parent observation, guest client activity, IP or link-up is synthesized
 by this option.
+
+### Optional observed PVE uplink (LLDP)
+
+An optional per-node observer supplies the upstream switch chassis ID and
+opaque port ID/description, separate from Proxmox's VM/LXC inventory. It
+requires an explicit bridge identity and a single directly configured
+physical Ethernet member of the Linux bridge. There is no Proxmox LLDP
+neighbor API; a verified HTTPS node_exporter textfile endpoint provides the
+data. StatFerry does not SSH, capture packets, install packages, or change
+the node or controller to acquire this observation.
+
+```yaml
+node_overrides:
+  node-a:
+    bridge_identity: {bridge: vmbr0, mac: '00:00:5e:00:53:11'}
+    lldp:
+      exporter_url: https://pve-a-metrics.example.invalid:9100
+      interface: eno1
+      ca_file: /run/secrets/pve-a-metrics-ca.pem
+```
+
+The configured CA must validate the exporter certificate for the hostname
+in the URL. Use a trusted host-specific exporter; keep it on a management
+network and restrict who can reach it. The read is always
+`GET /metrics?collect[]=textfile`, with no redirect, proxy, or authentication
+headers and no PVE token sent to the exporter. The existing PVE token still
+needs to see the named bridge and Ethernet member in
+`GET /api2/json/nodes/{node}/network`. This list is filtered by the PVE API
+for local bridge access; verify visibility with the existing read-only
+credential rather than granting write or global rights. Unavailable or
+ambiguous membership, a bond, VLAN subinterface, OVS, or a multi-member
+bridge does not produce an observed link.
+
+#### Host-side reader
+
+These steps are opt-in and run independently on each node:
+
+1. Use an existing Linux [lldpd](https://github.com/lldpd/lldpd) in
+   **receive-only** mode (`-r`), limited to the exact physical NIC
+   (`-I eno1` in this example). Check that the current interface and
+   VLAN configuration delivers the actual neighbor's LLDP frames to lldpd.
+   Do not send LLDP from the StatFerry collector or change bridge forwarding.
+2. Use an existing [node_exporter](https://github.com/prometheus/node_exporter#textfile-collector)
+   with textfile collection and verified HTTPS. Arrange a dedicated
+   textfile directory (in the example: `/var/lib/statferry-lldp`) that the
+   reader can write and the exporter can read. Keep any other exported files
+   and the endpoint itself scoped to trusted local systems.
+3. The examples under [`tools/pve-lldp`](../tools/pve-lldp) use the host's
+   Python standard library and `lldpcli -f json0 show neighbors … details hidden`,
+   run once per timer without privileges or network access. Create a dedicated
+   unprivileged user that can read the local lldpd neighbor table using the
+   daemon's existing permissions. Do not make a restricted daemon control
+   socket world-writable, add broad sudo, or grant packet or network privileges.
+   If the packaged socket does not already allow safe unprivileged reads,
+   leave the observer disabled. The example service reads
+   `/etc/statferry-lldp.conf` with `BRIDGE=vmbr0`, `INTERFACE=eno1`,
+   `OUTPUT=/var/lib/statferry-lldp/statferry-lldp.prom`; adapt its paths to your host
+   installation. Keep the timer cadence at about five seconds and clocks
+   synchronized. Install only after confirming operational access and scope.
+4. Run `statferry -doctor` with the compact configuration. A passing LLDP
+   line confirms one fresh host observation, not native topology rendering.
+   Verify parent and port in a lab controller before treating the result as
+   a working native topology link.
+
+The reader checks live local bridge membership, MAC and carrier before
+and after reading the lldpd table; it atomically replaces the metric with
+an empty file when there is no unique valid observation. The schema is one
+`statferry_lldp_neighbor_snapshot_unixtime_seconds` gauge with labels
+`schema="1"`, `bridge`, `bridge_mac`, `ifname`, `chassis_subtype`,
+`chassis_id`, `port_subtype`, `port_id`, `port_description`, and
+`ttl_seconds`. Its value is the Unix time of inspecting the live neighbor
+table, not a packet capture timestamp; lldpd owns the advertised wire TTL
+and expiration. The reader never uses lldpcli's change age as last seen.
+A stale file, empty result, malformed response, duplicate/conflicting
+neighbor, or transport failure withdraws the observed row. Re-reading an
+unchanged gauge does not move its 20-second expiration.
+
+On a node with this observer configured, a manual `uplink` hint is only
+an additional agreement check (matching chassis MAC and exact `Port N`
+description). It is not used to substitute missing evidence. With no
+observer configured, existing manual hints are unchanged. StatFerry
+reports the local logical port (48) and the received port ID and description,
+not remote speed, duplex, or a controller-computed port index. Some switches
+advertise the same MAC as the opaque ID on every port and distinguish their
+ports in descriptions such as `Port 3`; whether UniFi maps this to a numeric
+parent port depends on the controller. No firmware update, native switch
+configuration, or reciprocal LLDP advertisement is performed.
