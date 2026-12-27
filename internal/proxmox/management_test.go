@@ -71,7 +71,7 @@ func TestConfiguredIPv4OnlyForScopedStaticLXC(t *testing.T) {
 		{LXC, "name=eth0,bridge=vmbr0,hwaddr=02:00:00:00:00:10,ip=192.0.2.22/24", "192.0.2.22"},
 		{LXC, "name=eth0,bridge=vmbr0,hwaddr=02:00:00:00:00:10,ip=dhcp", ""},
 		{LXC, "name=eth0,bridge=vmbr0,hwaddr=02:00:00:00:00:10,ip=manual", ""},
-		{LXC, "name=eth0,bridge=vmbr0,hwaddr=02:00:00:00:00:10,ip=192.0.2.22/24,trunks=20", ""},
+		{LXC, "name=eth0,bridge=vmbr0,hwaddr=02:00:00:00:00:10,ip=192.0.2.22/24,trunks=20", "192.0.2.22"},
 		{LXC, "name=eth0,bridge=vmbr0,ip=192.0.2.22/24", ""},
 		{QEMU, "virtio=02:00:00:00:00:10,bridge=vmbr0,ip=192.0.2.22/24", ""},
 	} {

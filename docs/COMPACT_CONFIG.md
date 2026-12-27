@@ -409,7 +409,7 @@ does not publish client rows or query client inventory. With opt-in,
 the same state-root and ownership coordinator reserves device identities
 across source kinds. Eligible PVE-owned logical clients can reuse the
 existing fresh, uniquely matched RouterOS IPv4 evidence for the same MAC
-and VLAN, without another API request; see [address and link
+and explicit access VLAN, without another API request; see [address and link
 semantics](PROXMOX.md). A declared physical PVE bridge learned on RouterOS
 is omitted as a client; the PVE device waits for any outstanding
 RouterOS client claim to be acknowledged withdrawn, without pretending

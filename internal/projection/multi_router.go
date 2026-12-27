@@ -1,7 +1,6 @@
 package projection
 
 import (
-	"net/netip"
 	"statferry/internal/identity"
 	"statferry/internal/profile"
 	"time"
@@ -184,36 +183,6 @@ func (c *PVEMulti) routerCounts(now time.Time) map[string]int {
 		}
 	}
 	return out
-}
-
-type routerIPv4Fact struct {
-	addr netip.Addr
-	vlan int
-}
-
-// routerIPv4Facts uses existing fresh forwarding-backed candidates, not
-// separate address lookups. No extra request, ACL or ownership claim.
-func (c *PVEMulti) routerIPv4Facts(now time.Time) map[string]routerIPv4Fact {
-	now = c.evaluationTime(now)
-	facts := map[string]routerIPv4Fact{}
-	addrCounts := map[netip.Addr]int{}
-	for _, n := range c.routers {
-		if !n.fresh(now) {
-			continue
-		}
-		for r, count := range n.rows {
-			if r.Client.IPv4.Is4() && r.Client.IPv4.IsGlobalUnicast() {
-				facts[r.Client.MAC] = routerIPv4Fact{addr: r.Client.IPv4, vlan: r.Client.VLAN}
-				addrCounts[r.Client.IPv4] += count
-			}
-		}
-	}
-	for mac, fact := range facts {
-		if addrCounts[fact.addr] != 1 {
-			delete(facts, mac)
-		}
-	}
-	return facts
 }
 
 func (c *PVEMulti) outstandingRouterMAC(except string, mac string) bool {

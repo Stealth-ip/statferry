@@ -2,7 +2,6 @@ package projection
 
 import (
 	"errors"
-	"net/netip"
 	"sync"
 	"time"
 
@@ -28,6 +27,7 @@ type pveMultiNode struct {
 	observedAt time.Time
 	nics       map[PVENICKey]string // all visible selected configured NICs, even overflow
 	guests     map[int]bool
+	ipv4       []configuredIPv4Claim
 	// Claims are potential wire ownership, not FDB. Reserve before a request:
 	// a transport error does not prove the controller did not process a frame.
 	claims        map[claimKey]bool
@@ -178,10 +178,17 @@ func (c *PVEMulti) Observe(index int, inv proxmox.Inventory, now time.Time) (PVE
 	n.observedAt = inv.ObservedAt
 	n.nics = map[PVENICKey]string{}
 	n.guests = map[int]bool{}
+	n.ipv4 = nil
+	if ip := boundManagementIPv4(inv, n.scope.Binding.Bridge); ip.IsValid() {
+		n.ipv4 = append(n.ipv4, configuredIPv4Claim{mac: n.scope.KnownMAC, addr: ip})
+	}
 	for _, g := range inv.Guests {
 		n.guests[g.VMID] = true
 		for _, nic := range g.NICs {
 			n.nics[PVENICKey{Kind: string(g.Kind), VMID: g.VMID, Index: nic.Key.Index}] = nic.MAC
+			if ip := staticGuestIPv4(nic); ip.IsValid() {
+				n.ipv4 = append(n.ipv4, configuredIPv4Claim{mac: nic.MAC, addr: ip})
+			}
 		}
 	}
 	// Remove counter baselines whenever an ambiguity is observed, even
@@ -193,6 +200,7 @@ func (n *pveMultiNode) clearFacts() {
 	n.observedAt = time.Time{}
 	n.nics = nil
 	n.guests = nil
+	n.ipv4 = nil
 }
 func (c *PVEMulti) Withdraw(index int) {
 	c.mu.Lock()
@@ -303,8 +311,12 @@ func (c *PVEMulti) Discovery(index int, now time.Time) PVESnapshot {
 	if index < 0 || index >= len(c.nodes) || c.nodes[index].layout == nil {
 		return PVESnapshot{}
 	}
-	snap := c.freshSnapshots(now)[index]
-	return PVESnapshot{Fresh: snap.Fresh, NodeUptimeSeconds: snap.NodeUptimeSeconds, ManagementIPv4: snap.ManagementIPv4}
+	all := c.freshSnapshots(now)
+	snap := all[index]
+	mac := c.nodes[index].scope.KnownMAC
+	addresses := c.ipv4Ledger(now, all)
+	return PVESnapshot{Fresh: snap.Fresh, NodeUptimeSeconds: snap.NodeUptimeSeconds,
+		ManagementIPv4: addresses.confirmed(snap.ManagementIPv4, mac)}
 }
 
 // Prepare takes the exact outgoing adopted snapshot under a single lock.
@@ -328,7 +340,8 @@ func (c *PVEMulti) Prepare(index int, now time.Time) (PVESnapshot, func(bool), P
 	var report PVEMultiReport
 	macCount, guestCount := c.factCounts(all)
 	routerCounts := c.routerCounts(now)
-	routerIPv4 := c.routerIPv4Facts(now)
+	addresses := c.ipv4Ledger(now, all)
+	out.ManagementIPv4 = addresses.confirmed(out.ManagementIPv4, n.scope.KnownMAC)
 	reserved := c.reservedMACs()
 	var blockedBaselines []PVENICKey
 	if out.Fresh && (macCount[n.scope.KnownMAC] > 0 || macCount[n.scope.ParentMAC] > 0) {
@@ -380,15 +393,7 @@ func (c *PVEMulti) Prepare(index int, now time.Time) (PVESnapshot, func(bool), P
 		}
 		if client := s.LogicalClient; client != nil {
 			sentLogical[mac] = true
-			// Only enrich the already-owned logical client. Trunk VLAN 1 is
-			// geometry filler, not evidence for a RouterOS address join.
-			if fact, ok := routerIPv4[mac]; ok && routerCounts[mac] == 1 && client.nonTrunk && !client.ipv4Conflict && client.VLAN == fact.vlan {
-				if !client.IPv4.IsValid() {
-					client.IPv4 = fact.addr
-				} else if client.IPv4 != fact.addr {
-					client.IPv4 = netip.Addr{}
-				}
-			}
+			addresses.enrich(client, routerCounts[mac])
 		}
 	}
 	// Bound unresolved claims without forgetting any potentially accepted

@@ -381,9 +381,11 @@ not establish that the physical node or any guest is online.
   Denied, malformed, dynamic, ambiguous or stale values are omitted.
 * A matching current LXC `netN` static IPv4 can accompany an eligible logical
   client. In compact mixed mode, an eligible guest can also inherit a
-  unique fresh same-MAC, same-VLAN RouterOS client IPv4 when RouterOS wired
-  client collection is enabled and PVE owns the logical row. Trunks,
-  conflicting addresses, and unobserved guest addresses are not guessed.
+  unique fresh same-MAC RouterOS client IPv4 with the same explicit access VLAN when RouterOS wired
+  client collection is enabled and PVE owns the logical row. Untagged and trunk-ambiguous slots have no verified RouterOS VLAN for
+  this transfer. Conflicting addresses are omitted without clearing port
+  ownership, including conflicts with management addresses and known
+  stopped and overflow guest configurations.
   This does not add probes, guest agent requests or RouterOS API permissions.
   LXC namespace IP observations are still never forwarded, logged or
   persisted. Optional real QEMU TAP byte counts and rates remain separate

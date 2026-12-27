@@ -49,8 +49,8 @@ type PVELogicalClient struct {
 	MAC  string
 	VLAN int
 	IPv4 netip.Addr // configured LXC address, or a fresh exact RouterOS join
-	// Router IPv4 joins are forbidden for trunks; the wire VLAN is a filler there.
-	nonTrunk     bool
+	// Untagged and trunk-ambiguous logical rows have no proven RouterOS VLAN.
+	routerVLAN   int
 	ipv4Conflict bool
 }
 
@@ -115,7 +115,7 @@ type evidence struct {
 	configFingerprint    [32]byte
 	bridge, mac          string
 	ipv4                 netip.Addr
-	nonTrunk             bool
+	routerVLAN           int
 	ipv4Conflict         bool
 	traffic              *PVEPortTraffic
 }
@@ -175,6 +175,11 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 	macs := map[string][]PVENICKey{}
 	guests := map[int]bool{}
 	var keys []PVENICKey
+	management := boundManagementIPv4(inv, p.binding.Bridge)
+	ipv4Owners := map[netip.Addr]int{}
+	if management.IsValid() {
+		ipv4Owners[management]++
+	}
 	for _, guest := range inv.Guests {
 		if guest.VMID < 100 || guest.VMID > 999999999 || guests[guest.VMID] ||
 			(guest.Kind != proxmox.QEMU && guest.Kind != proxmox.LXC) || guest.State > proxmox.Stopped {
@@ -204,9 +209,14 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 			if nic.VLAN > 0 && len(nic.Trunks) == 0 {
 				vlan = nic.VLAN
 			}
-			v := evidence{state: guest.State, configFingerprint: nic.ConfigFingerprint, bridge: nic.Bridge, mac: nic.MAC, administrativelyDown: nic.AdministrativelyDown, vlan: vlan, nonTrunk: len(nic.Trunks) == 0}
-			if guest.Kind == proxmox.LXC && v.nonTrunk && nic.ConfiguredIPv4.Is4() && nic.ConfiguredIPv4.IsGlobalUnicast() {
-				v.ipv4 = nic.ConfiguredIPv4
+			v := evidence{state: guest.State, configFingerprint: nic.ConfigFingerprint, bridge: nic.Bridge, mac: nic.MAC, administrativelyDown: nic.AdministrativelyDown, vlan: vlan}
+			configuredIP := staticGuestIPv4(nic)
+			if configuredIP.IsValid() {
+				ipv4Owners[configuredIP]++
+			}
+			if len(nic.Trunks) == 0 {
+				v.routerVLAN = nic.VLAN
+				v.ipv4 = configuredIP
 			}
 			if guest.Kind == proxmox.QEMU && guest.State == proxmox.Running && !nic.AdministrativelyDown && validTAP(nic.TAP, inv.ObservedAt, now, p.maxAge) {
 				copy := *nic.TAP
@@ -235,12 +245,6 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 	}
 	// Ambiguous configured addresses do not remove a legitimate logical MAC
 	// attachment. Check the full selected inventory, including overflow.
-	ipv4Owners := map[netip.Addr]int{}
-	for _, v := range current {
-		if v.ipv4.IsValid() {
-			ipv4Owners[v.ipv4]++
-		}
-	}
 	for key, v := range current {
 		if ipv4Owners[v.ipv4] > 1 {
 			v.ipv4 = netip.Addr{}
@@ -270,9 +274,8 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 	}
 	p.current = assigned
 	p.observedAt = inv.ObservedAt
-	if management := inv.ManagementIPv4; management.Bridge != "" &&
-		(p.binding.Bridge == "" || p.binding.Bridge == management.Bridge) && management.Addr.Is4() && management.Addr.IsGlobalUnicast() {
-		p.managementIPv4 = management.Addr
+	if ipv4Owners[management] == 1 {
+		p.managementIPv4 = management
 	}
 	if inv.NodeUptimeSeconds != nil {
 		uptime := *inv.NodeUptimeSeconds
@@ -328,7 +331,7 @@ func (p *PVE) Snapshot(now time.Time) PVESnapshot {
 			entry.Conflict = observation.conflict
 			entry.AdministrativelyDown = observation.administrativelyDown
 			if observation.state == proxmox.Running && !observation.administrativelyDown && !observation.conflict && observation.mac != "" {
-				entry.LogicalClient = &PVELogicalClient{MAC: observation.mac, VLAN: observation.vlan, IPv4: observation.ipv4, nonTrunk: observation.nonTrunk, ipv4Conflict: observation.ipv4Conflict}
+				entry.LogicalClient = &PVELogicalClient{MAC: observation.mac, VLAN: observation.vlan, IPv4: observation.ipv4, routerVLAN: observation.routerVLAN, ipv4Conflict: observation.ipv4Conflict}
 			}
 			if observation.traffic != nil && validTAP(observation.tap, p.observedAt, now, p.maxAge) {
 				traffic := *observation.traffic

@@ -165,7 +165,7 @@ func parseNIC(raw string, key NICKey, bridges []string) (NIC, bool, error) {
 		}
 		nic.AdministrativelyDown = value == "1"
 	}
-	if key.Kind == LXC && nic.MAC != "" && len(nic.Trunks) == 0 {
+	if key.Kind == LXC && nic.MAC != "" {
 		nic.ConfiguredIPv4 = staticIPv4(props["ip"])
 	}
 	return nic, true, nil

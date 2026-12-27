@@ -55,7 +55,7 @@ func TestPVEStaticAddressesAreScopedAndWithdrawn(t *testing.T) {
 }
 
 func TestCompactGuestIPv4UsesFreshJoinedRouterEvidence(t *testing.T) {
-	for _, name := range []string{"valid", "stale", "duplicate IP", "other VLAN", "trunk", "static mismatch", "duplicate static", "router owns wire row"} {
+	for _, name := range []string{"valid", "stale", "duplicate IP", "untagged", "other VLAN", "trunk", "static mismatch", "duplicate static", "router owns wire row"} {
 		t.Run(name, func(t *testing.T) {
 			preferPVE := name != "router owns wire row"
 			c, scopes := dynamicClientFixture(t, preferPVE, "router-a")
@@ -66,8 +66,15 @@ func TestCompactGuestIPv4UsesFreshJoinedRouterEvidence(t *testing.T) {
 			ip := netip.MustParseAddr("192.0.2.10")
 			row := routerRow(multiMAC, 2)
 			row.Client.IPv4 = ip
+			row.Client.VLAN = 40
 			rows := []SwitchClientRow{row}
 			g := guest(proxmox.QEMU, 100, 0, multiMAC, proxmox.Running)
+			g.NICs[0].VLAN = 40
+			if name == "untagged" {
+				g.NICs[0].VLAN = 0
+				row.Client.VLAN = 1
+				rows[0] = row
+			}
 			if name == "other VLAN" {
 				g.NICs[0].VLAN = 20
 			}
@@ -77,12 +84,14 @@ func TestCompactGuestIPv4UsesFreshJoinedRouterEvidence(t *testing.T) {
 			if name == "duplicate IP" {
 				dup := routerRow("02:00:00:00:00:10", 3)
 				dup.Client.IPv4 = ip
+				dup.Client.VLAN = row.Client.VLAN
 				rows = append(rows, dup)
 			}
 			var other []proxmox.Guest
 			if name == "static mismatch" || name == "duplicate static" {
 				g = guest(proxmox.LXC, 100, 0, multiMAC, proxmox.Running)
 				g.NICs[0].ConfiguredIPv4 = netip.MustParseAddr("192.0.2.11")
+				g.NICs[0].VLAN = 40
 				if name == "duplicate static" {
 					g.NICs[0].ConfiguredIPv4 = ip
 					dup := guest(proxmox.LXC, 101, 0, "02:00:00:00:00:12", proxmox.Stopped)
@@ -107,6 +116,83 @@ func TestCompactGuestIPv4UsesFreshJoinedRouterEvidence(t *testing.T) {
 			}
 			if client == nil || (client.IPv4.IsValid() != (name == "valid")) || (name == "valid" && client.IPv4 != ip) {
 				t.Fatal("RouterOS address not isolated to fresh, unique same-VLAN owned guest")
+			}
+		})
+	}
+}
+
+func TestPVEAddressConflictsIncludeEveryFreshClaim(t *testing.T) {
+	for _, name := range []string{"consistent", "same-node management collision", "other-node management collision", "other-node overflow stopped collision", "router duplicate across slots", "router guest contradiction", "router management contradiction", "stale duplicate"} {
+		t.Run(name, func(t *testing.T) {
+			c, scopes := dynamicClientFixture(t, true, "router-a")
+			epoch := registerRouter(t, c, "router-a", "02:00:00:00:09:01")
+			c.MarkRouterAttempt("router-a")
+			c.MarkPVEAttempt()
+
+			now := time.Now()
+			mgmt := netip.MustParseAddr("192.0.2.10")
+			ip := netip.MustParseAddr("192.0.2.20")
+			otherIP := netip.MustParseAddr("192.0.2.30")
+			first := guest(proxmox.LXC, 100, 0, multiMAC, proxmox.Running)
+			first.NICs[0].ConfiguredIPv4 = ip
+			a := multiInv(scopes, 0, now, first)
+			a.ManagementIPv4 = proxmox.ManagementIPv4{Bridge: "vmbr0", Addr: mgmt}
+			b := multiInv(scopes, 1, now)
+			var routerRows []SwitchClientRow
+			wantMgmt, wantGuest := true, true
+			switch name {
+			case "same-node management collision":
+				a.Guests[0].NICs[0].ConfiguredIPv4 = mgmt
+				wantMgmt, wantGuest = false, false
+			case "other-node management collision":
+				b.ManagementIPv4 = proxmox.ManagementIPv4{Bridge: "vmbr0", Addr: ip}
+				wantGuest = false
+			case "other-node overflow stopped collision", "stale duplicate":
+				for j := range 49 {
+					g := guest(proxmox.LXC, 200+j, 0, "", proxmox.Stopped)
+					if j == 48 {
+						g.NICs[0].MAC = "02:00:00:00:00:41"
+						g.NICs[0].ConfiguredIPv4 = ip
+					}
+					b.Guests = append(b.Guests, g)
+				}
+				if name == "stale duplicate" {
+					b.ObservedAt = now.Add(-11 * time.Second)
+				} else {
+					wantGuest = false
+				}
+				b = multiInv(scopes, 1, b.ObservedAt, b.Guests...)
+			case "router duplicate across slots":
+				for i, mac := range []string{"02:00:00:00:00:42", "02:00:00:00:00:43"} {
+					row := routerRow(mac, i+2)
+					row.Client.IPv4 = ip
+					routerRows = append(routerRows, row)
+				}
+				wantGuest = false
+			case "router guest contradiction":
+				row := routerRow(multiMAC, 2)
+				row.Client.IPv4 = otherIP
+				routerRows = append(routerRows, row)
+				wantGuest = false
+			case "router management contradiction":
+				row := routerRow(scopes[0].KnownMAC, 2)
+				row.Client.IPv4 = otherIP
+				routerRows = append(routerRows, row)
+				wantMgmt = false
+			}
+			c.ObserveRouter("router-a", epoch, 1, now, routerRows)
+			multiObserve(t, c, 1, b)
+			multiObserve(t, c, 0, a)
+
+			d := c.Discovery(0, now)
+			s, finish, _ := c.Prepare(0, now)
+			defer finish(true)
+			if (d.ManagementIPv4 == mgmt) != wantMgmt || (s.ManagementIPv4 == mgmt) != wantMgmt {
+				t.Fatal("incorrect discovery/adopted management address conflict suppression")
+			}
+			if len(s.Slots) != 1 || s.Slots[0].LogicalClient == nil ||
+				(s.Slots[0].LogicalClient.IPv4.IsValid()) != wantGuest {
+				t.Fatal("IP ambiguity was not isolated from logical port ownership")
 			}
 		})
 	}
