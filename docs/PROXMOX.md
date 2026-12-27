@@ -264,6 +264,19 @@ and agree with the node boot epoch; missing, stale, duplicate/conflicting,
 rollback or reset evidence is withheld until valid new observations. No
 additional monitoring service, SSH, host agent, or PVE write permission is needed.
 
+The native PVE metric cache normally updates every ten seconds. If UniFi
+inform or StatFerry polling intervals differ from that cadence, the native
+short-interval graph can alternate between repeated totals (displayed as zero)
+and increases (displayed over the controller's own interval). A zero on that
+repeated frame does not establish that the node had no traffic. No rate is
+invented to smooth this presentation. A real isolated Network 11.1.61 API
+acceptance test with ten-second polling/five-second informs showed nonzero
+device-level download/upload rates on both real PVE nodes in each of four
+alternating fresh-sample frames, and zero in the repeated-sample frames.
+The native device API continued to omit physical port 48 counters, carrier
+and speed. These checks establish native API graph inputs, not a visual
+UI screenshot or per-port throughput.
+
 Official source: [PVE metrics export API](https://github.com/proxmox/pve-manager/blob/master/PVE/API2/Cluster/MetricServer.pm)
 and [physical-interface aggregation](https://github.com/proxmox/pve-manager/blob/master/PVE/PullMetric.pm).
 
