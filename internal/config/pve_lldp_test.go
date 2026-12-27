@@ -7,10 +7,7 @@ import (
 
 func TestCompactPVELLDPOptInValidationAndTranslation(t *testing.T) {
 	f := newMultiFixture(t)
-	body := strings.Replace(compactFixture(f), "    kind: proxmox
-", "    kind: proxmox
-    native_vlan: 20
-", 1)
+	body := strings.Replace(compactFixture(f), "    kind: proxmox\n", "    kind: proxmox\n    native_vlan: 20\n", 1)
 	good := "        lldp: {exporter_url: 'https://metrics.example.invalid:9100', interface: eno1, ca_file: " + f.ca + "}\n"
 	c, err := Load(f.write(t, body+good))
 	if err != nil {
