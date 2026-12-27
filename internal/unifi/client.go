@@ -45,6 +45,7 @@ type Client struct {
 	nativeLAN              *nativeLANProof
 	networkAPI             *NetworkAPI
 	apiSession             *apiSessionLiveness
+	observedAccounting     func(time.Time, telemetry.Snapshot) []telemetry.ConntrackTotal
 	started                time.Time
 	snapshot               func(time.Time) telemetry.Snapshot
 	portSpeedTrace         *portSpeedTrace
@@ -239,7 +240,7 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 	snapshot := c.snapshot
 	var measured telemetry.Snapshot
 	trace := record.Session.Adopted && snapshot != nil && c.portSpeedTrace.active(now)
-	if trace || (c.virtualWANPort.Slot != 0 || c.nativeLAN != nil) && record.Session.Adopted {
+	if trace || (c.virtualWANPort.Slot != 0 || c.nativeLAN != nil || c.observedAccounting != nil) && record.Session.Adopted {
 		measured = snapshot(now)
 		snapshot = func(time.Time) telemetry.Snapshot { return measured }
 	}
@@ -273,7 +274,14 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 			}
 			ports = c.virtualWANLayout(wanSlot)
 		}
-		payload, err = buildGatewayPayload(record, key, ports, c.started, now, snapshot, peerMAC, virtualWAN, canReassign)
+		var rows []telemetry.ConntrackTotal
+		if record.Session.Adopted && c.observedAccounting != nil && peerMAC != "" {
+			rows = c.observedAccounting(time.Now(), measured)
+			if len(rows) > 0 && !c.NetworkLANVerified(time.Now(), measured) {
+				rows = nil
+			}
+		}
+		payload, err = buildGatewayPayloadWithAccounting(record, key, ports, c.started, now, snapshot, peerMAC, virtualWAN, canReassign, rows)
 	} else if record.Model == profile.Switch48G2 && c.pveSnapshot != nil {
 		var snap projection.PVESnapshot
 		if c.pvePrepare != nil && record.Session.Adopted {

@@ -79,3 +79,27 @@ func (c *Client) NetworkLANVerified(now time.Time, sample telemetry.Snapshot) bo
 	}
 	return c.networkAPI.Verified(now, gateway, peer, sample)
 }
+
+// NetworkLANSessionGeneration identifies an authenticated session epoch for
+// the ephemeral delta baseline; it contains no credential or identity data.
+func (c *Client) NetworkLANSessionGeneration(now time.Time) uint64 {
+	if c.networkAPI == nil {
+		return 0
+	}
+	g := c.state.Current()
+	p, ok := c.nativePeer(g)
+	if !ok {
+		return 0
+	}
+	return c.apiSession.generation(now, g, p)
+}
+
+// ConfigureObservedAccounting installs a fresh-only callback on the bound
+// gateway. It never runs on the companion or before adopted authentication.
+func (c *Client) ConfigureObservedAccounting(rows func(time.Time, telemetry.Snapshot) []telemetry.ConntrackTotal) error {
+	if c.networkAPI == nil || rows == nil || c.observedAccounting != nil {
+		return errNetworkProof
+	}
+	c.observedAccounting = rows
+	return nil
+}

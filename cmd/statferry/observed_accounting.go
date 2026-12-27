@@ -1,0 +1,129 @@
+package main
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"statferry/internal/telemetry"
+)
+
+// One optional serial worker runs outside the normal telemetry and inform
+// loops. Slow/failed sources omit accounting; they cannot block normal polls.
+type accountingSource interface {
+	SampleObservedConntrack(context.Context, telemetry.Snapshot, func() bool) (telemetry.ConntrackSample, error)
+}
+type accountingProof interface {
+	VerifyNetworkLAN(context.Context, telemetry.Snapshot) bool
+	NetworkLANVerified(time.Time, telemetry.Snapshot) bool
+	NetworkLANSessionGeneration(time.Time) uint64
+}
+type accountingWork struct {
+	serial   uint64
+	snapshot telemetry.Snapshot
+	valid    bool
+}
+type observedAccounting struct {
+	mu          sync.Mutex
+	wake        chan struct{}
+	latest      accountingWork
+	output      accountingWork
+	rows        []telemetry.ConntrackTotal
+	outputEpoch uint64
+	source      accountingSource
+	proof       accountingProof
+	totals      *telemetry.ConntrackTotals
+}
+
+func newObservedAccounting(source accountingSource, proof accountingProof, maxGap time.Duration) *observedAccounting {
+	return &observedAccounting{source: source, proof: proof, totals: telemetry.NewConntrackTotals(maxGap), wake: make(chan struct{}, 1)}
+}
+func (a *observedAccounting) offer(snapshot telemetry.Snapshot, valid bool) {
+	a.mu.Lock()
+	a.latest = accountingWork{serial: a.latest.serial + 1, snapshot: snapshot, valid: valid}
+	a.output = accountingWork{}
+	a.rows = nil
+	a.outputEpoch = 0
+	a.mu.Unlock()
+	select {
+	case a.wake <- struct{}{}:
+	default:
+	}
+}
+func (a *observedAccounting) current(serial uint64) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.latest.serial == serial
+}
+func (a *observedAccounting) run(ctx context.Context) {
+	var previous uint64
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-a.wake:
+		}
+		a.mu.Lock()
+		work := a.latest
+		a.mu.Unlock()
+		if work.serial == previous {
+			continue
+		}
+		if work.serial != previous+1 {
+			a.totals.Gap()
+		}
+		previous = work.serial
+		if !work.valid || !a.current(work.serial) {
+			a.totals.Gap()
+			continue
+		}
+		epoch := a.proof.NetworkLANSessionGeneration(time.Now())
+		if epoch == 0 || !a.proof.VerifyNetworkLAN(ctx, work.snapshot) {
+			a.totals.Gap()
+			continue
+		}
+		verified := func() bool {
+			now := time.Now()
+			return ctx.Err() == nil && a.current(work.serial) && a.proof.NetworkLANSessionGeneration(now) == epoch && a.proof.NetworkLANVerified(now, work.snapshot)
+		}
+		if !verified() {
+			a.totals.Gap()
+			continue
+		}
+		sample, err := a.source.SampleObservedConntrack(ctx, work.snapshot, verified)
+		if err != nil || !verified() || sample.Scope.LAN != work.snapshot.LANAssociation {
+			a.totals.Gap()
+			continue
+		}
+		rows := a.totals.Observe(sample, epoch)
+		a.mu.Lock()
+		if a.latest.serial == work.serial {
+			a.output = work
+			a.rows = rows
+			a.outputEpoch = epoch
+		} else {
+			a.totals.Gap()
+		}
+		a.mu.Unlock()
+	}
+}
+
+// take never blocks on source/network I/O. Emit at most one fresh observation
+// per actual source generation, even when the inform cadence is faster.
+func (a *observedAccounting) take(now time.Time, snapshot telemetry.Snapshot) []telemetry.ConntrackTotal {
+	a.mu.Lock()
+	work, rows, epoch := a.output, a.rows, a.outputEpoch
+	if work.serial == 0 || len(rows) == 0 || work.serial != a.latest.serial || snapshot.ObservedAt != work.snapshot.ObservedAt || snapshot.LANAssociation != work.snapshot.LANAssociation ||
+		snapshot.Freshness != telemetry.Fresh || now.Before(snapshot.ObservedAt) || now.Sub(snapshot.ObservedAt) > 5*time.Second {
+		a.mu.Unlock()
+		return nil
+	}
+	a.output = accountingWork{}
+	a.rows = nil
+	a.outputEpoch = 0
+	a.mu.Unlock()
+	if !a.current(work.serial) || epoch == 0 || a.proof.NetworkLANSessionGeneration(now) != epoch || !a.proof.NetworkLANVerified(now, snapshot) {
+		return nil
+	}
+	return rows
+}

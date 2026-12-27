@@ -19,6 +19,9 @@ func buildPayload(record identity.Record, key string, ports []config.Port, start
 }
 
 func buildGatewayPayload(record identity.Record, key string, ports []config.Port, started, now time.Time, snapshot func(time.Time) telemetry.Snapshot, peerMAC string, virtualWAN, canReassign bool) ([]byte, error) {
+	return buildGatewayPayloadWithAccounting(record, key, ports, started, now, snapshot, peerMAC, virtualWAN, canReassign, nil)
+}
+func buildGatewayPayloadWithAccounting(record identity.Record, key string, ports []config.Port, started, now time.Time, snapshot func(time.Time) telemetry.Snapshot, peerMAC string, virtualWAN, canReassign bool, accounting []telemetry.ConntrackTotal) ([]byte, error) {
 	fields := informIdentity(record, key, now)
 	if canReassign {
 		fields["usg_caps"] = wanReassignmentCapability
@@ -112,6 +115,7 @@ func buildGatewayPayload(record identity.Record, key string, ports []config.Port
 	if record.Session.Adopted && !synthetic {
 		if peerMAC != "" {
 			populateLANAssociation(fields, record.MAC, measured.LANAssociation)
+			populateLANAccounting(fields, record.MAC, peerMAC, measured, accounting)
 		}
 		for _, port := range ports {
 			if port.Role == "lan" && (port.Slot != gatewayProfile.LogicalUplink || (!virtualWAN && peerMAC == "")) {

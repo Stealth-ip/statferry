@@ -1,0 +1,328 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	wire "github.com/jamesbraid/unifi-emu/inform"
+	"statferry/internal/profile"
+)
+
+func TestCompactObservedAccountingNativeGateEndToEnd(t *testing.T) {
+	for _, interval := range []time.Duration{5 * time.Second, 10 * time.Second} {
+		t.Run(interval.String(), func(t *testing.T) { testCompactObservedAccounting(t, interval) })
+	}
+}
+func testCompactObservedAccounting(t *testing.T, interval time.Duration) {
+	const key = "0123456789abcdef0123456789abcdef"
+	const apiKey = "read-only-fixture"
+	const site = "00000000-0000-0000-0000-000000000001"
+	const gatewayID = "00000000-0000-0000-0000-000000000002"
+	const peerID = "00000000-0000-0000-0000-000000000003"
+	const networkID = "00000000-0000-0000-0000-000000000004"
+	const guest = "02:00:00:00:00:24"
+	const peer = "02:00:00:00:00:2a"
+	const apiBase = "/proxy/network/integration/v1"
+	var missing, deny atomic.Bool
+	var flowReads, proofReads atomic.Int64
+	var proofReady atomic.Bool
+	start := time.Now()
+	// Exactly one current reachable FDB+ARP binding exists. Separate sampler
+	// uses only scoped queries and independent source reconnects.
+	override := func(req []string) ([][]string, bool) {
+		switch req[0] {
+		case "/system/resource/print":
+			if len(req) == 2 && strings.Contains(req[1], "uptime") {
+				row := []string{"!re", "=cpu-load=1", "=total-memory=4096", "=free-memory=2048", fmt.Sprintf("=uptime=%ds", 3600+int(time.Since(start)/time.Second))}
+				if strings.Contains(req[1], "board-name") {
+					row = append(row, "=board-name=RB5009UPr+S+IN")
+				}
+				return [][]string{row, {"!done"}}, true
+			}
+		case "/ip/settings/print":
+			if !proofReady.Load() || !slices.Equal(req, []string{"/ip/settings/print", "=.proplist=ipv4-fasttrack-active,ipv4-fasttrack-packets,ipv4-fasttrack-bytes"}) {
+				t.Error("unverified or unexpected offload query")
+			}
+			return [][]string{{"!re", "=ipv4-fasttrack-active=false", "=ipv4-fasttrack-packets=0", "=ipv4-fasttrack-bytes=0"}, {"!done"}}, true
+		case "/ip/firewall/connection/print":
+			if !proofReady.Load() {
+				t.Error("conntrack read before native HTTPS proof")
+			}
+			if len(req) == 2 && req[1] == "=count-only=" {
+				return [][]string{{"!done", "=ret=1"}}, true
+			}
+			if len(req) == 3 && req[1] == "=count-only=" && (req[2] == "?fasttrack=true" || req[2] == "?hw-offload=true") {
+				return [][]string{{"!done", "=ret=0"}}, true
+			}
+			filters := []string{"?src-address=192.0.2.24", "?protocol=tcp", "?protocol=udp", "?#|", "?srcnat=true", "?dstnat=false", "?confirmed=true", "?seen-reply=true", "?fasttrack=false", "?hw-offload=false", "?expected=false", "?dying=false", "?uses-helper=false", "?#&&&&&&&&&&"}
+			if len(req) < 2 || !slices.Equal(req[2:], filters) {
+				t.Error("unscoped test conntrack request")
+				return [][]string{{"!trap"}, {"!done"}}, true
+			}
+			if req[1] == "=count-only=" {
+				return [][]string{{"!done", "=ret=1"}}, true
+			}
+			if !strings.HasPrefix(req[1], "=.proplist=.id,protocol,src-address,src-port,") {
+				t.Error("unbounded records")
+				return [][]string{{"!trap"}, {"!done"}}, true
+			}
+			n := flowReads.Add(1)
+			return [][]string{{"!re", "=.id=*10", "=protocol=tcp", "=src-address=192.0.2.24", "=src-port=49152", "=dst-address=8.8.8.8", "=dst-port=443", "=reply-src-address=8.8.8.8", "=reply-src-port=443", "=reply-dst-address=1.1.1.15", "=reply-dst-port=49152", "=srcnat=true", "=dstnat=false", "=fasttrack=false", "=hw-offload=false", "=expected=false", "=confirmed=true", "=dying=false", "=uses-helper=false", "=seen-reply=true", "=connection-mark=no-mark", fmt.Sprintf("=orig-bytes=%d", n*100), fmt.Sprintf("=repl-bytes=%d", n*700), fmt.Sprintf("=orig-packets=%d", n), fmt.Sprintf("=repl-packets=%d", n), "=orig-fasttrack-bytes=0", "=repl-fasttrack-bytes=0", "=orig-fasttrack-packets=0", "=repl-fasttrack-packets=0"}, {"!done"}}, true
+		case "/ip/arp/print":
+			if len(req) > 2 {
+				if !slices.Equal(req[2:], []string{"?address=192.0.2.24", "?interface=lan-test", "?vrf=main", "?#&&"}) {
+					t.Error("unscoped ARP recheck")
+				}
+				return [][]string{{"!re", "=interface=lan-test", "=vrf=main", "=status=reachable", "=complete=true", "=disabled=false", "=invalid=false", "=published=false", "=address=192.0.2.24", "=mac-address=" + guest}, {"!done"}}, true
+			}
+		}
+		return nil, false
+	}
+	router, rca := mappingRouterFixtureWithReplies(t, &missing, true, "", false, "ownership-companion-fixture", override, func([]string) {})
+	var mu sync.Mutex
+	devices := map[string]string{}
+	online := map[string]bool{}
+	var accountingRows []struct {
+		rx, tx float64
+		at     time.Time
+	}
+	var ordinary, omission, companionRows int
+	var invalidPublished bool
+	var controllerURL atomic.Value
+	controller := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, e := io.ReadAll(r.Body)
+		if e != nil {
+			t.Error(e)
+			return
+		}
+		packet, e := wire.Decode(raw, key)
+		if e != nil {
+			packet, e = wire.Decode(raw, wire.DefaultKey)
+		}
+		if e != nil {
+			t.Error("invalid frame")
+			return
+		}
+		var msg map[string]any
+		if json.Unmarshal(packet.Payload, &msg) != nil {
+			t.Error("invalid payload")
+			return
+		}
+		model, _ := msg["model"].(string)
+		mac, _ := msg["mac"].(string)
+		mu.Lock()
+		defer mu.Unlock()
+		devices[model] = mac
+		if msg["default"] == true {
+			packet.Payload = []byte(fmt.Sprintf(`{"_type":"cmd","cmd":"set-adopt","key":%q,"uri":%q}`, key, controllerURL.Load().(string)))
+			encoded, _ := packet.Encode(wire.DefaultKey)
+			w.Write(encoded)
+			return
+		}
+		if msg["cfgversion"] == "0" {
+			packet.Payload = []byte(`{"_type":"setparam","mgmt_cfg":"cfgversion=known\nuse_aes_gcm=true"}`)
+			encoded, _ := packet.Encode(key)
+			w.Write(encoded)
+			return
+		}
+		online[model] = true
+		present := false
+		rows, _ := msg["port_table"].([]any)
+		if model == profile.GatewayFiber {
+			ordinary++
+			for _, r := range rows {
+				row := r.(map[string]any)
+				if table, ok := row["mac_table"].([]any); ok && len(table) > 0 {
+					if row["ifname"] != "eth5" || len(table) != 1 || row["speed"] != nil || row["rx_bytes"] != nil {
+						t.Error("incorrect gateway accounting port")
+					}
+					x := table[0].(map[string]any)
+					if x["mac"] != guest || x["ip"] != "192.0.2.24" || x["vlan"] != float64(1) {
+						t.Error("incorrect eligible binding")
+					}
+					rx, rok := x["rx_bytes"].(float64)
+					tx, tok := x["tx_bytes"].(float64)
+					if !rok || !tok {
+						t.Error("missing observed totals")
+					}
+					accountingRows = append(accountingRows, struct {
+						rx, tx float64
+						at     time.Time
+					}{rx, tx, time.Now()})
+					present = true
+					if !proofReady.Load() {
+						invalidPublished = true
+					}
+				}
+			}
+			if !present {
+				omission++
+			}
+		} else if model == profile.Flex25G8PoE {
+			for _, r := range rows {
+				row := r.(map[string]any)
+				if table, ok := row["mac_table"].([]any); ok {
+					for _, v := range table {
+						x := v.(map[string]any)
+						if x["mac"] == guest {
+							companionRows++
+							if x["rx_bytes"] != nil || x["tx_bytes"] != nil {
+								t.Error("traffic added to companion")
+							}
+						}
+					}
+				}
+			}
+		}
+		packet.Payload = []byte(`{"_type":"noop"}`)
+		encoded, _ := packet.EncodeGCM(key)
+		w.Write(encoded)
+	}))
+	defer controller.Close()
+	controllerURL.Store(controller.URL + "/inform")
+	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.Header.Get("X-API-KEY") != apiKey {
+			t.Error("incorrect Integration auth")
+			w.WriteHeader(403)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if !online[profile.GatewayFiber] || !online[profile.Flex25G8PoE] {
+			t.Error("API before pair live")
+			w.WriteHeader(403)
+			return
+		}
+		if deny.Load() {
+			proofReady.Store(false)
+			w.WriteHeader(403)
+			return
+		}
+		g := devices[profile.GatewayFiber]
+		page := func(rows []any) map[string]any {
+			return map[string]any{"offset": 0, "limit": 25, "count": len(rows), "totalCount": len(rows), "data": rows}
+		}
+		def := map[string]any{"id": networkID, "default": true, "enabled": true, "management": "GATEWAY", "vlanId": 1}
+		var body any
+		switch r.URL.Path {
+		case apiBase + "/sites":
+			body = page([]any{map[string]any{"id": site}})
+		case apiBase + "/sites/" + site + "/devices":
+			if r.URL.Query().Get("filter") != "macAddress.in('"+g+"','"+peer+"')" {
+				t.Error("wrong device filter")
+			}
+			body = page([]any{map[string]any{"id": gatewayID, "macAddress": g, "model": profile.GatewayFiber, "state": "ONLINE", "supported": true}, map[string]any{"id": peerID, "macAddress": peer, "model": profile.Flex25G8PoE, "state": "ONLINE", "supported": true}})
+		case apiBase + "/sites/" + site + "/networks":
+			if r.URL.Query().Get("filter") != "vlanId.eq(1)" {
+				t.Error("wrong LAN filter")
+			}
+			body = page([]any{def})
+		case apiBase + "/sites/" + site + "/networks/" + networkID:
+			def["ipv4Configuration"] = map[string]any{"hostIpAddress": "192.0.2.1", "prefixLength": 24, "autoScaleEnabled": false}
+			body = def
+			proofReady.Store(true)
+			proofReads.Add(1)
+		default:
+			t.Error("unexpected read endpoint")
+			w.WriteHeader(500)
+			return
+		}
+		json.NewEncoder(w).Encode(body)
+	}))
+	defer api.Close()
+	dir := t.TempDir()
+	os.Chmod(dir, 0700)
+	ca := writeFixture(t, dir, "ca", rca)
+	apica := writeFixture(t, dir, "api-ca", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw}))
+	pass := writeFixture(t, dir, "pass", []byte(privateMarker))
+	apikey := writeFixture(t, dir, "key", []byte(apiKey))
+	body := fmt.Sprintf(`version: 3
+state_root: %s
+polling: {interval: %s, timeout: 4s}
+controller:
+  inform_url: %s
+  api: {endpoint: %s/proxy/network/integration, key_file: %s, ca_file: %s}
+sources:
+  router:
+    kind: routeros
+    endpoint: %s
+    ca_file: %s
+    auth: {id: %q, secret_file: %s}
+    mode: gateway
+    companion: {identity_mac: '%s', wired_clients: {untagged_vlan: 1}}
+    client_accounting: conntrack-observed
+`, filepath.Join(dir, "state"), interval, controllerURL.Load(), api.URL, apikey, apica, router, ca, privateMarker, pass, peer)
+	path := writeFixture(t, dir, "config", []byte(body))
+	var out, logs bytes.Buffer
+	if code := run(t.Context(), []string{"-config", path, "-doctor"}, &out, &logs); code != 0 || flowReads.Load() != 0 || proofReads.Load() != 0 {
+		t.Fatalf("doctor not source-only: %d %s", code, out.String())
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 110*time.Second)
+	defer cancel()
+	done := make(chan int, 1)
+	go func() { done <- run(ctx, []string{"-config", path}, &out, &logs) }()
+	wait := func(check func() bool) bool {
+		deadline := time.Now().Add(75 * time.Second)
+		for ctx.Err() == nil && time.Now().Before(deadline) {
+			mu.Lock()
+			ok := check()
+			mu.Unlock()
+			if ok {
+				return true
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+		return false
+	}
+	if !wait(func() bool { return len(accountingRows) >= 2 && companionRows > 0 }) {
+		cancel()
+		<-done
+		t.Fatalf("no accounting rows under %s; proof=%d reads=%d logs=%s", interval, proofReads.Load(), flowReads.Load(), logs.String())
+	}
+	mu.Lock()
+	first, second := accountingRows[0], accountingRows[1]
+	if first.rx <= 0 || first.tx <= 0 || second.rx <= first.rx || second.tx <= first.tx || first.rx != 7*first.tx || second.rx != 7*second.tx {
+		t.Error("wrong observed orientation or monotonic cumulative values")
+	}
+	if ordinary <= len(accountingRows) || omission == 0 {
+		t.Error("unknown frames were not omitted")
+	}
+	before := ordinary
+	mu.Unlock()
+	// Prevent an in-flight already authorized response from being judged as
+	// denial: wait for fresh proof/counter sampling before switching to deny,
+	// then verify omission after denial has actually been observed.
+	deny.Store(true)
+	if !wait(func() bool { return ordinary >= before+3 && !proofReady.Load() }) {
+		cancel()
+		<-done
+		t.Fatal("normal telemetry did not continue after denied proof")
+	}
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("runtime failure: %d %s", code, logs.String())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	// The proof withdrawal must not publish once the denied GET has responded.
+	if invalidPublished {
+		t.Error("accounting published without current native proof")
+	}
+	if strings.Contains(logs.String(), apiKey) || strings.Contains(logs.String(), privateMarker) {
+		t.Fatal("credential leaked")
+	}
+}

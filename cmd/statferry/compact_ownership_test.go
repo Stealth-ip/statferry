@@ -366,8 +366,8 @@ sources:
 	if adopts[profile.Flex25G8PoE] != 1 || adopts[profile.Switch48G2] != 1 {
 		t.Error("identity re-adopted during client handoff")
 	}
-	if accounting && !strings.Contains(logs.String(), "conntrack observed accounting inactive") {
-		t.Fatal("runtime did not disclose inactive accounting")
+	if accounting && !strings.Contains(logs.String(), "optional observed accounting configured") {
+		t.Fatal("runtime did not disclose optional accounting scope")
 	}
 	if strings.Contains(logs.String(), privateMarker) {
 		t.Fatal("credential leaked")

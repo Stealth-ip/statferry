@@ -296,12 +296,6 @@ func runMeasured(ctx context.Context, settings config.Config, state *identity.St
 // runMeasuredPrepared shares one RouterOS poll for the bound gateway and
 // separate companion. Compact state is already opened through the global gate.
 func runMeasuredPrepared(ctx context.Context, settings config.Config, state, companionState *identity.Store, ownership *projection.PVEMulti, logger *slog.Logger, tracePortSpeed bool, autoMapping *routeros.AutoMapping, version string) error {
-	// The local conntrack implementation is deliberately not activated until
-	// authenticated controller-native LAN matching is proven. The configured
-	// opt-in is not permission to publish or fetch unverified client flows.
-	if settings.ClientAccounting == config.ClientAccountingConntrackObserved {
-		logger.Warn("conntrack observed accounting inactive", "reason", "native proof and accounting publication validation pending")
-	}
 	var wiredClients *config.WiredClients
 	if settings.Companion != nil {
 		wiredClients = settings.Companion.WiredClients
@@ -414,14 +408,92 @@ func runMeasuredPrepared(ctx context.Context, settings config.Config, state, com
 		}
 		defer ownership.WithdrawRouter(ownerID, epoch)
 	}
+	if settings.ClientAccounting == config.ClientAccountingConntrackObserved && (ownerID == "" || companionState == nil || settings.Companion == nil || settings.Companion.LogicalUplink == nil || wanPorts != 1) {
+		return errors.New("observed accounting requires one compact paired gateway with verified logical LAN")
+	}
 	pollCtx, stopPolling := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	companionResult := make(chan error, 1)
+	var accounting *observedAccounting
 	logger.Info("service started", "telemetry", "measured", "version", version)
 	if receiver != nil {
 		workers.Go(func() {
 			if err := receiver.Run(pollCtx, logger); err != nil {
 				logger.Warn("IPFIX receiver stopped", "reason", err.Error())
+			}
+		})
+	}
+	if companionState != nil {
+		companionLogger := logger.With("device", "companion")
+		companion := unifi.NewCompanion(companionState, *settings.Companion, snapshot)
+		if ownerID != "" {
+			if err = companion.ConfigureCompactRouterOwnership(func(now time.Time) (telemetry.Snapshot, func(bool)) {
+				mu.Lock()
+				measured := tracker.Snapshot(now)
+				revision := generation
+				mu.Unlock()
+				if measured.CompanionLAN == nil {
+					measured.CompanionLAN = &[8]string{}
+				}
+				rows := projection.EligibleCompanionClientRows(measured)
+				allowed, finish := ownership.PrepareRouter(ownerID, epoch, revision, now, rows)
+				measured.WiredClients = nil
+				for _, row := range allowed {
+					measured.WiredClients = append(measured.WiredClients, row.Client)
+				}
+				return measured, finish
+			}); err != nil {
+				stopPolling()
+				workers.Wait()
+				return err
+			}
+		}
+		if link := settings.Companion.LogicalUplink; link != nil {
+			unifi.ConfigureLogicalUplink(client, companion, *link)
+			if settings.ClientAccounting == config.ClientAccountingConntrackObserved {
+				if settings.ControllerAPI == nil {
+					stopPolling()
+					workers.Wait()
+					return errors.New("missing configured controller API")
+				}
+				api, openErr := unifi.OpenNetworkAPI(*settings.ControllerAPI)
+				if openErr != nil {
+					stopPolling()
+					workers.Wait()
+					return openErr
+				}
+				defer api.Close()
+				if err = client.ConfigureNetworkLANProof(api, settings.UniFi.InformInterval); err != nil {
+					stopPolling()
+					workers.Wait()
+					return err
+				}
+				if err = collector.EnableObservedConntrackCapture(); err != nil {
+					stopPolling()
+					workers.Wait()
+					return err
+				}
+				accounting = newObservedAccounting(collector, client, 2*settings.Polling.Interval+settings.Polling.Timeout)
+				if err = client.ConfigureObservedAccounting(accounting.take); err != nil {
+					stopPolling()
+					workers.Wait()
+					return err
+				}
+				logger.Info("optional observed accounting configured", "mode", "sampled-lower-bound")
+				workers.Go(func() { accounting.run(pollCtx) })
+			}
+		}
+		if tracePortSpeed {
+			companion.EnablePortSpeedTrace(companionLogger)
+		}
+		workers.Go(func() {
+			e := companion.Run(pollCtx, companionLogger, settings.UniFi.InformInterval)
+			if e != nil {
+				companionLogger.Warn("companion inform stopped", "reason", e.Error())
+			}
+			if ownership != nil {
+				companionResult <- e
+				stopPolling()
 			}
 		})
 	}
@@ -453,6 +525,9 @@ func runMeasuredPrepared(ctx context.Context, settings config.Config, state, com
 				ownership.MarkRouterAttempt(ownerID)
 			}
 			unavailable := err != nil || sample.ObservedAt.IsZero()
+			if accounting != nil {
+				accounting.offer(measured, !unavailable)
+			}
 			switch {
 			case unavailable && !failed:
 				if errors.Is(err, routeros.ErrAutoMappingChanged) {
@@ -466,51 +541,6 @@ func runMeasuredPrepared(ctx context.Context, settings config.Config, state, com
 			failed = unavailable
 		})
 	})
-	if companionState != nil {
-		companionLogger := logger.With("device", "companion")
-		companion := unifi.NewCompanion(companionState, *settings.Companion, snapshot)
-		if ownerID != "" {
-			if err = companion.ConfigureCompactRouterOwnership(func(now time.Time) (telemetry.Snapshot, func(bool)) {
-				mu.Lock()
-				measured := tracker.Snapshot(now)
-				revision := generation
-				mu.Unlock()
-				if measured.CompanionLAN == nil {
-					measured.CompanionLAN = &[8]string{}
-				}
-				rows := projection.EligibleCompanionClientRows(measured)
-				allowed, finish := ownership.PrepareRouter(ownerID, epoch, revision, now, rows)
-				measured.WiredClients = nil
-				for _, row := range allowed {
-					measured.WiredClients = append(measured.WiredClients, row.Client)
-				}
-				return measured, finish
-			}); err != nil {
-				stopPolling()
-				workers.Wait()
-				return err
-			}
-		}
-		if link := settings.Companion.LogicalUplink; link != nil {
-			unifi.ConfigureLogicalUplink(client, companion, *link)
-			if settings.ClientAccounting == config.ClientAccountingConntrackObserved {
-				client.ConfigureNativeLANProof(settings.UniFi.InformInterval)
-			}
-		}
-		if tracePortSpeed {
-			companion.EnablePortSpeedTrace(companionLogger)
-		}
-		workers.Go(func() {
-			e := companion.Run(pollCtx, companionLogger, settings.UniFi.InformInterval)
-			if e != nil {
-				companionLogger.Warn("companion inform stopped", "reason", e.Error())
-			}
-			if ownership != nil {
-				companionResult <- e
-				stopPolling()
-			}
-		})
-	}
 	if tracePortSpeed {
 		client.EnablePortSpeedTrace(logger)
 	}

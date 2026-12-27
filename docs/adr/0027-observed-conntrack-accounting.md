@@ -1,8 +1,9 @@
 # ADR 0027 — Read-only sampled connection accounting
 
-**Status:** experimental local source, delta and native LAN proof core.
-Runtime accounting sampling and wire publication intentionally blocked
-pending acceptance.
+**Status:** experimental local end-to-end runtime implementation,
+validated only against isolated synthetic fixtures. Native read-only key
+role, actual Network API schema, real-source sampling and native UI graph
+acceptance are mandatory before release or deployment.
 
 Network 11.1.61 mixed adopted gateway sites calculate client/device
 graph updates from gateway LAN client cumulative byte counters in
@@ -36,12 +37,12 @@ sources:
 
 The option is omitted by default and is invalid for standalone gateway,
 switch-only, legacy and other source types; exactly one RouterOS gateway
-source is allowed when accounting is requested. This staged code accepts
-the option but intentionally performs no connection-table requests or
-counter publication in the service or doctor. Both report inactive
-until independent authenticated native LAN matching, retention and
-publication are accepted. Do not deploy this experimental feature as
-a working client-traffic bridge.
+source is allowed when accounting is requested. The option is explicit and default-off. Runtime requests are gated on
+verified current native LAN, authenticated adopted pair and fresh source
+identity. Doctor validates only local config/key/CA access and existing
+source telemetry, with no controller connection or connection-table
+records. Do not deploy this experimental feature as a working traffic
+bridge until native acceptance is complete.
 
 ## Scoped source
 
@@ -106,7 +107,7 @@ Protocol references: [RouterOS connection tracking](https://manual.mikrotik.com/
 [connection CLI properties](https://manual.mikrotik.com/docs/cli-reference/ip/firewall/connection/).
 
 
-## Native controller proof (still no accounting activation)
+## Native controller proof: rejected configuration-liveness shortcut
 
 An isolated synthetic Network 11.1.61 site emitted an accepted,
 authenticated adopted GCM setparam with one enabled bridge, identification
@@ -129,10 +130,10 @@ not create one; omitted-version noops do not renew it. A synthetic isolated nati
 is twice the configured inform interval plus five seconds. No forced
 reprovisioning or new controller settings; restart has no proof until
 a new accepted setparam. Bounded replay memory is not a general protocol
-replay defense. Exact publication and controlled source fields still
-require acceptance before enabling accounting.
+replay defense. The older setparam-only proof is retained as test evidence, not the
+runtime accounting authorization path.
 
-## Independent local Network Integration proof (offline core)
+## Independent local Network Integration proof
 
 The operator must provide a dedicated read-only API key generated in the
 local Network Integrations UI; never a cloud/admin/write credential.
@@ -149,5 +150,39 @@ and expires after at most five seconds. Accepted authenticated GCM
 noops can establish *session liveness only*, not current network prefix.
 An in-flight read cannot restore a withdrawn proof. Tests currently use
 local TLS fixtures; exact application schema and read-only key roles
-require native lab confirmation before activation. No runtime accounting
-queries or publication are enabled in this staged core.
+require native lab confirmation before activation. Runtime is wired only behind the explicit accounting option and the
+verified independent proof; no native lab or real-source acceptance has
+yet been performed.
+
+
+## Scheduling and wire behavior
+
+A single independent serial worker receives the latest complete normal
+RouterOS poll candidate. It does not block the existing telemetry or
+inform loops. It reads the scoped HTTPS pair and native network, then
+samples connection counters in a separate bounded API-SSL session. It
+checks current accepted GCM session epoch, entire bridge/prefix, source
+generation and proof again before and after source sampling and at
+render. A dropped/failed/stale poll breaks adjacency; no flow is charged
+across a gap. Exact stable bindings retain already observed cumulative
+totals in memory only; native scope, binding or boot/session changes
+reset the relevant counters. Unknown activity is omitted; actual
+comparable zero remains a zero observed delta.
+
+The gateway's existing logical LAN port alone carries current eligible
+MAC-table entries (client-relative RX=download, TX=upload); no switch
+attachment or PVE node/physical-port accounting is changed. No separate
+client uptime/hostname, physical speed or guessed bytes are added.
+Existing source/ownership rules remain the topology authority.
+
+Normal polling and inform intervals are unchanged. An accounting frame
+is sent at most once for a fresh source generation, never by repeating
+an older observation. At 10s normal polling and 5s inform cadence, there
+will be ordinary informs without accounting; at either cadence the
+five-second proof/source limits can omit an entire observation if
+sampling misses its window. Shortening normal polls increases RouterOS
+load and is not a default or requirement of this option. Fake HTTPS,
+encrypted inform and RouterOS TLS fixtures validate this wire behavior,
+not a guarantee of the native UI graph's handling of sparse frames,
+counter reset, Wi-Fi client classification or real RouterOS field
+availability. Validate these before a candidate release.
