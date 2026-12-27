@@ -629,3 +629,37 @@ advertise the same MAC as the opaque ID on every port and distinguish their
 ports in descriptions such as `Port 3`; whether UniFi maps this to a numeric
 parent port depends on the controller. No firmware update, native switch
 configuration, or reciprocal LLDP advertisement is performed.
+
+#### Flex Mini upstream port-number limitation
+
+In a separate, isolated UniFi Network 11.1.61 synthetic-only experiment,
+we represented an upstream USMINI (Flex Mini, firmware metadata 2.1.6.762)
+and a downstream USL48 (firmware metadata 7.6.11.17272). Each test used
+fresh synthetic device identities, a new isolated site for the matrix,
+and three post-adoption API snapshots. The expected child uplink was
+logical port 48 and the expected parent port was 2.
+
+| Synthetic input | Native device API result |
+| --- | --- |
+| Existing child-side logical hint (`eth1`) | Correct Mini parent, child port 48; no numeric upstream port |
+| Numeric child LLDP port ID (`2`) | Same |
+| Child LLDP port ID equal to the parent MAC, description `Port 2` | Same |
+| Explicit top-level `uplink_remote_port` and additional child LLDP port fields | Same |
+| Full child `uplink_table` row containing the remote port | Same; native uplink table empty |
+| Minimal child `uplink_table` row containing the remote port | Same; native uplink table empty |
+| Object replacing the child `uplink` interface string | Native uplink absent |
+| Matching child MAC in synthetic Mini forwarding table | Native Mini port FDB omitted; no numeric upstream port |
+| Reciprocal parent LLDP on port 2 with child chassis MAC and port ID `eth47` (no FDB) | Correct parent, child port 48 and `uplink_remote_port: 2` |
+
+The final two snapshots in each arm agreed. These results reproduce the
+missing upstream port number in the controller's device API even when the
+parent switch is resolved. Depending on the frontend, it may be displayed
+as `undefined` on an otherwise correctly attached switch. No child-only
+encoding tested here reliably supplied the number. The reciprocal LLDP
+control requires a parent-side observation; StatFerry cannot invent that
+observation for a real Mini. The test did **not** establish that a physical
+Mini reports a PVE host's outgoing LLDP, that a physical NIC's opaque port
+ID maps to virtual port 48, or that the topology browser renders a correct
+numeric label. No firmware, real PVE host or production controller change
+was made, and these synthetic test inputs are not supported production
+configuration or proposed Inform fields.
