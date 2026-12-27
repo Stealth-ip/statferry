@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -35,10 +36,13 @@ type observedAccounting struct {
 	source      accountingSource
 	proof       accountingProof
 	totals      *telemetry.ConntrackTotals
+	logger      *slog.Logger
+	status      string
+	lastStatus  map[string]time.Time
 }
 
-func newObservedAccounting(source accountingSource, proof accountingProof, maxGap time.Duration) *observedAccounting {
-	return &observedAccounting{source: source, proof: proof, totals: telemetry.NewConntrackTotals(maxGap), wake: make(chan struct{}, 1)}
+func newObservedAccounting(source accountingSource, proof accountingProof, maxGap time.Duration, logger *slog.Logger) *observedAccounting {
+	return &observedAccounting{source: source, proof: proof, totals: telemetry.NewConntrackTotals(maxGap), wake: make(chan struct{}, 1), logger: logger, lastStatus: map[string]time.Time{}}
 }
 func (a *observedAccounting) offer(snapshot telemetry.Snapshot, valid bool) {
 	a.mu.Lock()
@@ -57,6 +61,25 @@ func (a *observedAccounting) current(serial uint64) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.latest.serial == serial
+}
+
+// report runs only on the serial accounting worker. Log bounded category
+// transitions and never source identifiers, addresses, tuples, or errors.
+func (a *observedAccounting) report(ctx context.Context, state string, count int) {
+	if ctx.Err() != nil || a.logger == nil || a.status == state {
+		return
+	}
+	a.status = state
+	now := time.Now()
+	if last := a.lastStatus[state]; !last.IsZero() && now.Sub(last) < time.Minute {
+		return
+	}
+	a.lastStatus[state] = now
+	if state == "comparable totals ready" {
+		a.logger.Info("observed accounting status", "state", state, "comparable_clients", count)
+	} else {
+		a.logger.Info("observed accounting status", "state", state)
+	}
 }
 func (a *observedAccounting) run(ctx context.Context) {
 	var previous, previousAuth uint64
@@ -77,6 +100,7 @@ func (a *observedAccounting) run(ctx context.Context) {
 		}
 		previous = work.serial
 		if !work.valid || !a.current(work.serial) {
+			a.report(ctx, "source observation unavailable", 0)
 			a.totals.Gap()
 			continue
 		}
@@ -85,7 +109,13 @@ func (a *observedAccounting) run(ctx context.Context) {
 			a.totals.Gap()
 		}
 		previousAuth = epoch
-		if epoch == 0 || !a.proof.VerifyNetworkLAN(ctx, work.snapshot) {
+		if epoch == 0 {
+			a.report(ctx, "waiting for accepted paired session", 0)
+			a.totals.Gap()
+			continue
+		}
+		if !a.proof.VerifyNetworkLAN(ctx, work.snapshot) {
+			a.report(ctx, "native LAN proof unavailable", 0)
 			a.totals.Gap()
 			continue
 		}
@@ -95,15 +125,22 @@ func (a *observedAccounting) run(ctx context.Context) {
 			return ctx.Err() == nil && a.current(work.serial) && a.proof.NetworkLANSessionGeneration(now) == epoch && counterScope != 0 && a.proof.NetworkLANCounterScope() == counterScope && a.proof.NetworkLANVerified(now, work.snapshot)
 		}
 		if !verified() {
+			a.report(ctx, "native LAN proof withdrawn", 0)
 			a.totals.Gap()
 			continue
 		}
 		sample, err := a.source.SampleObservedConntrack(ctx, work.snapshot, verified)
 		if err != nil || !verified() || sample.Scope.LAN != work.snapshot.LANAssociation {
+			a.report(ctx, "bounded source evidence unavailable", 0)
 			a.totals.Gap()
 			continue
 		}
 		rows := a.totals.Observe(sample, counterScope)
+		if len(rows) == 0 {
+			a.report(ctx, "no comparable adjacent observations", 0)
+		} else {
+			a.report(ctx, "comparable totals ready", len(rows))
+		}
 		a.mu.Lock()
 		if a.latest.serial == work.serial {
 			a.output = work

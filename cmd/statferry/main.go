@@ -473,7 +473,7 @@ func runMeasuredPrepared(ctx context.Context, settings config.Config, state, com
 					workers.Wait()
 					return err
 				}
-				accounting = newObservedAccounting(collector, client, 2*settings.Polling.Interval+settings.Polling.Timeout)
+				accounting = newObservedAccounting(collector, client, 2*settings.Polling.Interval+settings.Polling.Timeout, logger)
 				if err = client.ConfigureObservedAccounting(accounting.take); err != nil {
 					stopPolling()
 					workers.Wait()

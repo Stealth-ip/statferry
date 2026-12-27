@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -330,5 +331,19 @@ sources:
 	}
 	if strings.Contains(logs.String(), apiPassword) || strings.Contains(logs.String(), token) || strings.Contains(logs.String(), privateMarker) {
 		t.Fatal("credential leaked")
+	}
+}
+
+func TestObservedAccountingStatusDeduplicatedAndBounded(t *testing.T) {
+	var log bytes.Buffer
+	worker := newObservedAccounting(nil, nil, time.Minute, slog.New(slog.NewJSONHandler(&log, nil)))
+	worker.report(t.Context(), "waiting for accepted paired session", 0)
+	worker.report(t.Context(), "waiting for accepted paired session", 0)
+	worker.report(t.Context(), "comparable totals ready", 3)
+	worker.report(t.Context(), "comparable totals ready", 4)
+	worker.report(t.Context(), "waiting for accepted paired session", 0)
+	worker.report(t.Context(), "comparable totals ready", 99)
+	if strings.Count(log.String(), "observed accounting status") != 2 || !strings.Contains(log.String(), `"comparable_clients":3`) || strings.Contains(log.String(), `"comparable_clients":99`) {
+		t.Fatal("transition logs repeated or emitted wrong count")
 	}
 }

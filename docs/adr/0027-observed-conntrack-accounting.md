@@ -205,6 +205,8 @@ attachment or PVE node/physical-port accounting is changed. No separate
 client uptime/hostname, physical speed or guessed bytes are added.
 Existing source/ownership rules remain the topology authority.
 
+Optional status diagnostics report only throttled category transitions
+and aggregate comparable client count, never addresses/flow tuples.
 Normal polling and inform intervals are unchanged. An accounting frame
 is sent at most once for a fresh source generation, never by repeating
 an older observation. At 10s normal polling and 5s inform cadence, there
