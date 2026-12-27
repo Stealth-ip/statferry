@@ -222,7 +222,7 @@ func (p *nativeLANProof) clear()   { p.mu.Lock(); defer p.mu.Unlock(); p.clearLo
 func (p *nativeLANProof) suspend() { p.mu.Lock(); defer p.mu.Unlock(); p.active = false }
 
 func freshLAN(snapshot telemetry.Snapshot, now time.Time) bool {
-	return snapshot.Freshness == telemetry.Fresh && !snapshot.ObservedAt.IsZero() && !now.Before(snapshot.ObservedAt) && snapshot.LANAssociation.Valid()
+	return snapshot.Freshness == telemetry.Fresh && !snapshot.ObservedAt.IsZero() && !now.Before(snapshot.ObservedAt) && now.Sub(snapshot.ObservedAt) <= 5*time.Second && snapshot.LANAssociation.Valid()
 }
 
 func (p *nativeLANProof) valid(now time.Time, gateway, peer identity.Record, snapshot telemetry.Snapshot) bool {

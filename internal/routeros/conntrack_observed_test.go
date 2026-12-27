@@ -122,7 +122,7 @@ func TestConntrackInputNeedsFreshUniqueFDBAndARP(t *testing.T) {
 }
 
 func TestConntrackSampleExactReadOnlyQueryAndCaps(t *testing.T) {
-	for _, scenario := range []string{"complete", "global-cap", "fasttrack-active", "fasttrack-count", "hw-count", "row-cap", "wrong-row", "extra-row", "offload-changed", "arp-changed", "route-changed", "denied", "duplicate-raw-id", "valid-excluded"} {
+	for _, scenario := range []string{"complete", "global-cap", "fasttrack-active", "fasttrack-count", "hw-count", "row-cap", "wrong-row", "extra-row", "offload-changed", "arp-changed", "route-changed", "denied", "duplicate-raw-id", "valid-excluded", "LAN-host-changed"} {
 		t.Run(scenario, func(t *testing.T) {
 			input := observedInput()
 			r := conntrackReader{key: [32]byte{1}}
@@ -221,6 +221,7 @@ func TestConntrackSampleExactReadOnlyQueryAndCaps(t *testing.T) {
 							} else if n == 2 {
 								second := observedRow()
 								second["reply-dst-port"] = "49153"
+								second[".id"] = "*0010"
 								if scenario == "valid-excluded" {
 									second[".id"] = "*11"
 									second["dst-address"] = "10.1.1.1"
@@ -248,6 +249,11 @@ func TestConntrackSampleExactReadOnlyQueryAndCaps(t *testing.T) {
 										routes(scenario == "route-changed")
 										if scenario != "route-changed" {
 											lease()
+											ip := "192.0.2.1/24"
+											if scenario == "LAN-host-changed" {
+												ip = "192.0.2.2/24"
+											}
+											add([]string{"/ip/address/print", "=.proplist=address,interface,actual-interface,disabled,invalid", "?interface=bridge"}, []string{"!re", "=interface=bridge", "=actual-interface=bridge", "=address=" + ip, "=disabled=false", "=invalid=false"}, []string{"!done"})
 										}
 									}
 								}

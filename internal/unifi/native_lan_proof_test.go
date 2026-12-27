@@ -102,6 +102,7 @@ func TestNativeLANProofRetentionAndInvalidation(t *testing.T) {
 	if proof.valid(now.Add(16*time.Second), g, p, s) {
 		t.Fatal("proof did not expire")
 	}
+	s.ObservedAt = now.Add(16 * time.Second)
 	proof.accept(now.Add(16*time.Second), g, g, p, s, []byte(`{"_type":"noop","cfgversion":"known"}`), proofFrame(5), true)
 	if !proof.valid(now.Add(16*time.Second), g, p, s) {
 		t.Fatal("same-version revalidation failed")
@@ -110,6 +111,7 @@ func TestNativeLANProofRetentionAndInvalidation(t *testing.T) {
 	if proof.valid(now.Add(16*time.Second), g, p, s) {
 		t.Fatal("replayed nonce renewed proof")
 	}
+	s.ObservedAt = now
 	proof.accept(now, g, g, p, s, set, proofFrame(6), true)
 	proof.accept(now, g, g, p, s, []byte(`{"_type":"setparam","cfgversion":"known"}`), proofFrame(7), true)
 	if proof.valid(now, g, p, s) {
@@ -120,6 +122,10 @@ func TestNativeLANProofRetentionAndInvalidation(t *testing.T) {
 	conflict.LANAssociation.IPv4 = netip.MustParsePrefix("192.0.2.2/24")
 	if proof.valid(now, g, p, conflict) {
 		t.Fatal("changed source prefix allowed")
+	}
+	proof.accept(now, g, g, p, s, []byte(`{"_type":"noop","cfgversion":"known"}`), proofFrame(11), true)
+	if proof.valid(now, g, p, s) {
+		t.Fatal("contradictory source returned and noop resurrected proof")
 	}
 	proof.accept(now, g, g, p, conflict, proofReply(t, "known", strings.Replace(nativeLANConfig, "192.0.2.1/24", "192.0.2.2/24", 1)), proofFrame(9), true)
 	if proof.valid(now, g, p, conflict) {
@@ -220,5 +226,31 @@ func TestNativeLANProofRequiresAcceptedAuthenticatedExchange(t *testing.T) {
 	peer.Session.Key = adoptedKey
 	if c.NativeLANVerified(time.Now(), tracker.Snapshot(time.Now())) {
 		t.Fatal("peer key change retained proof")
+	}
+}
+
+func TestNativeLANProofRejectsDelayedSourceEvenIfMarkedFresh(t *testing.T) {
+	now := time.Now()
+	g, p, s := proofFixtures(now)
+	proof := newNativeLANProof(5 * time.Second)
+	proof.accept(now, g, g, p, s, proofReply(t, "known", nativeLANConfig), proofFrame(1), true)
+	if !proof.valid(now, g, p, s) {
+		t.Fatal("first proof missing")
+	}
+	later := now.Add(6 * time.Second)
+	if proof.valid(later, g, p, s) {
+		t.Fatal("delayed source remained valid")
+	}
+	s.ObservedAt = later
+	if proof.valid(later, g, p, s) {
+		t.Fatal("fresh source alone renewed suspended proof")
+	}
+	proof.accept(later, g, g, p, s, []byte(`{"_type":"noop","cfgversion":"known"}`), proofFrame(2), true)
+	if !proof.valid(later, g, p, s) {
+		t.Fatal("fresh source and fresh same-version authentication did not renew")
+	}
+	s.ObservedAt = later.Add(time.Minute)
+	if proof.valid(later, g, p, s) {
+		t.Fatal("future source accepted")
 	}
 }

@@ -23,6 +23,31 @@ func (s session) readLANAssociation(bridge string, interfaces []telemetry.Interf
 	if !running {
 		return telemetry.LANAssociation{}
 	}
+	association := s.readLANHostPrefix(bridge)
+	if !association.Valid() {
+		return telemetry.LANAssociation{}
+	}
+	// The active main route for this exact prefix must name the bridge
+	// directly (a routed next hop with %bridge is not a connected route).
+	matches, connected := 0, false
+	for _, route := range routes {
+		if route.prefix.Masked() == association.IPv4.Masked() {
+			matches++
+			connected = route.immediateGateway == bridge
+		}
+	}
+	if matches != 1 || !connected {
+		return telemetry.LANAssociation{}
+	}
+	return association
+}
+
+// readLANHostPrefix only establishes a unique directly assigned host prefix;
+// callers must independently supply current bridge/routing scope evidence.
+func (s session) readLANHostPrefix(bridge string) telemetry.LANAssociation {
+	if !validInterfaceName(bridge) {
+		return telemetry.LANAssociation{}
+	}
 	if err := writeSentence(s.conn, "/ip/address/print", "=.proplist=address,interface,actual-interface,disabled,invalid", "?interface="+bridge); err != nil {
 		return telemetry.LANAssociation{}
 	}
@@ -46,18 +71,6 @@ func (s session) readLANAssociation(bridge string, interfaces []telemetry.Interf
 		association = telemetry.LANAssociation{Bridge: bridge, IPv4: prefix}
 	}, true)
 	if err != nil || !valid || count != 1 || !association.Valid() {
-		return telemetry.LANAssociation{}
-	}
-	// The active main route for this exact prefix must name the bridge
-	// directly (a routed next hop with %bridge is not a connected route).
-	matches, connected := 0, false
-	for _, route := range routes {
-		if route.prefix.Masked() == association.IPv4.Masked() {
-			matches++
-			connected = route.immediateGateway == bridge
-		}
-	}
-	if matches != 1 || !connected {
 		return telemetry.LANAssociation{}
 	}
 	return association

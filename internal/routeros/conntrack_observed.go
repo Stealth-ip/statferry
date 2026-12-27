@@ -326,8 +326,8 @@ func (r conntrackReader) sample(s session, input conntrackInput) (telemetry.Conn
 			binding, ok := ips[ip]
 			protocol := fields["protocol"]
 			filter := conntrackFilters{binding, protocol}
-			id := strings.ToUpper(fields[".id"])
-			if err != nil || !ok || !rowInQuery(fields, filter) || !validConntrackID(id) || ids[id] {
+			id, validID := canonicalConntrackID(fields[".id"])
+			if err != nil || !ok || !rowInQuery(fields, filter) || !validID || ids[id] {
 				invalid = true
 				return
 			}
@@ -368,7 +368,7 @@ func (r conntrackReader) sample(s session, input conntrackInput) (telemetry.Conn
 	}
 	// Reconfirm the route/address boundary after the observations.
 	endRoutes := s.discoveryRoutes()
-	if !exactMainScope(endRoutes, input.scope) || s.wanLease(input.scope.WANInterface) != input.scope.WANPrefix || !slices.Equal(routes, endRoutes) {
+	if !exactMainScope(endRoutes, input.scope) || s.wanLease(input.scope.WANInterface) != input.scope.WANPrefix || !slices.Equal(routes, endRoutes) || s.readLANHostPrefix(input.scope.LAN.Bridge) != input.scope.LAN {
 		return fail()
 	}
 	return telemetry.ConntrackSample{
@@ -471,12 +471,15 @@ const (
 	conntrackEligible
 )
 
-func validConntrackID(id string) bool {
+func canonicalConntrackID(id string) (string, bool) {
 	if len(id) < 2 || len(id) > 17 || id[0] != '*' {
-		return false
+		return "", false
 	}
-	_, err := strconv.ParseUint(id[1:], 16, 64)
-	return err == nil
+	n, err := strconv.ParseUint(id[1:], 16, 64)
+	if err != nil {
+		return "", false
+	}
+	return "*" + strings.ToUpper(strconv.FormatUint(n, 16)), true
 }
 
 // IANA IPv4 special-use ranges are intentionally excluded, including
@@ -521,8 +524,8 @@ func (r conntrackReader) flow(fields map[string]string, filter conntrackFilters,
 	if !knownMark {
 		return flow, conntrackInvalid
 	}
-	id := strings.ToUpper(fields[".id"])
-	if !validConntrackID(id) {
+	id, validID := canonicalConntrackID(fields[".id"])
+	if !validID {
 		return flow, conntrackInvalid
 	}
 	src, a := conntrackAddressPort(fields["src-address"], fields["src-port"])
