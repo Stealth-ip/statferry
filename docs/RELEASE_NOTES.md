@@ -1,5 +1,64 @@
 # Release notes
 
+## Unreleased v0.2.0-rc.2 candidate
+
+This records a tested post-RC1 SHA build, **not a published RC2 release**.
+Promotion is deferred until mixed-source native PVE traffic is fixed
+and verified. Stable and RC1 are unchanged.
+
+### Candidate changes
+
+- Explicit paired gateway/LAN companion, independent identities, and
+  conservative client ownership across RouterOS and PVE.
+- Verified bridge identity, logical uplink hints, refreshed USL48 metadata,
+  eligible VM/LXC guest NICs highlighted using nominal logical 1 GbE,
+  and IPv4 display when evidence is unambiguous. This is not physical
+  PHY or forwarding evidence.
+- Native PVE node-wide cumulative network counters in the device
+  interface record. Optional read-only API collection for the exact node
+  requires additional non-propagating Sys.Audit on / for the existing
+  token (and its user with privilege separation). No Prometheus, SSH,
+  persistent host helper or write permission is needed. Inventory and
+  logical topology remain independent if metrics are unavailable.
+- Documented Mini upstream port inference and optional actual LLDP
+  observations; child-side hints alone do not establish a numeric
+  upstream port in the controller.
+
+### Validation and release blocker
+
+Tested image:
+`ghcr.io/stealth-ip/statferry@sha256:d7cfbe816aa3bf8aef1adf2dddbcb39b6d59538856e5c0e5a1a70a62ffb0c333`
+(source `8b2beb7085ae5a8c52ce323f21d206eee7b552cd`;
+[successful CI](https://github.com/Stealth-ip/statferry/actions/runs/52146269433)).
+The exact image passed offline `-check` and read-only `-doctor`.
+An isolated amd64 Network 11.1.61 real-source test of a RB5009 gateway,
+its Flex LAN companion and two PVE nodes passed adoption, restart,
+rollback and restoration with preserved four-device identities,
+WAN and logical guest link evidence. Native v2 API observations do
+not prove visual UI rendering. Native arm64 runtime and real guest
+start/stop/migration remain unverified.
+
+A separate operator snapshot showed 11 active logical guest slots
+and 10 displayed guest IPv4 addresses. One-shot actual host LLDP
+observations confirmed both physical upstream Mini ports, not
+continuous discovery or measured physical uplink speed.
+
+- The same candidate gives nonzero device-level PVE download/upload
+  rates on an isolated PVE-only site.
+- **Unresolved:** a mixed UXG-Fiber + Flex + PVE site gives zero
+  native PVE DL/UL rates despite valid cumulative counters reaching
+  the inform wire. Do not interpret those zeros as no traffic.
+  RC2 publication is deferred pending resolution.
+- Repeated PVE cache frames can separately cause momentary zero rates;
+  no synthetic rate or counter smoothing is performed.
+- Physical port 48 speed, carrier and aggregate port traffic are not
+  inferred. Mini upstream numeric port depends on reciprocal LLDP
+  evidence. Gateway-mode Wi-Fi live rates and native WAN Speed Test
+  remain limitations on the tested controller.
+
+See [Proxmox traffic evidence and limits](PROXMOX.md#optional-compact-node-aggregate-traffic)
+and [compact configuration](COMPACT_CONFIG.md).
+
 ## v0.2.0-rc.1 candidate scope
 
 A separate prerelease for compact mixed RouterOS and Proxmox sources.
