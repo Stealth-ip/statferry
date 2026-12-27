@@ -68,6 +68,7 @@ func TestInventoryScopedAndReadOnly(t *testing.T) {
 		}
 		fmt.Fprintf(w, `{"data":%s}`, value)
 	})
+	settings.NativeVLAN = 20
 	a, err := New("lab-source", settings, polling)
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +86,9 @@ func TestInventoryScopedAndReadOnly(t *testing.T) {
 		t.Fatalf("wrong guest membership/state: %+v", g)
 	}
 	nic := g[0].NICs[0]
+	if nic.NativeVLAN != 0 || g[0].NICs[1].NativeVLAN != 20 || g[1].NICs[0].NativeVLAN != 0 || g[2].NICs[0].NativeVLAN != 20 {
+		t.Fatal("native VLAN leaked to a tagged or trunk declaration")
+	}
 	if nic.Key.String() != "lab-source/qemu/100/net0" || nic.VLAN != 40 || nic.MAC != "02:00:00:00:00:01" || !reflect.DeepEqual(nic.Trunks, []VLANRange{{1, 1}, {20, 22}}) || !g[0].NICs[1].AdministrativelyDown || g[1].NICs[0].VLAN != 5 || g[1].NICs[0].ConfiguredIPv4.String() != "192.0.2.3" {
 		t.Fatalf("wrong NIC inventory: %+v", g)
 	}

@@ -106,8 +106,8 @@ func (l pveIPv4Ledger) enrich(client *PVELogicalClient, routerMatches int) {
 		client.IPv4 = l.confirmed(client.IPv4, client.MAC)
 		return
 	}
-	// The wire VLAN value for untagged/trunk-ambiguous rows is a
-	// placeholder. Only a known explicit tag can join RouterOS evidence.
+	// An unknown wire VLAN placeholder cannot join RouterOS evidence.
+	// routerVLAN means an explicit tag or operator-confirmed native VLAN.
 	r := l.router[client.MAC]
 	if !client.ipv4Conflict && routerMatches == 1 && client.routerVLAN > 0 && r.vlan == client.routerVLAN {
 		client.IPv4 = l.confirmed(r.addr, client.MAC)

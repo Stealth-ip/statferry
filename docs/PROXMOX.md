@@ -361,9 +361,10 @@ not establish that the physical node or any guest is online.
   The controller receives a static MAC table row to represent the guest
   under the virtual switch, not a learned FDB entry, physical link,
   activity, or measured reachability. The row reflects a singular
-  configured access tag if applicable; the conventional VLAN 1 value
-  for untagged/trunk-ambiguous configurations is only a protocol filler,
-  not a measured VLAN or confirmed network association.
+  configured access tag, or the compact configuration's declared native VLAN
+  on an untagged, unambiguous access NIC. Otherwise conventional VLAN 1
+  is only a protocol filler, not a measured VLAN or confirmed network
+  association.
   The same eligible logical row sets the guest's **logical link up**
   (`up: true`). Running state and an allowed configured NIC with
   `link_down` omitted or explicitly 0 are interpreted as logically connected,
@@ -384,9 +385,9 @@ not establish that the physical node or any guest is online.
 * A matching current LXC `netN` static IPv4 can accompany an eligible logical
   client. In compact mixed mode, an eligible guest can also inherit a
   unique fresh same-MAC RouterOS client IPv4 with the same explicit access
-  VLAN when RouterOS wired client collection is enabled and PVE owns the
-  logical row. Untagged and trunk-ambiguous slots have no verified RouterOS
-  VLAN for this transfer. Conflicting addresses are omitted without clearing port
+  tag or [declared native VLAN](COMPACT_CONFIG.md), when RouterOS
+  wired client collection is enabled and PVE owns the logical row. Unknown
+  untagged or trunk-ambiguous VLANs cannot be joined. Conflicting addresses are omitted without clearing port
   ownership, including conflicts with management addresses and known
   stopped and overflow guest configurations.
   This does not add probes, guest agent requests or RouterOS API permissions.

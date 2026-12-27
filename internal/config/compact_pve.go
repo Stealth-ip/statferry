@@ -66,6 +66,12 @@ func (c CompactConfig) PVEInstance(sourceID, node string) (Config, error) {
 	for _, b := range bridges {
 		p.Bridges = append(p.Bridges, string(b))
 	}
+	if o.NativeVLAN != nil {
+		p.NativeVLAN = *o.NativeVLAN
+	} else if s.NativeVLAN != nil && len(s.Bridges) == 1 && len(bridges) == 1 && s.Bridges[0] == bridges[0] {
+		// A scope-changing node override must confirm its own mapping.
+		p.NativeVLAN = *s.NativeVLAN
+	}
 	p.GuestIDs = o.GuestIDs
 	p.LXCRuntime = o.LXCRuntime
 	var declared *PVEBridgeIdentity

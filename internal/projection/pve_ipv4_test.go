@@ -55,7 +55,7 @@ func TestPVEStaticAddressesAreScopedAndWithdrawn(t *testing.T) {
 }
 
 func TestCompactGuestIPv4UsesFreshJoinedRouterEvidence(t *testing.T) {
-	for _, name := range []string{"valid", "stale", "duplicate IP", "untagged", "other VLAN", "trunk", "static mismatch", "duplicate static", "router owns wire row"} {
+	for _, name := range []string{"valid", "stale", "duplicate IP", "untagged", "declared native", "native mismatch", "explicit tag wins", "other VLAN", "trunk", "static mismatch", "duplicate static", "router owns wire row"} {
 		t.Run(name, func(t *testing.T) {
 			preferPVE := name != "router owns wire row"
 			c, scopes := dynamicClientFixture(t, preferPVE, "router-a")
@@ -75,10 +75,21 @@ func TestCompactGuestIPv4UsesFreshJoinedRouterEvidence(t *testing.T) {
 				row.Client.VLAN = 1
 				rows[0] = row
 			}
+			if name == "declared native" || name == "native mismatch" || name == "explicit tag wins" {
+				g.NICs[0].NativeVLAN = 20
+				if name != "explicit tag wins" {
+					g.NICs[0].VLAN = 0
+				}
+				if name == "declared native" {
+					row.Client.VLAN = 20
+					rows[0] = row
+				}
+			}
 			if name == "other VLAN" {
 				g.NICs[0].VLAN = 20
 			}
 			if name == "trunk" {
+				g.NICs[0].NativeVLAN = 40
 				g.NICs[0].Trunks = []proxmox.VLANRange{{First: 1, Last: 2}}
 			}
 			if name == "duplicate IP" {
@@ -114,7 +125,8 @@ func TestCompactGuestIPv4UsesFreshJoinedRouterEvidence(t *testing.T) {
 				}
 				return
 			}
-			if client == nil || (client.IPv4.IsValid() != (name == "valid")) || (name == "valid" && client.IPv4 != ip) {
+			wantIP := name == "valid" || name == "declared native" || name == "explicit tag wins"
+			if client == nil || client.IPv4.IsValid() != wantIP || wantIP && (client.IPv4 != ip || client.VLAN != row.Client.VLAN) {
 				t.Fatal("RouterOS address not isolated to fresh, unique same-VLAN owned guest")
 			}
 		})

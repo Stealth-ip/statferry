@@ -322,6 +322,7 @@ func mappingRouterFixture(t *testing.T, missing *atomic.Bool, full bool, bridged
 				}
 			}
 			if fault == "ownership-fixture" || fault == "ownership-companion-fixture" {
+				steps[6].replies = [][]string{{"!re", "=interface=lan-test", "=vrf=main", "=status=reachable", "=complete=true", "=address=192.0.2.24", "=mac-address=02:00:00:00:00:24"}, {"!done"}}
 				steps[5].replies = append(steps[5].replies[:1],
 					[]string{"!re", "=bridge=lan-test", "=on-interface=renamed-lan", "=mac-address=02:00:00:00:00:27", "=dynamic=true"},
 					// Contradictory/stale FDB says bridge member, but current mapping

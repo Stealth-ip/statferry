@@ -123,7 +123,7 @@ func migrationSpecs(old, target Config) (identity.MigrationSpec, identity.Migrat
 	if target.Projection.IsProxmox() {
 		if old.Proxmox == nil || target.Proxmox == nil || old.Projection == nil || !old.Projection.IsProxmox() || old.Projection.Model != model ||
 			old.Proxmox.Node != target.Proxmox.Node || old.Proxmox.Cluster != "" ||
-			!sameStringSet(old.Proxmox.Bridges, target.Proxmox.Bridges) || !sameIntSet(old.Proxmox.GuestIDs, target.Proxmox.GuestIDs) ||
+			!sameStringSet(old.Proxmox.Bridges, target.Proxmox.Bridges) || old.Proxmox.NativeVLAN != target.Proxmox.NativeVLAN || !sameIntSet(old.Proxmox.GuestIDs, target.Proxmox.GuestIDs) ||
 			!sameRuntime(old.Proxmox.LXCRuntime, target.Proxmox.LXCRuntime) || !sameUplink(old.Projection.Uplink, target.Projection.Uplink) ||
 			oldBinding.Bridge != newBinding.Bridge || oldBinding.BridgeMAC != newBinding.BridgeMAC {
 			return identity.MigrationSpec{}, identity.MigrationSpec{}, ErrMigrationScope

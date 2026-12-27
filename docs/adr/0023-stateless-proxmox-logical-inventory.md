@@ -43,8 +43,9 @@ never assert positive link. The UniFi projection can encode this logical
 state with nominal 1 GbE on eligible guest slots only for native
 highlighting; it is not measured or configured link speed. Uplink speed
 and duplex are not inferred.
-Only a singular configured access tag is reflected; untagged or ambiguous
-trunk rows use conventional VLAN 1 solely to encode the logical record.
+A singular configured access tag or operator-declared native VLAN is
+reflected. Unknown untagged or ambiguous trunk rows use conventional
+VLAN 1 solely to encode the logical record.
 Existing optional LXC namespace observations remain private diagnostics.
 
 ## Traffic and controller semantics

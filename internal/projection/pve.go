@@ -49,7 +49,7 @@ type PVELogicalClient struct {
 	MAC  string
 	VLAN int
 	IPv4 netip.Addr // configured LXC address, or a fresh exact RouterOS join
-	// Untagged and trunk-ambiguous logical rows have no proven RouterOS VLAN.
+	// Only explicit per-NIC access tags or a declared native VLAN qualify.
 	routerVLAN   int
 	ipv4Conflict bool
 }
@@ -189,7 +189,8 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 		for _, nic := range guest.NICs {
 			key := PVENICKey{Kind: string(nic.Key.Kind), VMID: nic.Key.VMID, Index: nic.Key.Index}
 			if nic.Key.SourceID != p.binding.SourceID || nic.Key.Kind != guest.Kind || nic.Key.VMID != guest.VMID ||
-				nic.Key.Index < 0 || nic.Key.Index > 255 || nic.Bridge == "" || nic.VLAN < 0 || nic.VLAN > 4094 {
+				nic.Key.Index < 0 || nic.Key.Index > 255 || nic.Bridge == "" || nic.VLAN < 0 || nic.VLAN > 4094 ||
+				nic.NativeVLAN < 0 || nic.NativeVLAN > 4094 {
 				return PVEReport{}, ErrInventory
 			}
 			if _, exists := current[key]; exists {
@@ -202,20 +203,24 @@ func (p *PVE) Observe(inv proxmox.Inventory, now time.Time) (PVEReport, error) {
 				macs[nic.MAC] = append(macs[nic.MAC], key)
 			}
 			keys = append(keys, key)
-			// The source inventory tag is not an observed client VLAN. A single
-			// configured access tag can be presented; trunks/untagged use 1 only
-			// as the native logical MAC table protocol placeholder.
-			vlan := 1
-			if nic.VLAN > 0 && len(nic.Trunks) == 0 {
-				vlan = nic.VLAN
+			// A configured tag or declared native VLAN is not a measured
+			// VLAN. Unknown/trunk-ambiguous rows only use 1 as wire filler.
+			vlan, routerVLAN := 1, 0
+			if len(nic.Trunks) == 0 {
+				routerVLAN = nic.VLAN
+				if routerVLAN == 0 {
+					routerVLAN = nic.NativeVLAN
+				}
+				if routerVLAN > 0 {
+					vlan = routerVLAN
+				}
 			}
-			v := evidence{state: guest.State, configFingerprint: nic.ConfigFingerprint, bridge: nic.Bridge, mac: nic.MAC, administrativelyDown: nic.AdministrativelyDown, vlan: vlan}
+			v := evidence{routerVLAN: routerVLAN, state: guest.State, configFingerprint: nic.ConfigFingerprint, bridge: nic.Bridge, mac: nic.MAC, administrativelyDown: nic.AdministrativelyDown, vlan: vlan}
 			configuredIP := staticGuestIPv4(nic)
 			if configuredIP.IsValid() {
 				ipv4Owners[configuredIP]++
 			}
 			if len(nic.Trunks) == 0 {
-				v.routerVLAN = nic.VLAN
 				v.ipv4 = configuredIP
 			}
 			if guest.Kind == proxmox.QEMU && guest.State == proxmox.Running && !nic.AdministrativelyDown && validTAP(nic.TAP, inv.ObservedAt, now, p.maxAge) {

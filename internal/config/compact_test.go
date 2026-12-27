@@ -204,3 +204,58 @@ func TestCompactV3DynamicKeysAreNotSchemaFieldNames(t *testing.T) {
 		}
 	}
 }
+
+func TestCompactPVENativeVLANStrictScopeAndInheritance(t *testing.T) {
+	f := newMultiFixture(t)
+	base := compactFixture(f)
+	sourceField := func(s, value string) string {
+		return strings.Replace(s, "    kind: proxmox\n", "    kind: proxmox\n    native_vlan: "+value+"\n", 1)
+	}
+	nodeField := func(s, field string) string {
+		return strings.Replace(s, "      node-a:\n", "      node-a:\n        "+field+"\n", 1)
+	}
+	withOtherBridge := func(s string) string {
+		s = nodeField(s, "bridges: [vmbr1]")
+		return strings.Replace(s, "bridge_identity: {bridge: vmbr0", "bridge_identity: {bridge: vmbr1", 1)
+	}
+	for _, tc := range []struct {
+		name, body   string
+		wantA, wantB int
+	}{
+		{"unknown by default", base, 0, 0},
+		{"source inherited", sourceField(base, "1"), 1, 1},
+		{"override supersedes", nodeField(sourceField(base, "1"), "native_vlan: 4094"), 4094, 1},
+		{"new bridge does not inherit", withOtherBridge(sourceField(base, "1")), 0, 1},
+		{"new bridge independently scoped", nodeField(withOtherBridge(sourceField(base, "1")), "native_vlan: 20"), 20, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings, err := Load(f.write(t, tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for node, want := range map[string]int{"node-a": tc.wantA, "node-b": tc.wantB} {
+				instance, err := settings.Compact.PVEInstance("proxmox", node)
+				if err != nil || instance.Proxmox.NativeVLAN != want {
+					t.Fatal("native VLAN escaped configured bridge scope or changed defaults")
+				}
+			}
+		})
+	}
+	for _, bad := range []string{"0", "-1", "4095", "1.5", "null", "true", "'1'", "0x1", "01"} {
+		for _, input := range []string{sourceField(base, bad), nodeField(base, "native_vlan: "+bad)} {
+			if _, err := Load(f.write(t, input)); err == nil {
+				t.Fatalf("accepted invalid native_vlan %q", bad)
+			}
+		}
+	}
+	cases := []string{
+		strings.Replace(sourceField(base, "1"), "    node_overrides:", "    bridges: [vmbr0,vmbr1]\n    node_overrides:", 1),
+		nodeField(nodeField(base, "native_vlan: 1"), "bridges: [vmbr0,vmbr1]"),
+		strings.Replace(base, "    mode: switch", "    mode: switch\n    native_vlan: 1", 1),
+	}
+	for _, input := range cases {
+		if _, err := Load(f.write(t, input)); err == nil {
+			t.Fatal("accepted ambiguous or RouterOS native_vlan")
+		}
+	}
+}

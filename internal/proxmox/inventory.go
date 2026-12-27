@@ -41,6 +41,7 @@ type NIC struct {
 	Bridge               string
 	MAC                  string
 	VLAN                 int // zero means no explicitly configured tag
+	NativeVLAN           int // optional operator-confirmed bridge native VLAN, never measured
 	Trunks               []VLANRange
 	AdministrativelyDown bool
 	ConfiguredIPv4       netip.Addr // static LXC netN address, not a runtime observation
@@ -270,8 +271,17 @@ func (a *Adapter) Poll(parent context.Context) (Inventory, error) {
 	// A positive revalidation can replace a previously observed config
 	// with a newer uncertain NIC set. Retain the whole-inventory bound.
 	nicCount = 0
-	for _, g := range guests {
-		nicCount += len(g.NICs)
+	for i := range guests {
+		nics := guests[i].NICs
+		nicCount += len(nics)
+		// Apply the configured scope to the final revalidated NIC set.
+		if a.settings.NativeVLAN > 0 && len(a.settings.Bridges) == 1 {
+			for j := range nics {
+				if nics[j].Bridge == a.settings.Bridges[0] && nics[j].VLAN == 0 && len(nics[j].Trunks) == 0 {
+					nics[j].NativeVLAN = a.settings.NativeVLAN
+				}
+			}
+		}
 	}
 	if nicCount > 4096 {
 		return Inventory{}, ErrIncomplete

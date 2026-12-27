@@ -230,6 +230,7 @@ sources:
       id_file: /secrets/pve-token-id
       secret_file: /secrets/pve-token-secret
     bridges: [vmbr0]
+    # native_vlan: 1 # Optional; confirm this bridge's native VLAN first.
     nodes: [node-a, node-b]
     node_overrides:
       node-a:
@@ -240,7 +241,7 @@ sources:
 ```
 
 An override can specify `bridges`, `guest_ids`, `lxc_runtime`,
-`bridge_identity` or `uplink` with the same scope and validity rules
+`bridge_identity`, `uplink` or `native_vlan` with the same scope and validity rules
 as the explicit PVE configuration. The bridge identity is an
 operator-verified declaration, and uplink a logical hint, not physical
 link measurements. Unknown fields, duplicate identifiers, conflicting
@@ -248,6 +249,16 @@ declared MACs/parent ports, invalid types, aliases, anchors, merge keys
 and null values are rejected. An omitted `guest_ids` will use
 ACL-visible guests. An explicit allowlist
 retains the existing stationary scope semantics.
+
+`native_vlan` is an optional integer from 1 to 4094 declaring the verified
+native VLAN of the sole selected bridge. It defaults to unknown. Set it on
+the source only if that bridge uses the same native VLAN on its discovered
+nodes; a node override can supply its own value. A node override that
+changes bridge scope does not inherit the source's value. Explicit NIC
+tags take precedence, and trunk-ambiguous ports do not use this setting.
+With scoped RouterOS wired clients enabled, the address join still
+requires the same MAC and VLAN, one fresh unambiguous IPv4, and PVE
+ownership. Do not configure a value just to fill an empty address field.
 
 ## Optional wired clients and ownership
 
@@ -409,7 +420,8 @@ does not publish client rows or query client inventory. With opt-in,
 the same state-root and ownership coordinator reserves device identities
 across source kinds. Eligible PVE-owned logical clients can reuse the
 existing fresh, uniquely matched RouterOS IPv4 evidence for the same MAC
-and explicit access VLAN, without another API request; see [address and link
+and an explicit access tag or declared native VLAN, without another API
+request; see [address and link
 semantics](PROXMOX.md). A declared physical PVE bridge learned on RouterOS
 is omitted as a client; the PVE device waits for any outstanding
 RouterOS client claim to be acknowledged withdrawn, without pretending
