@@ -27,7 +27,7 @@ const apiPasswordFixture = "local-only-fixture-password!"
 const apiToken = "local-only-fixture-token"
 
 func apiNetworkDetail() map[string]any {
-	return map[string]any{"_id": apiNetwork, "site_id": apiSiteID, "enabled": true, "purpose": "corporate", "vlan_enabled": false, "ip_subnet": "192.0.2.1/24"}
+	return map[string]any{"_id": apiNetwork, "site_id": apiSiteID, "enabled": true, "purpose": "corporate", "networkgroup": "LAN", "gateway_type": "default", "vlan_enabled": false, "ip_subnet": "192.0.2.1/24"}
 }
 func apiDevices() []any {
 	return []any{
@@ -188,6 +188,14 @@ func apiHandler(t *testing.T, w http.ResponseWriter, r *http.Request, flaw strin
 			row["enabled"] = false
 		case "bad-prefix":
 			row["ip_subnet"] = "192.0.2.1/31"
+		case "wide-prefix":
+			row["ip_subnet"] = "192.0.2.1/7"
+		case "switch-gateway":
+			row["gateway_type"] = "switch"
+		case "missing-group":
+			delete(row, "networkgroup")
+		case "missing-gateway":
+			delete(row, "gateway_type")
 		case "wrong-site":
 			row["site_id"] = apiOtherSiteID
 		case "detail-mismatch":
@@ -282,7 +290,7 @@ func TestNetworkAPICurrentProofAndHints(t *testing.T) {
 	}
 }
 func TestNetworkAPIFailClosed(t *testing.T) {
-	for _, flaw := range []string{"denied", "redirect", "login401", "no-cookie", "duplicate-cookie", "expired-cookie", "admin", "extra-grant", "owner", "missing-owner", "superadmin", "role", "self401", "changed-cookie", "multi-site", "duplicate-site", "offline", "model", "unrelated", "duplicate-mac", "disabled-device", "unadopted", "multiple-networks", "mismatch", "additional", "vlan", "unmanaged", "disabled", "bad-prefix", "wrong-site", "detail-mismatch", "duplicate-json", "oversize", "overlap", "bad-meta"} {
+	for _, flaw := range []string{"denied", "redirect", "login401", "no-cookie", "duplicate-cookie", "expired-cookie", "admin", "extra-grant", "owner", "missing-owner", "superadmin", "role", "self401", "changed-cookie", "multi-site", "duplicate-site", "offline", "model", "unrelated", "duplicate-mac", "disabled-device", "unadopted", "multiple-networks", "mismatch", "additional", "vlan", "unmanaged", "disabled", "bad-prefix", "wrong-site", "wide-prefix", "switch-gateway", "missing-group", "missing-gateway", "detail-mismatch", "duplicate-json", "oversize", "overlap", "bad-meta"} {
 		t.Run(flaw, func(t *testing.T) {
 			_, a := apiSetup(t, func(w http.ResponseWriter, r *http.Request) { apiHandler(t, w, r, flaw) })
 			g, p, s := proofFixtures(time.Now())

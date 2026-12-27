@@ -227,7 +227,7 @@ func testCompactObservedAccounting(t *testing.T, interval time.Duration) {
 		page := func(rows []any) map[string]any {
 			return map[string]any{"meta": map[string]any{"rc": "ok"}, "data": rows}
 		}
-		def := map[string]any{"_id": networkID, "site_id": siteID, "enabled": true, "purpose": "corporate", "vlan_enabled": false, "ip_subnet": "192.0.2.1/24"}
+		def := map[string]any{"_id": networkID, "site_id": siteID, "enabled": true, "purpose": "corporate", "networkgroup": "LAN", "gateway_type": "default", "vlan_enabled": false, "ip_subnet": "192.0.2.1/24"}
 		var body any
 		switch r.URL.Path {
 		case "/api/users/self":

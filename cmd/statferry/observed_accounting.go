@@ -31,6 +31,7 @@ type observedAccounting struct {
 	output      accountingWork
 	rows        []telemetry.ConntrackTotal
 	outputEpoch uint64
+	outputScope uint64
 	source      accountingSource
 	proof       accountingProof
 	totals      *telemetry.ConntrackTotals
@@ -45,6 +46,7 @@ func (a *observedAccounting) offer(snapshot telemetry.Snapshot, valid bool) {
 	a.output = accountingWork{}
 	a.rows = nil
 	a.outputEpoch = 0
+	a.outputScope = 0
 	a.mu.Unlock()
 	select {
 	case a.wake <- struct{}{}:
@@ -107,6 +109,7 @@ func (a *observedAccounting) run(ctx context.Context) {
 			a.output = work
 			a.rows = rows
 			a.outputEpoch = epoch
+			a.outputScope = counterScope
 		} else {
 			a.totals.Gap()
 		}
@@ -118,7 +121,7 @@ func (a *observedAccounting) run(ctx context.Context) {
 // per actual source generation, even when the inform cadence is faster.
 func (a *observedAccounting) take(now time.Time, snapshot telemetry.Snapshot) []telemetry.ConntrackTotal {
 	a.mu.Lock()
-	work, rows, epoch := a.output, a.rows, a.outputEpoch
+	work, rows, epoch, scope := a.output, a.rows, a.outputEpoch, a.outputScope
 	if work.serial == 0 || len(rows) == 0 || work.serial != a.latest.serial || snapshot.ObservedAt != work.snapshot.ObservedAt || snapshot.LANAssociation != work.snapshot.LANAssociation ||
 		snapshot.Freshness != telemetry.Fresh || now.Before(snapshot.ObservedAt) || now.Sub(snapshot.ObservedAt) > 5*time.Second {
 		a.mu.Unlock()
@@ -127,8 +130,9 @@ func (a *observedAccounting) take(now time.Time, snapshot telemetry.Snapshot) []
 	a.output = accountingWork{}
 	a.rows = nil
 	a.outputEpoch = 0
+	a.outputScope = 0
 	a.mu.Unlock()
-	if !a.current(work.serial) || epoch == 0 || a.proof.NetworkLANSessionGeneration(now) != epoch || !a.proof.NetworkLANVerified(now, snapshot) {
+	if !a.current(work.serial) || epoch == 0 || scope == 0 || a.proof.NetworkLANSessionGeneration(now) != epoch || a.proof.NetworkLANCounterScope() != scope || !a.proof.NetworkLANVerified(now, snapshot) {
 		return nil
 	}
 	return rows

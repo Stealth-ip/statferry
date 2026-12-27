@@ -84,8 +84,10 @@ func OpenNetworkAPI(settings config.ControllerAPI) (*NetworkAPI, error) {
 	}}, nil
 }
 func (a *NetworkAPI) Close() {
+	a.Withdraw()
 	a.pollMu.Lock()
 	defer a.pollMu.Unlock()
+	a.Withdraw()
 	a.dropSession()
 	a.http.CloseIdleConnections()
 }
@@ -305,7 +307,7 @@ func matchingPair(rows []any, b nativeProofBinding) bool {
 }
 
 func legacyPrefix(row map[string]any, siteID string) (netip.Prefix, bool) {
-	if !validLegacyID(asString(row["_id"])) || row["site_id"] != siteID || row["enabled"] != true || row["vlan_enabled"] != false || row["purpose"] != "corporate" {
+	if !validLegacyID(asString(row["_id"])) || row["site_id"] != siteID || row["enabled"] != true || row["vlan_enabled"] != false || row["purpose"] != "corporate" || row["networkgroup"] != "LAN" || row["gateway_type"] != "default" {
 		return netip.Prefix{}, false
 	}
 	if v, exists := row["vlan"]; exists && v != nil {
@@ -315,12 +317,15 @@ func legacyPrefix(row map[string]any, siteID string) (netip.Prefix, bool) {
 		}
 	}
 	p, e := netip.ParsePrefix(asString(row["ip_subnet"]))
-	if e != nil || !p.Addr().Is4() || !(telemetry.LANAssociation{Bridge: "native", IPv4: p}).Valid() {
+	if e != nil || !p.Addr().Is4() || p.Bits() < 8 || !(telemetry.LANAssociation{Bridge: "native", IPv4: p}).Valid() {
 		return netip.Prefix{}, false
 	}
 	// Additional IPv4 aliases cannot establish the exact native LAN proof.
-	for _, key := range []string{"additional_ip_subnets", "additional_host_ip_subnets"} {
-		if v, exists := row[key]; exists && v != nil {
+	for key, v := range row {
+		if key == "ip_subnet" || strings.Contains(key, "ipv6") || (!strings.Contains(key, "ip_subnet") && !strings.Contains(key, "ipv4_subnet") && key != "additional_subnets") {
+			continue
+		}
+		if v != nil && v != "" {
 			l, ok := v.([]any)
 			if !ok || len(l) != 0 {
 				return netip.Prefix{}, false
@@ -347,21 +352,26 @@ func selectLegacyNetwork(rows []any, siteID string) (map[string]any, netip.Prefi
 		}
 		purpose := asString(row["purpose"])
 		tagged, ok := row["vlan_enabled"].(bool)
-		if purpose == "corporate" && !ok {
+		if (purpose == "corporate" || row["networkgroup"] == "LAN") && !ok {
 			return nil, netip.Prefix{}, false
 		}
-		if purpose == "corporate" && !tagged {
+		if ok && !tagged && (purpose == "corporate" || row["networkgroup"] == "LAN") {
 			p, ok := legacyPrefix(row, siteID)
 			if !ok || chosen != nil {
 				return nil, netip.Prefix{}, false
 			}
 			chosen, prefix = row, p
-		} else if raw := asString(row["ip_subnet"]); raw != "" {
-			p, e := netip.ParsePrefix(raw)
-			if e != nil || !p.Addr().Is4() {
+		} else {
+			if (!ok || !tagged) && row["networkgroup"] != "WAN" && row["networkgroup"] != "WAN2" {
 				return nil, netip.Prefix{}, false
 			}
-			other = append(other, p)
+			if raw := asString(row["ip_subnet"]); raw != "" {
+				p, e := netip.ParsePrefix(raw)
+				if e != nil || !p.Addr().Is4() {
+					return nil, netip.Prefix{}, false
+				}
+				other = append(other, p)
+			}
 		}
 	}
 	if chosen == nil {

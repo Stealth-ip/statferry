@@ -166,7 +166,8 @@ network settings are read. Each proof checks the same site's minimal
 device-basic response for exactly the adopted ONLINE enabled gateway
 and companion MAC/model identities (no full device stats). The
 scoped network list must contain a unique enabled untagged corporate
-native LAN, same site ID, explicit flags and exact host IPv4/prefix;
+native LAN, same site ID, explicit flags, networkgroup LAN, gateway_type
+default and exact host IPv4/prefix of 8..30;
 overlapping enabled subnets or additional host aliases invalidate it.
 Exact network detail must equal the current selected record; cached
 site and network IDs are hints, never proof. No raw account/network
