@@ -26,9 +26,10 @@ type CompactConfig struct {
 	Sources    map[string]CompactSource `yaml:"sources"`
 }
 type CompactController struct {
-	InformURL       compactText   `yaml:"inform_url"`
-	InformInterval  time.Duration `yaml:"inform_interval"`
-	ClientOwnership *compactText  `yaml:"client_ownership"`
+	API             *CompactControllerAPI `yaml:"api"`
+	InformURL       compactText           `yaml:"inform_url"`
+	InformInterval  time.Duration         `yaml:"inform_interval"`
+	ClientOwnership *compactText          `yaml:"client_ownership"`
 }
 type CompactAuth struct {
 	ID         *compactText `yaml:"id"`
@@ -380,8 +381,8 @@ func (c CompactConfig) validate() error {
 			if s.ClientAccounting != nil {
 				accountingCount++
 				if *s.ClientAccounting != ClientAccountingConntrackObserved || *s.Mode != "gateway" || s.Companion == nil ||
-					s.Companion.WiredClients == nil || !s.Companion.WiredClients.enabled || s.Companion.WiredClients.settings.UntaggedVLAN == 0 {
-					return errors.New("compact client_accounting requires conntrack-observed, paired gateway mode and explicit companion wired_clients untagged_vlan")
+					s.Companion.WiredClients == nil || !s.Companion.WiredClients.enabled || s.Companion.WiredClients.settings.UntaggedVLAN != 1 {
+					return errors.New("compact client_accounting requires conntrack-observed, paired gateway mode and explicit companion wired_clients untagged_vlan: 1")
 				}
 			}
 			if s.WiredClients != nil {
@@ -504,6 +505,19 @@ func (c CompactConfig) validate() error {
 	}
 	if accountingCount > 0 && (accountingCount != 1 || gatewayCount != 1) {
 		return errors.New("compact client_accounting requires exactly one RouterOS gateway source")
+	}
+	if accountingCount == 1 {
+		if c.Controller.API == nil {
+			return errors.New("compact client_accounting requires controller.api")
+		}
+		if c.Controller.API.CAFile != nil && *c.Controller.API.CAFile == "" {
+			return errors.New("compact controller.api.ca_file must not be empty")
+		}
+		if err := c.Controller.API.Settings().Validate(); err != nil {
+			return err
+		}
+	} else if c.Controller.API != nil {
+		return errors.New("compact controller.api requires conntrack-observed client_accounting")
 	}
 	if knownNodes > MaxPVEInstances {
 		return errors.New("compact explicit node selection exceeds 8 Proxmox nodes")

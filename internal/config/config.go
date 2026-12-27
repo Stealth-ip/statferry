@@ -23,6 +23,7 @@ import (
 const ModeSwitchOnly = "switch-only"
 
 type Config struct {
+	ControllerAPI    *ControllerAPI  `yaml:"-"`
 	ClientAccounting string          `yaml:"-"` // compact paired RouterOS only
 	Compact          *CompactConfig  `yaml:"-"` // version 3 compact source configuration
 	Instances        []Config        `yaml:"-"` // version 3, PVE-only independent projections

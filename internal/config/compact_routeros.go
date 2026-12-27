@@ -106,6 +106,10 @@ func (c CompactConfig) RouterOSInstance(id string) (Config, error) {
 	instance.ReportWANLease = model == profile.GatewayFiber
 	if s.ClientAccounting != nil {
 		instance.ClientAccounting = string(*s.ClientAccounting)
+		if c.Controller.API != nil {
+			a := c.Controller.API.Settings()
+			instance.ControllerAPI = &a
+		}
 	}
 	instance.Projection.Binding.SourceEndpoint = "routeros+tls://" + origin
 	if s.IdentityMAC != nil {
@@ -149,6 +153,7 @@ func (c CompactConfig) RouterOSCompanionInstance(id string, primary Config) (Con
 	out := primary
 	out.Companion, out.Switch = nil, nil
 	out.ClientAccounting = ""
+	out.ControllerAPI = nil
 	out.Mode = ModeSwitchOnly
 	out.Projection = &Projection{Model: profile.Flex25G8PoE, Binding: b}
 	out.UniFi.StateDir = dir

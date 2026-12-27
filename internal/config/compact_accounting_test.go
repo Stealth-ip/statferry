@@ -9,7 +9,8 @@ func TestCompactConntrackObservedOptInAndStrictScope(t *testing.T) {
 	f := newMultiFixture(t)
 	base := compactFixture(f)
 	paired := strings.Replace(base, "    mode: switch", "    mode: gateway\n    companion: {identity_mac: '02:00:00:00:00:31', wired_clients: {untagged_vlan: 1}}", 1)
-	opt := strings.Replace(paired, "    mode: gateway", "    mode: gateway\n    client_accounting: conntrack-observed", 1)
+	bare := strings.Replace(paired, "    mode: gateway", "    mode: gateway\n    client_accounting: conntrack-observed", 1)
+	opt := strings.Replace(bare, "controller:\n", "controller:\n  api: {endpoint: "+f.endpoint+"/proxy/network/integration, key_file: "+f.secret+", ca_file: "+f.ca+"}\n", 1)
 	for _, tc := range []struct {
 		name, body string
 		want       bool
@@ -25,19 +26,25 @@ func TestCompactConntrackObservedOptInAndStrictScope(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if (primary.ClientAccounting == ClientAccountingConntrackObserved) != tc.want {
+			if (primary.ClientAccounting == ClientAccountingConntrackObserved) != tc.want || (primary.ControllerAPI != nil) != tc.want {
 				t.Fatal("wrong opt-in state")
 			}
 			companion, err := cfg.Compact.RouterOSCompanionInstance("mikrotik", primary)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if companion.ClientAccounting != "" {
+			if companion.ClientAccounting != "" || companion.ControllerAPI != nil {
 				t.Fatal("accounting leaked into switch projection")
 			}
 		})
 	}
 	for _, body := range []string{
+		bare,
+		strings.Replace(opt, "    client_accounting: conntrack-observed\n", "", 1),
+		strings.Replace(opt, "untagged_vlan: 1", "untagged_vlan: 2", 1),
+		strings.Replace(opt, "/proxy/network/integration", "/api", 1),
+		strings.Replace(opt, "https://", "http://", 1),
+		strings.Replace(opt, "key_file: "+f.secret, "key_file: /nonexistent/unifi-key", 1),
 		strings.Replace(base, "    mode: switch", "    mode: switch\n    client_accounting: conntrack-observed", 1),
 		strings.Replace(opt, "    companion: {identity_mac: '02:00:00:00:00:31', wired_clients: {untagged_vlan: 1}}\n", "", 1),
 		strings.Replace(opt, "wired_clients: {untagged_vlan: 1}", "wired_clients: true", 1),

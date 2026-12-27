@@ -14,10 +14,15 @@ required; combined address:port filters did not match. This is not
 evidence of full per-client history, FastTrack handling, or actual WAN
 physical NIC rates.
 
-The only proposed config option is a compact version 3 RouterOS
-gateway source with a paired companion and explicit native FDB scope:
+The proposed option requires compact version 3 RouterOS gateway, paired companion, explicit native VLAN 1 FDB scope, and an independently scoped local Network Integration read-only key:
 
 ```yaml
+controller:
+  # Existing inform_url remains unchanged; this HTTPS API is independent.
+  api:
+    endpoint: https://unifi.example.lan/proxy/network/integration
+    key_file: /run/secrets/unifi-network-key
+    # ca_file: /run/secrets/unifi-ca.pem  # optional dedicated trust; default system roots
 sources:
   router:
     kind: routeros
@@ -45,8 +50,8 @@ ARP evidence for each exact native-VLAN client, never a configured guest
 IP or DHCP assignment alone. Conflicting, stale or duplicate evidence
 does not establish a binding. Require verified DHCP WAN lease, one
 connected main LAN route and the unique active default WAN interface.
-A distinct verified API-SSL session has an existing 2 MiB transport
-budget and a bounded polling deadline. Before and after, require
+A distinct verified API-SSL session has a 512 KiB combined transport
+budget, 20-command cap (including login), and two-second deadline. Before and after, require
 explicit inactive FastTrack scalar state, unchanged FastTrack counters,
 zero exact count-only FastTrack/HW-offloaded connections, and global
 connection count at most 4096. Max 128 eligible bindings and 512 scoped
@@ -120,10 +125,29 @@ mismatch, invalid configuration, key/pair/version change, contradictory
 same-version evidence or a rejected/replayed reply withdraws proof.
 Transport failure suspends liveness. An accepted authenticated noop with
 explicit matching version and fresh nonce may refresh an existing proof,
-not create one; omitted-version noops do not renew it because native
-configuration-change semantics remain unverified. Proof liveness TTL
+not create one; omitted-version noops do not renew it. A synthetic isolated native LAN edit, exact normalized readback, and idle inform barrier verified that the first accepted response after config change was a fresh-nonce versionless noop. This directly disproves using that response as current LAN configuration proof. Proof liveness TTL
 is twice the configured inform interval plus five seconds. No forced
 reprovisioning or new controller settings; restart has no proof until
 a new accepted setparam. Bounded replay memory is not a general protocol
 replay defense. Exact publication and controlled source fields still
 require acceptance before enabling accounting.
+
+## Independent local Network Integration proof (offline core)
+
+The operator must provide a dedicated read-only API key generated in the
+local Network Integrations UI; never a cloud/admin/write credential.
+The client performs HTTPS GET only, using explicit endpoint, optional
+CA or system trust, no redirect/proxy or cloud fallback, and bounded
+response/time limits. Initial discovery requires a unique same-site,
+adopted ONLINE supported exact gateway and companion pair via an exact
+MAC filter. The sole default enabled GATEWAY VLAN 1 network and exact
+network detail must match the fresh RouterOS bridge host IPv4/prefix and
+contain no additional host subnets or autoscale. The cache retains UUID
+hints only. Each subsequent proof reads the exact pair and exact network
+detail again, rejects stale, denied, malformed or ambiguous evidence,
+and expires after at most five seconds. Accepted authenticated GCM
+noops can establish *session liveness only*, not current network prefix.
+An in-flight read cannot restore a withdrawn proof. Tests currently use
+local TLS fixtures; exact application schema and read-only key roles
+require native lab confirmation before activation. No runtime accounting
+queries or publication are enabled in this staged core.
