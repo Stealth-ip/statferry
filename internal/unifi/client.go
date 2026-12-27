@@ -30,30 +30,31 @@ var (
 )
 
 type Client struct {
-	state                  *identity.Store
-	http                   *http.Client
-	ports                  []config.Port
-	virtualWANPort         config.Port
-	virtualWANLAN          config.Port
-	wanReassignmentOffered bool
-	reserveUplink          bool
-	lanPorts               []config.LANPort
-	switchUplinkSlot       int
-	wiredClients           bool
-	logicalPeer            func(identity.Record) string
-	nativePeer             func(identity.Record) (identity.Record, bool)
-	nativeLAN              *nativeLANProof
-	networkAPI             *NetworkAPI
-	apiSession             *apiSessionLiveness
-	observedAccounting     func(time.Time, telemetry.Snapshot) []telemetry.ConntrackTotal
-	observedAccountingWait func(context.Context, time.Duration)
-	started                time.Time
-	snapshot               func(time.Time) telemetry.Snapshot
-	portSpeedTrace         *portSpeedTrace
-	pveSnapshot            func(time.Time) projection.PVESnapshot
-	pvePrepare             func(time.Time) (projection.PVESnapshot, func(bool))
-	pveUplink              *config.PVEUplink
-	routerPrepare          func(time.Time) (telemetry.Snapshot, func(bool))
+	state                      *identity.Store
+	http                       *http.Client
+	ports                      []config.Port
+	virtualWANPort             config.Port
+	virtualWANLAN              config.Port
+	wanReassignmentOffered     bool
+	reserveUplink              bool
+	lanPorts                   []config.LANPort
+	switchUplinkSlot           int
+	wiredClients               bool
+	logicalPeer                func(identity.Record) string
+	nativePeer                 func(identity.Record) (identity.Record, bool)
+	nativeLAN                  *nativeLANProof
+	networkAPI                 *NetworkAPI
+	apiSession                 *apiSessionLiveness
+	observedAccounting         func(time.Time, telemetry.Snapshot) []telemetry.ConntrackTotal
+	observedAccountingWait     func(context.Context, time.Duration)
+	lastAcceptedAccountingRows int
+	started                    time.Time
+	snapshot                   func(time.Time) telemetry.Snapshot
+	portSpeedTrace             *portSpeedTrace
+	pveSnapshot                func(time.Time) projection.PVESnapshot
+	pvePrepare                 func(time.Time) (projection.PVESnapshot, func(bool))
+	pveUplink                  *config.PVEUplink
+	routerPrepare              func(time.Time) (telemetry.Snapshot, func(bool))
 }
 
 func New(state *identity.Store, ports []config.Port) *Client {
@@ -185,6 +186,7 @@ func (c *Client) Run(ctx context.Context, logger *slog.Logger, informInterval ti
 	defer c.http.CloseIdleConnections()
 	interval := informInterval
 	failed := false
+	var lastAccountingLog time.Time
 	for ctx.Err() == nil {
 		err := c.exchange(ctx, time.Now())
 		if errors.Is(err, errSave) || errors.Is(err, errEncode) {
@@ -199,6 +201,10 @@ func (c *Client) Run(ctx context.Context, logger *slog.Logger, informInterval ti
 			}
 			interval = min(2*interval, time.Minute)
 		} else {
+			if c.lastAcceptedAccountingRows > 0 && time.Since(lastAccountingLog) >= time.Minute {
+				logger.Info("observed accounting inform accepted", "accounting_rows", c.lastAcceptedAccountingRows)
+				lastAccountingLog = time.Now()
+			}
 			if failed {
 				logger.Info("inform exchange resumed")
 			}
@@ -224,7 +230,15 @@ func (c *Client) Run(ctx context.Context, logger *slog.Logger, informInterval ti
 func (c *Client) exchange(ctx context.Context, now time.Time) error {
 	var ownershipFinish func(bool)
 	accepted := false
+	accountingCount := 0
+	useGCM := false
+	c.lastAcceptedAccountingRows = 0
 	defer func() {
+		// Count attached rows only after a verified, accepted GCM response.
+		// This is inform acceptance, not a claim of native graph ingestion.
+		if accepted && useGCM && accountingCount > 0 && c.NetworkLANSessionGeneration(time.Now()) != 0 {
+			c.lastAcceptedAccountingRows = accountingCount
+		}
 		if ownershipFinish != nil {
 			ownershipFinish(accepted)
 		}
@@ -288,7 +302,7 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 				rows = nil
 			}
 		}
-		payload, err = buildGatewayPayloadWithAccounting(record, key, ports, c.started, now, snapshot, peerMAC, virtualWAN, canReassign, rows)
+		payload, accountingCount, err = buildGatewayPayloadWithAccountingCount(record, key, ports, c.started, now, snapshot, peerMAC, virtualWAN, canReassign, rows)
 	} else if record.Model == profile.Switch48G2 && c.pveSnapshot != nil {
 		var snap projection.PVESnapshot
 		if c.pvePrepare != nil && record.Session.Adopted {
@@ -306,7 +320,7 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 	}
 	request := wire.Packet{MAC: [6]byte(mac), Payload: payload}
 	var encoded []byte
-	useGCM := record.Session.Mode == identity.GCM
+	useGCM = record.Session.Mode == identity.GCM
 	if useGCM {
 		encoded, err = request.EncodeGCM(key)
 	} else {

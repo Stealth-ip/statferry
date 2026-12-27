@@ -330,6 +330,24 @@ sources:
 	if invalidPublished {
 		t.Error("accounting published without current native proof")
 	}
+	var acceptedLogAt time.Time
+	for _, line := range strings.Split(logs.String(), "\n") {
+		var entry struct {
+			Time time.Time `json:"time"`
+			Msg  string    `json:"msg"`
+			Rows int       `json:"accounting_rows"`
+		}
+		if json.Unmarshal([]byte(line), &entry) != nil || entry.Msg != "observed accounting inform accepted" {
+			continue
+		}
+		if entry.Rows != 1 || entry.Time.IsZero() || (!acceptedLogAt.IsZero() && entry.Time.Sub(acceptedLogAt) < time.Minute) {
+			t.Fatal("accepted diagnostic invalid or not throttled")
+		}
+		acceptedLogAt = entry.Time
+	}
+	if acceptedLogAt.IsZero() {
+		t.Fatal("accepted rendered accounting diagnostic missing")
+	}
 	if strings.Contains(logs.String(), apiPassword) || strings.Contains(logs.String(), token) || strings.Contains(logs.String(), privateMarker) {
 		t.Fatal("credential leaked")
 	}
