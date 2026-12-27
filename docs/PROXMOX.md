@@ -264,12 +264,23 @@ and agree with the node boot epoch; missing, stale, duplicate/conflicting,
 rollback or reset evidence is withheld until valid new observations. No
 additional monitoring service, SSH, host agent, or PVE write permission is needed.
 
+A real isolated PVE-only Network 11.1.61 native API test on the candidate
+reported nonzero device-level download/upload rates. In contrast, the same
+candidate in a real mixed UXG-Fiber + Flex + PVE site reported **zero**
+native PVE DL/UL rates even though valid cumulative counters from the PVE
+API reached the inform wire. This is an unresolved controller presentation
+issue, distinct from repeated cache frame zeros below. Do not treat these
+mixed-site zeros as evidence of no traffic. RC2 publication is deferred
+pending a verified fix. Gateway mode can also suppress native Wi-Fi client
+activity (see the [README limitation](../README.md)). Neither Prometheus
+nor a persistent host helper is needed for native aggregate collection.
+
 The native PVE metric cache normally updates every ten seconds. If UniFi
 inform or StatFerry polling intervals differ from that cadence, the native
 short-interval graph can alternate between repeated totals (displayed as zero)
 and increases (displayed over the controller's own interval). A zero on that
 repeated frame does not establish that the node had no traffic. No rate is
-invented to smooth this presentation. A real isolated Network 11.1.61 API
+invented to smooth this presentation. A real isolated PVE-only Network 11.1.61 API
 acceptance test with ten-second polling/five-second informs showed nonzero
 device-level download/upload rates on both real PVE nodes in each of four
 alternating fresh-sample frames, and zero in the repeated-sample frames.
@@ -679,5 +690,13 @@ controls indicate that the reciprocal parent report need not use the
 virtual child interface name: a matching chassis and a literal physical
 port name or opaque MAC port ID also allowed the controller to resolve
 parent port 2 and child port 48. No firmware, real PVE host or production controller change
-was made, and these synthetic test inputs are not supported production
-configuration or proposed Inform fields.
+was made in that synthetic experiment, and its test inputs are not
+supported production configuration or proposed Inform fields.
+
+A separate operator verification used one-shot actual host LLDP
+observations and resolved both PVE connections to the correct physical
+upstream Mini ports. This is scoped topology evidence, not automatic
+continuous discovery without an observer. It does not establish measured
+port 48 carrier, negotiated speed or throughput. No persistent LLDP helper
+is required by compact configuration; native aggregate traffic is
+independent of LLDP.

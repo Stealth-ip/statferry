@@ -16,6 +16,23 @@
   virtual Flex firmware metadata and version logging. The physical RB5009
   switch-only deployment restored Wi-Fi rates. See [release notes](docs/RELEASE_NOTES.md#v010).
 
+## Unreleased v0.2.0-rc.2 candidate
+
+- Post-RC1 paired gateway/Flex and two real PVE nodes passed isolated
+  amd64 adoption, restart, rollback and restore checks with preserved
+  identities. WAN and logical guest link API evidence passed.
+  Native arm64 runtime and real guest start/stop/migration remain unverified.
+- A scoped operator snapshot confirmed logical guest highlights and IPv4
+  display. One-shot actual LLDP observations established both physical
+  PVE upstream Mini ports; continuous discovery is not established.
+- Optional native PVE node-wide counters require only the audited API,
+  not a persistent helper or external metrics service. PVE-only native
+  graph rates work. **Release blocker:** mixed UXG-Fiber + Flex + PVE
+  native PVE DL/UL remains zero despite valid counters on the inform
+  wire. Resolve and validate before promoting RC2.
+- Keep stable, latest and RC1 unchanged. See
+  [unreleased candidate notes](docs/RELEASE_NOTES.md#unreleased-v020-rc2-candidate).
+
 ## Next: expand validation
 
 - Exercise the exact stable image on an isolated real UniFi test site:

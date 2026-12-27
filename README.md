@@ -43,10 +43,9 @@ It omits virtual gateway features and does not change the physical router.
 
 The opt-in **v0.2.0-rc.1** prerelease adds a compact configuration for one
 StatFerry process to represent a MikroTik router and audited Proxmox nodes.
-After the RC is published, use its explicit version tag
+For the published RC, use its explicit version tag
 `ghcr.io/stealth-ip/statferry:v0.2.0-rc.1` (pin the immutable digest from its
 [release record](https://github.com/Stealth-ip/statferry/releases/tag/v0.2.0-rc.1)).
-Until promotion, use the verified SHA image from CI for isolated testing.
 The stable `v0.1.0` image and `latest` remain separate; the stable quick
 start below is not a compact configuration example.
 
@@ -96,6 +95,29 @@ while the adopted gateway is offline. Changing from switch-only to
 Gateway requires a new identity/model and [explicit cutover/rollback](docs/COMPACT_CONFIG.md#switch-only-to-gateway-is-a-profile-change),
 not an import of the old switch MAC. No production or migration success
 is implied.
+
+### Unreleased v0.2.0-rc.2 candidate
+
+Post-RC1 builds add an explicit paired Flex LAN companion, improved logical
+PVE guest links and verified IPv4 addresses, and optional native PVE node-wide
+traffic counters. Eligible running guest NICs use nominal logical 1 GbE
+highlighting, not a physical link-speed measurement. A scoped operator
+snapshot showed 11 active guest slots and 10 displayed IPv4 addresses.
+One-shot actual LLDP observations also established both PVE upstream Mini
+ports; continuous discovery without an observer is not implied.
+
+**RC2 is not released.** An exact SHA build passed isolated real mixed-source
+adoption, restart, rollback and restore checks. But native PVE device-level
+DL/UL rates remain zero in a mixed UXG-Fiber + Flex + PVE site despite valid
+cumulative counters reaching the inform wire. A PVE-only site on the same
+build reported nonzero rates. See the
+[PVE aggregate traffic notes](docs/PROXMOX.md#optional-compact-node-aggregate-traffic)
+for this limitation, optional non-propagating root Sys.Audit privilege and
+polling cadence. No Prometheus or persistent host helper is required for
+node aggregate traffic. Physical port 48 telemetry and gateway-mode Wi-Fi
+activity remain limitations. See the
+[unreleased candidate notes](docs/RELEASE_NOTES.md#unreleased-v020-rc2-candidate).
+Stable and RC1 remain unchanged.
 
 ## Quick start
 
@@ -276,7 +298,7 @@ from the published stable release.
 
 ### Experimental Proxmox and compact RC
 
-The v0.2.0-rc.1 candidate contains an opt-in
+The compact preview and newer unreleased v0.2.0-rc.2 candidate contain an opt-in
 [Proxmox inventory projection](docs/PROXMOX.md) for PVE 9: represent each
 selected node as a virtual 48-port switch, map current VM/LXC NICs in
 numeric order and show eligible running configured MACs as logical wired
