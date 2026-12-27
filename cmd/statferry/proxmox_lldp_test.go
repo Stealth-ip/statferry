@@ -43,6 +43,13 @@ func TestCompactPVELLDPDoctorAndRuntime(t *testing.T) {
 		if r.Header.Get("Authorization") != "PVEAPIToken=lab@pve!audit=12345678-1234-1234-1234-123456789abc" {
 			t.Error("wrong PVE auth")
 		}
+		if r.URL.Path == "/api2/json/cluster/metrics/export" {
+			if r.URL.Query().Get("node-list") != "node-a" {
+				t.Error("unexpected aggregate node")
+			}
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		body := map[string]string{
 			"/api2/json/version":                    `{"version":"9.3.1"}`,
 			"/api2/json/nodes":                      `[{"node":"node-a","status":"online"}]`,

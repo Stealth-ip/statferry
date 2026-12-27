@@ -54,6 +54,12 @@ func testCompactPreferredClientOwnership(t *testing.T, paired bool) {
 			body = `{"/nodes/a":{"Sys.Audit":1}}`
 		case "/api2/json/version":
 			body = `{"version":"9.3.1"}`
+		case "/api2/json/cluster/metrics/export":
+			if r.URL.Query().Get("node-list") != "a" {
+				t.Error("unexpected aggregate node")
+			}
+			w.WriteHeader(http.StatusForbidden)
+			return
 		case "/api2/json/nodes/a/network/vmbr0":
 			w.WriteHeader(http.StatusForbidden)
 			return
