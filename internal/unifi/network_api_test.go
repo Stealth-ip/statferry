@@ -546,3 +546,35 @@ func TestVerifiedLegacyNativeSchemaWithoutOptionalRoleAndDHCP(t *testing.T) {
 		}
 	}
 }
+
+func TestPostAdoptionDeclaredWAN(t *testing.T) {
+	lan := apiNetworkDetail()
+	for _, tc := range []struct {
+		name   string
+		modify func(map[string]any)
+		want   bool
+	}{
+		{"observed", func(map[string]any) {}, true},
+		{"explicit WAN", func(w map[string]any) { w["networkgroup"] = "WAN" }, true},
+		{"explicit WAN2", func(w map[string]any) { w["networkgroup"] = "WAN2" }, true},
+		{"contradictory LAN", func(w map[string]any) { w["networkgroup"] = "LAN" }, false},
+		{"unknown group", func(w map[string]any) { w["networkgroup"] = "OTHER" }, false},
+		{"missing explicit VLAN state", func(w map[string]any) { delete(w, "vlan_enabled") }, false},
+		{"tagged WAN", func(w map[string]any) { w["vlan_enabled"] = true }, false},
+		{"WAN group alone", func(w map[string]any) { w["purpose"] = "unknown"; w["networkgroup"] = "WAN" }, false},
+		{"overlap", func(w map[string]any) { w["ip_subnet"] = "192.0.2.8/29" }, false},
+		{"disjoint", func(w map[string]any) { w["ip_subnet"] = "198.51.100.1/24" }, true},
+		{"non-string", func(w map[string]any) { w["ip_subnet"] = true }, false},
+		{"null subnet", func(w map[string]any) { w["ip_subnet"] = nil }, false},
+		{"malformed subnet", func(w map[string]any) { w["ip_subnet"] = "invalid" }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wan := map[string]any{"_id": "00000000-0000-0000-0000-000000000009", "site_id": apiSiteID, "enabled": true, "purpose": "wan", "vlan_enabled": false}
+			tc.modify(wan)
+			selected, p, ok := selectLegacyNetwork([]any{lan, wan}, apiSiteID)
+			if ok != tc.want || (ok && (selected["_id"] != apiNetwork || p.String() != "192.0.2.1/24")) {
+				t.Fatal("post-adoption native LAN proof unexpected")
+			}
+		})
+	}
+}

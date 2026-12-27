@@ -238,7 +238,7 @@ func testCompactObservedAccounting(t *testing.T, interval time.Duration) {
 		case apiBase + "/s/" + site + "/stat/device-basic":
 			body = page([]any{map[string]any{"mac": g, "model": profile.GatewayFiber, "state": 1, "adopted": true, "disabled": false}, map[string]any{"mac": peer, "model": profile.Flex25G8PoE, "state": 1, "adopted": true, "disabled": false}})
 		case apiBase + "/s/" + site + "/rest/networkconf":
-			body = page([]any{def})
+			body = page([]any{def, map[string]any{"_id": "00000000-0000-0000-0000-000000000009", "site_id": siteID, "enabled": true, "purpose": "wan", "vlan_enabled": false}})
 		case apiBase + "/s/" + site + "/rest/networkconf/" + networkID:
 			body = page([]any{def})
 			proofReady.Store(true)

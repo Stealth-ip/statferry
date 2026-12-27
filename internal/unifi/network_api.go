@@ -370,6 +370,14 @@ func selectLegacyNetwork(rows []any, siteID string) (map[string]any, netip.Prefi
 		}
 		purpose := asString(row["purpose"])
 		tagged, ok := row["vlan_enabled"].(bool)
+		// Native legacy 11.1.61 adds a WAN record after gateway adoption.
+		// It explicitly declares purpose=wan and vlan_enabled=false but may
+		// omit networkgroup and ip_subnet. It is not a candidate LAN.
+		group, groupPresent := row["networkgroup"]
+		wan := purpose == "wan" && ok && !tagged && (!groupPresent || group == "WAN" || group == "WAN2")
+		if purpose == "wan" && !wan {
+			return nil, netip.Prefix{}, false
+		}
 		if (purpose == "corporate" || row["networkgroup"] == "LAN") && !ok {
 			return nil, netip.Prefix{}, false
 		}
@@ -380,11 +388,16 @@ func selectLegacyNetwork(rows []any, siteID string) (map[string]any, netip.Prefi
 			}
 			chosen, prefix = row, p
 		} else {
-			if (!ok || !tagged) && row["networkgroup"] != "WAN" && row["networkgroup"] != "WAN2" {
+			if (!ok || !tagged) && !wan {
 				return nil, netip.Prefix{}, false
 			}
-			if raw := asString(row["ip_subnet"]); raw != "" {
-				p, e := netip.ParsePrefix(raw)
+			raw, present := row["ip_subnet"]
+			value, isString := raw.(string)
+			if present && !isString {
+				return nil, netip.Prefix{}, false
+			}
+			if value != "" {
+				p, e := netip.ParsePrefix(value)
 				if e != nil || !p.Addr().Is4() {
 					return nil, netip.Prefix{}, false
 				}
