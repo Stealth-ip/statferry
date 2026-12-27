@@ -96,11 +96,12 @@ func (c *Client) NetworkLANSessionGeneration(now time.Time) uint64 {
 
 // ConfigureObservedAccounting installs a fresh-only callback on the bound
 // gateway. It never runs on the companion or before adopted authentication.
-func (c *Client) ConfigureObservedAccounting(rows func(time.Time, telemetry.Snapshot) []telemetry.ConntrackTotal) error {
-	if c.networkAPI == nil || rows == nil || c.observedAccounting != nil {
+func (c *Client) ConfigureObservedAccounting(rows func(time.Time, telemetry.Snapshot) []telemetry.ConntrackTotal, wait func(context.Context, time.Duration)) error {
+	if c.networkAPI == nil || rows == nil || wait == nil || c.observedAccounting != nil {
 		return errNetworkProof
 	}
 	c.observedAccounting = rows
+	c.observedAccountingWait = wait
 	return nil
 }
 

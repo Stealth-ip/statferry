@@ -194,11 +194,15 @@ download/upload counters; these do not represent physical interface
 rates or Proxmox node-wide totals.
 
 The HTTPS proof and source evidence expire within five seconds; no stale
-accounting frame is repeated. The existing polling and inform intervals
-are unchanged (for example, 10s source poll and 5s inform may have ordinary
-frames without accounting). Do not shorten normal polling without
+accounting frame is repeated. The configured polling and inform intervals are unchanged. Only an
+already authenticated gateway's normal scheduled inform may wait for an
+in-flight accounting sample or next source generation, at most half its
+inform interval and never more than three seconds. This does not add
+inform requests or extend the five-second evidence limit (for example,
+10s source poll and 5s inform may still have ordinary frames without
+accounting). Do not shorten normal polling without
 considering router load. A failing optional proof/sample never blocks
-base telemetry; category transitions and comparable client counts are
+base source polling or other devices; category transitions and comparable client counts are
 logged without identities. `-doctor` validates local secret/CA access
 and existing source telemetry only, does not contact the controller or
 fetch connection rows, and cannot prove the View Only role or native

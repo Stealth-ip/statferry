@@ -223,3 +223,5 @@ counter reset, Wi-Fi client classification or real RouterOS field
 availability. Validate these before a candidate release.
 
 RouterOS API property absence is explicit: a field requested in `.proplist` but absent has no value (see [RouterOS API Queries](https://help.mikrotik.com/docs/spaces/ROS/pages/47579160/API)). The exact batch count and data predicates also require a missing `connection-mark`, empty value, or `no-mark`; returned explicit marks invalidate that interval. This supports the actual unmarked RouterOS response without treating any other missing field as known.
+
+To avoid an equal-cadence source/inform phase lock, the optional gateway can wait once at its already scheduled successful adopted inform for current worker completion (at most half the configured interval, maximum three seconds). No extra inform or source requests, no extension of freshness; retry/adoption, non-opted-in devices and other source/companion polls are unchanged.

@@ -26,23 +26,26 @@ type accountingWork struct {
 	valid    bool
 }
 type observedAccounting struct {
-	mu          sync.Mutex
-	wake        chan struct{}
-	latest      accountingWork
-	output      accountingWork
-	rows        []telemetry.ConntrackTotal
-	outputEpoch uint64
-	outputScope uint64
-	source      accountingSource
-	proof       accountingProof
-	totals      *telemetry.ConntrackTotals
-	logger      *slog.Logger
-	status      string
-	lastStatus  map[string]time.Time
+	mu              sync.Mutex
+	wake            chan struct{}
+	changed         chan struct{}
+	completedSerial uint64
+	consumedSerial  uint64
+	latest          accountingWork
+	output          accountingWork
+	rows            []telemetry.ConntrackTotal
+	outputEpoch     uint64
+	outputScope     uint64
+	source          accountingSource
+	proof           accountingProof
+	totals          *telemetry.ConntrackTotals
+	logger          *slog.Logger
+	status          string
+	lastStatus      map[string]time.Time
 }
 
 func newObservedAccounting(source accountingSource, proof accountingProof, maxGap time.Duration, logger *slog.Logger) *observedAccounting {
-	return &observedAccounting{source: source, proof: proof, totals: telemetry.NewConntrackTotals(maxGap), wake: make(chan struct{}, 1), logger: logger, lastStatus: map[string]time.Time{}}
+	return &observedAccounting{source: source, proof: proof, totals: telemetry.NewConntrackTotals(maxGap), wake: make(chan struct{}, 1), changed: make(chan struct{}), logger: logger, lastStatus: map[string]time.Time{}}
 }
 func (a *observedAccounting) offer(snapshot telemetry.Snapshot, valid bool) {
 	a.mu.Lock()
@@ -51,12 +54,63 @@ func (a *observedAccounting) offer(snapshot telemetry.Snapshot, valid bool) {
 	a.rows = nil
 	a.outputEpoch = 0
 	a.outputScope = 0
+	a.signalLocked()
 	a.mu.Unlock()
 	select {
 	case a.wake <- struct{}{}:
 	default:
 	}
 }
+
+// signalLocked broadcasts progress without a lost wakeup between inspecting
+// a serial and subscribing. Only the normal worker performs source I/O.
+func (a *observedAccounting) signalLocked() {
+	close(a.changed)
+	a.changed = make(chan struct{})
+}
+func (a *observedAccounting) finish(serial uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if serial > a.completedSerial {
+		a.completedSerial = serial
+		a.signalLocked()
+	}
+}
+
+// awaitScheduledInform is a bounded handoff at the existing gateway timer.
+// It neither performs source I/O nor consumes rows. A single anchored bound
+// applies even if a new poll supersedes pending work. The caller recomputes
+// its snapshot/time and all proof gates after returning.
+func (a *observedAccounting) awaitScheduledInform(ctx context.Context, bound time.Duration) {
+	if bound <= 0 || ctx.Err() != nil {
+		return
+	}
+	deadline := time.Now().Add(bound)
+	timer := time.NewTimer(bound)
+	defer timer.Stop()
+	for {
+		if ctx.Err() != nil || !time.Now().Before(deadline) {
+			return
+		}
+		a.mu.Lock()
+		work := a.latest
+		age := time.Since(work.snapshot.ObservedAt)
+		freshComplete := work.serial != 0 && a.completedSerial == work.serial && a.consumedSerial != work.serial && age >= 0 && age <= 5*time.Second
+		changed := a.changed
+		a.mu.Unlock()
+		if freshComplete {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			return
+		case <-changed:
+		}
+	}
+}
+
 func (a *observedAccounting) current(serial uint64) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -99,58 +153,61 @@ func (a *observedAccounting) run(ctx context.Context) {
 			a.totals.Gap()
 		}
 		previous = work.serial
-		if !work.valid || !a.current(work.serial) {
-			a.report(ctx, "source observation unavailable", 0)
-			a.totals.Gap()
-			continue
-		}
-		epoch := a.proof.NetworkLANSessionGeneration(time.Now())
-		if epoch != previousAuth {
-			a.totals.Gap()
-		}
-		previousAuth = epoch
-		if epoch == 0 {
-			a.report(ctx, "waiting for accepted paired session", 0)
-			a.totals.Gap()
-			continue
-		}
-		if !a.proof.VerifyNetworkLAN(ctx, work.snapshot) {
-			a.report(ctx, "native LAN proof unavailable", 0)
-			a.totals.Gap()
-			continue
-		}
-		counterScope := a.proof.NetworkLANCounterScope()
-		verified := func() bool {
-			now := time.Now()
-			return ctx.Err() == nil && a.current(work.serial) && a.proof.NetworkLANSessionGeneration(now) == epoch && counterScope != 0 && a.proof.NetworkLANCounterScope() == counterScope && a.proof.NetworkLANVerified(now, work.snapshot)
-		}
-		if !verified() {
-			a.report(ctx, "native LAN proof withdrawn", 0)
-			a.totals.Gap()
-			continue
-		}
-		sample, err := a.source.SampleObservedConntrack(ctx, work.snapshot, verified)
-		if err != nil || !verified() || sample.Scope.LAN != work.snapshot.LANAssociation {
-			a.report(ctx, "bounded source evidence unavailable", 0)
-			a.totals.Gap()
-			continue
-		}
-		rows := a.totals.Observe(sample, counterScope)
-		if len(rows) == 0 {
-			a.report(ctx, "no comparable adjacent observations", 0)
-		} else {
-			a.report(ctx, "comparable totals ready", len(rows))
-		}
-		a.mu.Lock()
-		if a.latest.serial == work.serial {
-			a.output = work
-			a.rows = rows
-			a.outputEpoch = epoch
-			a.outputScope = counterScope
-		} else {
-			a.totals.Gap()
-		}
-		a.mu.Unlock()
+		func() {
+			defer a.finish(work.serial)
+			if !work.valid || !a.current(work.serial) {
+				a.report(ctx, "source observation unavailable", 0)
+				a.totals.Gap()
+				return
+			}
+			epoch := a.proof.NetworkLANSessionGeneration(time.Now())
+			if epoch != previousAuth {
+				a.totals.Gap()
+			}
+			previousAuth = epoch
+			if epoch == 0 {
+				a.report(ctx, "waiting for accepted paired session", 0)
+				a.totals.Gap()
+				return
+			}
+			if !a.proof.VerifyNetworkLAN(ctx, work.snapshot) {
+				a.report(ctx, "native LAN proof unavailable", 0)
+				a.totals.Gap()
+				return
+			}
+			counterScope := a.proof.NetworkLANCounterScope()
+			verified := func() bool {
+				now := time.Now()
+				return ctx.Err() == nil && a.current(work.serial) && a.proof.NetworkLANSessionGeneration(now) == epoch && counterScope != 0 && a.proof.NetworkLANCounterScope() == counterScope && a.proof.NetworkLANVerified(now, work.snapshot)
+			}
+			if !verified() {
+				a.report(ctx, "native LAN proof withdrawn", 0)
+				a.totals.Gap()
+				return
+			}
+			sample, err := a.source.SampleObservedConntrack(ctx, work.snapshot, verified)
+			if err != nil || !verified() || sample.Scope.LAN != work.snapshot.LANAssociation {
+				a.report(ctx, "bounded source evidence unavailable", 0)
+				a.totals.Gap()
+				return
+			}
+			rows := a.totals.Observe(sample, counterScope)
+			if len(rows) == 0 {
+				a.report(ctx, "no comparable adjacent observations", 0)
+			} else {
+				a.report(ctx, "comparable totals ready", len(rows))
+			}
+			a.mu.Lock()
+			if a.latest.serial == work.serial {
+				a.output = work
+				a.rows = rows
+				a.outputEpoch = epoch
+				a.outputScope = counterScope
+			} else {
+				a.totals.Gap()
+			}
+			a.mu.Unlock()
+		}()
 	}
 }
 
@@ -168,6 +225,7 @@ func (a *observedAccounting) take(now time.Time, snapshot telemetry.Snapshot) []
 	a.rows = nil
 	a.outputEpoch = 0
 	a.outputScope = 0
+	a.consumedSerial = work.serial
 	a.mu.Unlock()
 	if !a.current(work.serial) || epoch == 0 || scope == 0 || a.proof.NetworkLANSessionGeneration(now) != epoch || a.proof.NetworkLANCounterScope() != scope || !a.proof.NetworkLANVerified(now, snapshot) {
 		return nil

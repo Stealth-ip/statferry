@@ -46,6 +46,7 @@ type Client struct {
 	networkAPI             *NetworkAPI
 	apiSession             *apiSessionLiveness
 	observedAccounting     func(time.Time, telemetry.Snapshot) []telemetry.ConntrackTotal
+	observedAccountingWait func(context.Context, time.Duration)
 	started                time.Time
 	snapshot               func(time.Time) telemetry.Snapshot
 	portSpeedTrace         *portSpeedTrace
@@ -209,6 +210,12 @@ func (c *Client) Run(ctx context.Context, logger *slog.Logger, informInterval ti
 		case <-ctx.Done():
 			timer.Stop()
 		case <-timer.C:
+		}
+		// Optional gateway accounting may complete just after the normal
+		// inform timer (especially equal source/inform periods). Wait once,
+		// bounded, without increasing request cadence or extending freshness.
+		if ctx.Err() == nil && !failed && c.observedAccountingWait != nil && c.NetworkLANSessionGeneration(time.Now()) != 0 {
+			c.observedAccountingWait(ctx, min(informInterval/2, 3*time.Second))
 		}
 	}
 	return nil

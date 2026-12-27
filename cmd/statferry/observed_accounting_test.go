@@ -21,6 +21,7 @@ import (
 
 	wire "github.com/jamesbraid/unifi-emu/inform"
 	"statferry/internal/profile"
+	"statferry/internal/telemetry"
 )
 
 func TestCompactObservedAccountingNativeGateEndToEnd(t *testing.T) {
@@ -346,4 +347,113 @@ func TestObservedAccountingStatusDeduplicatedAndBounded(t *testing.T) {
 	if strings.Count(log.String(), "observed accounting status") != 2 || !strings.Contains(log.String(), `"comparable_clients":3`) || strings.Contains(log.String(), `"comparable_clients":99`) {
 		t.Fatal("transition logs repeated or emitted wrong count")
 	}
+}
+
+func TestObservedAccountingScheduledHandoff(t *testing.T) {
+	fresh := func() telemetry.Snapshot {
+		return telemetry.Snapshot{ObservedAt: time.Now(), Freshness: telemetry.Fresh}
+	}
+	newWorker := func() *observedAccounting { return newObservedAccounting(nil, nil, time.Minute, nil) }
+	wait := func(w *observedAccounting, ctx context.Context, d time.Duration) <-chan struct{} {
+		done := make(chan struct{})
+		go func() { w.awaitScheduledInform(ctx, d); close(done) }()
+		return done
+	}
+	assertWaiting := func(t *testing.T, done <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-done:
+			t.Fatal("premature handoff")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	assertDone := func(t *testing.T, done <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("handoff stuck")
+		}
+	}
+	t.Run("completed before subscription, including empty", func(t *testing.T) {
+		w := newWorker()
+		w.offer(fresh(), true)
+		w.finish(1)
+		assertDone(t, wait(w, t.Context(), time.Second))
+	})
+	t.Run("pending then completed after subscription", func(t *testing.T) {
+		w := newWorker()
+		w.offer(fresh(), true)
+		done := wait(w, t.Context(), time.Second)
+		assertWaiting(t, done)
+		w.finish(1)
+		assertDone(t, done)
+	})
+	t.Run("superseded completion must not release current", func(t *testing.T) {
+		w := newWorker()
+		w.offer(fresh(), true)
+		done := wait(w, t.Context(), time.Second)
+		assertWaiting(t, done)
+		w.offer(fresh(), true)
+		w.finish(1)
+		assertWaiting(t, done)
+		w.finish(2)
+		assertDone(t, done)
+	})
+	t.Run("consumed serial waits for next", func(t *testing.T) {
+		w := newWorker()
+		w.offer(fresh(), true)
+		w.finish(1)
+		w.mu.Lock()
+		w.consumedSerial = 1
+		w.mu.Unlock()
+		done := wait(w, t.Context(), time.Second)
+		assertWaiting(t, done)
+		w.offer(fresh(), true)
+		assertWaiting(t, done)
+		w.finish(2)
+		assertDone(t, done)
+	})
+	t.Run("stale completion cannot release", func(t *testing.T) {
+		w := newWorker()
+		s := fresh()
+		s.ObservedAt = s.ObservedAt.Add(-6 * time.Second)
+		w.offer(s, true)
+		w.finish(1)
+		done := wait(w, t.Context(), time.Second)
+		assertWaiting(t, done)
+		w.offer(fresh(), true)
+		w.finish(2)
+		assertDone(t, done)
+	})
+	t.Run("failure terminal progress", func(t *testing.T) {
+		w := newWorker()
+		w.offer(fresh(), false)
+		done := wait(w, t.Context(), time.Second)
+		assertWaiting(t, done)
+		w.finish(1)
+		assertDone(t, done)
+	})
+	t.Run("bounded even when superseded", func(t *testing.T) {
+		w := newWorker()
+		w.offer(fresh(), true)
+		start := time.Now()
+		done := wait(w, t.Context(), 50*time.Millisecond)
+		assertWaiting(t, done)
+		w.offer(fresh(), true)
+		assertWaiting(t, done)
+		assertDone(t, done)
+		if time.Since(start) > 500*time.Millisecond {
+			t.Fatal("bound extended")
+		}
+	})
+	t.Run("cancellation", func(t *testing.T) {
+		w := newWorker()
+		w.offer(fresh(), true)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := wait(w, ctx, time.Second)
+		assertWaiting(t, done)
+		cancel()
+		assertDone(t, done)
+	})
 }
