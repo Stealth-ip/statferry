@@ -118,6 +118,19 @@ controller topology and cache behavior still require acceptance at the
 actual site; the synthetic test proves wire behavior, not a particular
 physical network. The original gateway-only configuration remains valid.
 
+A newer compact paired-gateway build can describe the existing logical
+UXG LAN interface when the same poll confirms one running mapped bridge,
+one directly assigned IPv4 host prefix and one matching directly connected
+active main-table route. It uses a bounded read-only address query; missing,
+denied, ambiguous or stale evidence withdraws that description. This
+does not change the controller management/adoption identity or the WAN,
+declare a physical link speed, or publish LAN/client byte counters.
+The RouterOS prefix is source evidence, not proof that the controller
+has a corresponding native network. A future client-accounting feature
+must independently verify that network, fail closed on mismatch, and
+respect the existing source ownership rules. Legacy and switch-only
+configuration behavior is unchanged.
+
 With PVE guests, the explicit same-site `client_ownership: pve-preferred`
 option prevents upstream forwarding observations from competing with the
 logical guest association, with the same accepted-omission safeguards.

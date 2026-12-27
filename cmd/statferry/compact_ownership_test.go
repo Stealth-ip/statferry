@@ -96,7 +96,7 @@ func testCompactPreferredClientOwnership(t *testing.T, paired bool) {
 	adopts := map[string]int{}
 	devices := map[string]string{}
 	linked := map[string]bool{}
-	wanMeasured := false
+	wanMeasured, lanAssociationMeasured := false, false
 	routerRejected, pveRejected, pveWithheld, routerWithheld := 0, 0, 0, 0
 	var controllerURL atomic.Value
 	controller := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -150,10 +150,19 @@ func testCompactPreferredClientOwnership(t *testing.T, paired bool) {
 		}
 		found := map[string]bool{}
 		if paired && model == profile.GatewayFiber {
-			if rows, ok := msg["if_table"].([]any); ok && len(rows) == 1 {
-				w := rows[0].(map[string]any)
-				if w["ip"] == "1.1.1.15" && w["rx_bytes"] == float64(23) && w["tx_bytes"] == float64(13) {
-					wanMeasured = true
+			if table, ok := msg["if_table"].([]any); ok {
+				for _, raw := range table {
+					w := raw.(map[string]any)
+					if w["ip"] == "1.1.1.15" && w["rx_bytes"] == float64(23) && w["tx_bytes"] == float64(13) {
+						wanMeasured = true
+					}
+					if w["name"] == "eth5" {
+						if w["ip"] != "192.0.2.1" || w["netmask"] != "255.255.255.0" || w["up"] != true || w["mac"] != mac || msg["ip"] != "192.0.2.2" || w["rx_bytes"] != nil || w["tx_bytes"] != nil || w["speed"] != nil {
+							t.Error("incorrect logical LAN association")
+						} else {
+							lanAssociationMeasured = true
+						}
+					}
 				}
 			}
 		}
@@ -337,7 +346,7 @@ sources:
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if paired && (adopts[profile.GatewayFiber] != 1 || !linked[profile.GatewayFiber] || !linked[profile.Flex25G8PoE] || !wanMeasured) {
+	if paired && (adopts[profile.GatewayFiber] != 1 || !linked[profile.GatewayFiber] || !linked[profile.Flex25G8PoE] || !wanMeasured || !lanAssociationMeasured) {
 		t.Error("paired gateway missing reciprocal logical topology")
 	}
 	if adopts[profile.Flex25G8PoE] != 1 || adopts[profile.Switch48G2] != 1 {

@@ -110,6 +110,9 @@ func buildGatewayPayload(record identity.Record, key string, ports []config.Port
 		}
 	}
 	if record.Session.Adopted && !synthetic {
+		if peerMAC != "" {
+			populateLANAssociation(fields, record.MAC, measured.LANAssociation)
+		}
 		for _, port := range ports {
 			if port.Role == "lan" && (port.Slot != gatewayProfile.LogicalUplink || (!virtualWAN && peerMAC == "")) {
 				appendObservedLLDP(fields, measured, now, port.CounterSource, port.Slot, record.MAC, peerMAC)

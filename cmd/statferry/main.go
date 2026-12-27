@@ -322,6 +322,9 @@ func runMeasuredPrepared(ctx context.Context, settings config.Config, state, com
 	if autoMapping != nil {
 		collector.ObserveAutoMapping(*autoMapping)
 	}
+	if ownership != nil && autoMapping != nil && companionState != nil && settings.Companion != nil && settings.Companion.LogicalUplink != nil {
+		collector.ObserveCompactLANAssociation()
+	}
 	identities := []string{state.Current().MAC}
 	if companionState != nil {
 		collector.ObserveCompanionLAN(settings.Companion.Ports, settings.Ports)
@@ -419,6 +422,9 @@ func runMeasuredPrepared(ctx context.Context, settings config.Config, state, com
 	workers.Go(func() {
 		failed := false
 		collector.Run(pollCtx, func(sample telemetry.Sample, err error) {
+			if err != nil {
+				sample.LANAssociation = telemetry.LANAssociation{}
+			}
 			if ownerID != "" && err != nil {
 				sample.WiredClients = nil
 			}
