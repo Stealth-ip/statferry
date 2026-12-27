@@ -37,8 +37,11 @@ func (s ControllerAPI) URL() (*url.URL, error) {
 	return u, nil
 }
 func (s ControllerAPI) Key() (string, error) {
+	if !compactPath(s.KeyFile) {
+		return "", errors.New("compact controller.api.key_file must be an absolute safe path")
+	}
 	key, ok := readSecretFile(s.KeyFile)
-	if !compactPath(s.KeyFile) || !ok || len(key) > 1024 {
+	if !ok || len(key) > 1024 {
 		return "", errors.New("compact controller.api.key_file must contain a bounded readable API key")
 	}
 	for _, c := range key {

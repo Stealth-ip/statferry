@@ -25,6 +25,10 @@ import (
 var errNetworkProof = errors.New("controller native LAN API proof unavailable")
 var networkUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
+func validNetworkUUID(id string) bool {
+	return id != "00000000-0000-0000-0000-000000000000" && networkUUID.MatchString(id)
+}
+
 const networkAPIPageSize = 25
 const networkAPIByteLimit = 1 << 20
 const networkAPIMaxResponse = 256 << 10
@@ -36,9 +40,9 @@ type networkAPIHints struct {
 	binding                      nativeProofBinding
 }
 type networkAPIEvidence struct {
-	binding nativeProofBinding
-	prefix  netip.Prefix
-	at      time.Time
+	binding     nativeProofBinding
+	association telemetry.LANAssociation
+	at          time.Time
 }
 
 type NetworkAPI struct {
@@ -160,7 +164,7 @@ func matchingPair(rows []any, b nativeProofBinding) (g, p string, ok bool) {
 	for _, v := range rows {
 		row := asObject(v)
 		id, mac := asString(row["id"]), asString(row["macAddress"])
-		if !networkUUID.MatchString(id) || seen[id] || row["state"] != "ONLINE" || row["supported"] != true {
+		if !validNetworkUUID(id) || seen[id] || row["state"] != "ONLINE" || row["supported"] != true {
 			return "", "", false
 		}
 		seen[id] = true
@@ -184,7 +188,7 @@ func matchingPair(rows []any, b nativeProofBinding) (g, p string, ok bool) {
 
 func networkDefault(row map[string]any, id string) bool {
 	vlan, ok := networkInt(row["vlanId"])
-	return networkUUID.MatchString(id) && row["id"] == id && row["default"] == true && row["enabled"] == true && row["management"] == "GATEWAY" && ok && vlan == 1
+	return validNetworkUUID(id) && row["id"] == id && row["default"] == true && row["enabled"] == true && row["management"] == "GATEWAY" && ok && vlan == 1
 }
 func networkPrefix(row map[string]any, id string) (netip.Prefix, bool) {
 	if !networkDefault(row, id) {
@@ -214,7 +218,7 @@ func (a *NetworkAPI) discover(ctx context.Context, b *networkReadBudget, bind na
 	seen := map[string]bool{}
 	for _, v := range sites {
 		id := asString(asObject(v)["id"])
-		if !networkUUID.MatchString(id) || seen[id] {
+		if !validNetworkUUID(id) || seen[id] {
 			return networkAPIHints{}, errNetworkProof
 		}
 		seen[id] = true
@@ -310,7 +314,7 @@ func (a *NetworkAPI) Verify(parent context.Context, gateway, peer identity.Recor
 	if err == nil && ctx.Err() == nil && freshLAN(snapshot, complete) && prefix == snapshot.LANAssociation.IPv4 {
 		a.hints = h
 		// Proof age begins before the first request, not at completion.
-		a.evidence = networkAPIEvidence{binding: bind, prefix: prefix, at: now}
+		a.evidence = networkAPIEvidence{binding: bind, association: snapshot.LANAssociation, at: now}
 		return true
 	}
 	a.hints = networkAPIHints{}
@@ -322,7 +326,7 @@ func (a *NetworkAPI) Verified(now time.Time, gateway, peer identity.Record, snap
 	defer a.mu.Unlock()
 	b, ok := makeNativeProofBinding(gateway, peer)
 	e := a.evidence
-	if !ok || b != e.binding || e.at.IsZero() || now.Before(e.at) || now.Sub(e.at) > 5*time.Second || !freshLAN(snapshot, now) || e.prefix != snapshot.LANAssociation.IPv4 {
+	if !ok || b != e.binding || e.at.IsZero() || now.Before(e.at) || now.Sub(e.at) > 5*time.Second || !freshLAN(snapshot, now) || e.association != snapshot.LANAssociation {
 		a.evidence = networkAPIEvidence{}
 		return false
 	}

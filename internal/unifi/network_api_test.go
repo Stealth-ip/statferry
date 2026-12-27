@@ -300,3 +300,15 @@ func TestAPISessionLivenessDoesNotProveLAN(t *testing.T) {
 		t.Fatal("peer config change retained liveness")
 	}
 }
+
+func TestNetworkAPIRejectsChangedBridge(t *testing.T) {
+	_, a := apiSetup(t, func(w http.ResponseWriter, r *http.Request) { apiHandler(t, w, r, "") })
+	g, p, s := proofFixtures(time.Now())
+	if !a.Verify(t.Context(), g, p, s) {
+		t.Fatal("proof missing")
+	}
+	s.LANAssociation.Bridge = "different-bridge"
+	if a.Verified(time.Now(), g, p, s) {
+		t.Fatal("identical prefix on another source bridge retained proof")
+	}
+}
