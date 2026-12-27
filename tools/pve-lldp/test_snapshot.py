@@ -69,6 +69,48 @@ class Snapshot(unittest.TestCase):
         got = self.parse(doc)
         self.assertIn(r'port_id="jack\"3\\A",port_description=""', got)
 
+    def test_live_members_override_pending_single_port_configuration(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            bridge = root / "vmbr0"
+            (bridge / "brif").mkdir(parents=True)
+
+            def add(name, physical, info):
+                member = root / name
+                member.mkdir()
+                (member / "brport").mkdir()
+                if physical:
+                    (member / "device").mkdir()
+                (member / "master").symlink_to(bridge)
+                (bridge / "brif" / name).symlink_to(member / "brport")
+                return {"ifname": name, "master": "vmbr0", "linkinfo": info}
+
+            def remove(name):
+                (bridge / "brif" / name).unlink()
+
+            links = [add("eno1", True, {}),
+                     add("veth101i0", False, {"info_kind": "veth"}),
+                     add("fwpr107p0", False, {"info_kind": "veth"}),
+                     add("tap110i0", False, {"info_kind": "tun", "info_data": {"type": "tap"}})]
+            snapshot.verify_bridge_members(root, "vmbr0", "eno1", links)
+            # The API may already claim bridge_ports=eno1 while the old
+            # live configuration still carries a second physical path.
+            for name, physical, info in [
+                ("eno2", True, {}),
+                ("bond0", False, {"info_kind": "bond"}),
+                ("eno2.10", False, {"info_kind": "vlan"}),
+                ("tap111i0", True, {"info_kind": "tun", "info_data": {"type": "tap"}}),
+                ("fwpr111p0", False, {"info_kind": "vlan"}),
+                ("unknown0", False, {"info_kind": "veth"}),
+            ]:
+                with self.subTest(name=name):
+                    other = add(name, physical, info)
+                    with self.assertRaises(ValueError):
+                        snapshot.verify_bridge_members(root, "vmbr0", "eno1", links + [other])
+                    with self.assertRaises(ValueError):
+                        snapshot.verify_bridge_members(root, "vmbr0", "eno1", links)
+                    remove(name)
+
     def test_atomic_empty_replacement(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "statferry-lldp.prom"

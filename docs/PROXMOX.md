@@ -539,8 +539,9 @@ These steps are opt-in and run independently on each node:
    reader can write and the exporter can read. Keep any other exported files
    and the endpoint itself scoped to trusted local systems.
 3. The examples under [`tools/pve-lldp`](../tools/pve-lldp) use the host's
-   Python standard library and `lldpcli -f json0 show neighbors … details hidden`,
-   run once per timer without privileges or network access. Create a dedicated
+   Python standard library, a read-only local `ip` link query, and
+   `lldpcli -f json0 show neighbors … details hidden`, run once per timer
+   without privileges or IP sockets. Create a dedicated
    unprivileged user that can read the local lldpd neighbor table using the
    daemon's existing permissions. Do not make a restricted daemon control
    socket world-writable, add broad sudo, or grant packet or network privileges.
@@ -556,7 +557,10 @@ These steps are opt-in and run independently on each node:
    a working native topology link.
 
 The reader checks live local bridge membership, MAC and carrier before
-and after reading the lldpd table; it atomically replaces the metric with
+and after reading the lldpd table. Pending PVE interface configuration
+cannot substitute for live membership. Only recognized guest TAP/veth
+ports with confirmed kernel types are ignored; additional or unknown
+uplinks result in no observation. The reader atomically replaces the metric with
 an empty file when there is no unique valid observation. The schema is one
 `statferry_lldp_neighbor_snapshot_unixtime_seconds` gauge with labels
 `schema="1"`, `bridge`, `bridge_mac`, `ifname`, `chassis_subtype`,

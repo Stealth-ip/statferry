@@ -17,7 +17,8 @@ physical member of a Linux bridge. Use its read-only network inventory to
 verify configured membership, and a separate TLS-verified, fixed HTTPS
 node_exporter textfile request for the local lldpd observation. No PVE
 credentials reach this separate origin. The optional host reader checks
-kernel bridge membership and writes a minimal gauge atomically. No SSH,
+kernel bridge membership and writes a minimal gauge atomically. Pending
+PVE network configuration cannot override kernel member observations. No SSH,
 packet privileges for the reader, remote commands, or network configuration
 writes are introduced. Use a separate bounded poll and discard observations
 after 20 seconds without a fresh host inspection. Let lldpd age actual

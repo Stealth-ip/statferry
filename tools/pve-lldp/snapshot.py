@@ -16,20 +16,62 @@ IFACE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}")
 MAC = re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}")
 TTL = re.compile(r"[0-9]{1,5}")
 MAX_JSON = 256 * 1024
+TAP = re.compile(r"tap[0-9]+i[0-9]+")
+VETH = re.compile(r"(?:veth[0-9]+i[0-9]+|fwpr[0-9]+p[0-9]+)")
 
 
 def unicast(mac):
     return MAC.fullmatch(mac) and mac != "00:00:00:00:00:00" and not int(mac[:2], 16) & 1
 
 
+def verify_bridge_members(net_root, bridge, interface, rows):
+    parent = net_root / bridge
+    # PVE's API network list can reflect pending configuration. Compare live
+    # sysfs membership to kernel link types, not only the configured NIC name.
+    paths = {}
+    for entry in (parent / "brif").iterdir():
+        if len(paths) >= 1024 or not IFACE.fullmatch(entry.name):
+            raise ValueError("unsupported live bridge member inventory")
+        paths[entry.name] = entry
+    if interface not in paths or not isinstance(rows, list) or len(rows) != len(paths):
+        raise ValueError("unstable live bridge membership")
+    seen = set()
+    parent_path = parent.resolve(strict=True)
+    for row in rows:
+        name = row["ifname"]
+        if name not in paths or name in seen or row.get("master") != bridge:
+            raise ValueError("unstable live bridge membership")
+        seen.add(name)
+        member = net_root / name
+        if (paths[name].resolve(strict=True) != (member / "brport").resolve(strict=True) or
+                (member / "master").resolve(strict=True) != parent_path):
+            raise ValueError("unverified live bridge member")
+        info = row.get("linkinfo", {})
+        kind = info.get("info_kind")
+        device = (member / "device").exists()
+        if name == interface and device and kind is None:
+            continue
+        # Allow only PVE-shaped guest names with corroborated kernel types.
+        # An unrecognized virtual interface is not assumed to be a guest.
+        guest_tap = (TAP.fullmatch(name) and kind == "tun" and
+                     info.get("info_data", {}).get("type") == "tap")
+        guest_veth = VETH.fullmatch(name) and kind == "veth"
+        if name == interface or device or not (guest_tap or guest_veth):
+            raise ValueError("multiple or unknown physical bridge members")
+
+
 def host_binding(bridge, interface):
-    parent = Path("/sys/class/net") / bridge
-    link = Path("/sys/class/net") / interface
+    net_root = Path("/sys/class/net")
+    parent = net_root / bridge
+    link = net_root / interface
     if not ((parent / "bridge").is_dir() and (link / "device").exists()
             and (link / "master").resolve(strict=True) == parent.resolve(strict=True)
             and (parent / "brif" / interface).exists()
             and (link / "carrier").read_text().strip() == "1"):
         raise ValueError("unverified local bridge member")
+    rows = json.loads(read_command(["/usr/sbin/ip", "-j", "-d", "link", "show", "master", bridge], 1),
+                      object_pairs_hook=unique_keys)
+    verify_bridge_members(net_root, bridge, interface, rows)
     bridge_mac, own_mac = ((x / "address").read_text().strip().lower() for x in (parent, link))
     if not unicast(bridge_mac) or not unicast(own_mac):
         raise ValueError("invalid local MAC")
@@ -41,19 +83,22 @@ def file_limit():
     resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_JSON + 1, MAX_JSON + 1))
 
 
-def read_lldpd(interface):
+def read_command(args, deadline):
     with tempfile.TemporaryFile() as report:
-        subprocess.run(
-            ["/usr/sbin/lldpcli", "-f", "json0", "show", "neighbors", "ports",
-             interface, "details", "hidden"], stdin=subprocess.DEVNULL,
-            stdout=report, stderr=subprocess.DEVNULL, timeout=2, check=True,
-            preexec_fn=file_limit,
-        )
+        subprocess.run(args, stdin=subprocess.DEVNULL, stdout=report,
+                       stderr=subprocess.DEVNULL, timeout=deadline, check=True,
+                       preexec_fn=file_limit)
         report.seek(0)
         raw = report.read(MAX_JSON + 1)
     if len(raw) > MAX_JSON:
-        raise ValueError("oversized lldpd output")
+        raise ValueError("oversized local command output")
     return raw
+
+
+def read_lldpd(interface):
+    return read_command(
+        ["/usr/sbin/lldpcli", "-f", "json0", "show", "neighbors", "ports",
+         interface, "details", "hidden"], 2)
 
 
 def unique_keys(pairs):
