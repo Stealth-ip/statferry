@@ -240,7 +240,9 @@ sources:
 ```
 
 An override can specify `bridges`, `guest_ids`, `lxc_runtime`,
-`bridge_identity` or `uplink` with the same scope and validity rules
+`bridge_identity`, `uplink`, or optional `lldp`. For observed uplinks,
+see [PVE LLDP setup](PROXMOX.md#optional-observed-pve-uplink-lldp).
+Other overrides use the same scope and validity rules
 as the explicit PVE configuration. The bridge identity is an
 operator-verified declaration, and uplink a logical hint, not physical
 link measurements. Unknown fields, duplicate identifiers, conflicting

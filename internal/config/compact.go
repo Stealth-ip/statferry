@@ -64,6 +64,7 @@ type CompactNodeOverride struct {
 	GuestIDs       []int                  `yaml:"guest_ids"`
 	LXCRuntime     *ProxmoxLXCRuntime     `yaml:"lxc_runtime"`
 	Uplink         *PVEUplink             `yaml:"uplink"`
+	LLDP           *compactPVELLDP        `yaml:"lldp"`
 }
 type compactBridgeIdentity struct {
 	Bridge compactText `yaml:"bridge"`
@@ -445,6 +446,15 @@ func (c CompactConfig) validate() error {
 						return errors.New("compact bridge_identity requires the sole selected bridge and unique canonical unicast MAC")
 					}
 					bridgeMACs[string(b.MAC)] = true
+				}
+				if o.LLDP != nil {
+					var bridge string
+					if o.BridgeIdentity != nil {
+						bridge = string(o.BridgeIdentity.Bridge)
+					}
+					if err := o.LLDP.settings().validate(bridge); err != nil {
+						return err
+					}
 				}
 				if u := o.Uplink; u != nil {
 					flex, _ := profile.Lookup(profile.Flex25G8PoE)
