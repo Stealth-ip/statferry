@@ -42,6 +42,7 @@ type Collector struct {
 	wiredClients             config.WiredClients
 	bridgeClientEvidenceOnly bool
 	compactLANAssociation    bool
+	observedConntrack        *conntrackCapture
 	portSpeedSources         []string
 	poeSources               []string
 	poeExtendedSources       []string
@@ -167,6 +168,9 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 		return telemetry.Sample{}, ctx.Err()
 	}
 	defer func() { <-c.pollGate }()
+	if c.observedConntrack != nil {
+		c.observedConntrack.invalidate()
+	}
 	if err := ctx.Err(); err != nil {
 		return telemetry.Sample{}, err
 	}
@@ -459,6 +463,11 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 		finalOptionalFailed = conn.failed
 		if ctx.Err() != nil {
 			sample.LANAssociation = telemetry.LANAssociation{}
+		}
+	}
+	if c.observedConntrack != nil && !conn.failed && ctx.Err() == nil && resourceErr == nil && activeWANSource != "" && activeWANSource == c.wanLeaseSource {
+		if input, ok := makeConntrackInput(sample, arp, activeWANSource, c.wiredClients.UntaggedVLAN); ok && len(input.bindings) > 0 {
+			c.observedConntrack.capture(input)
 		}
 	}
 	if wiredIPv4Poll || len(c.wanSources) != 0 || c.wanMonitor != nil || finalOptionalFailed {
