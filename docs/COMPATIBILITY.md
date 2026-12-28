@@ -1,7 +1,7 @@
 # Compatibility
 
 StatFerry is experimental. The current stable release is
-[v0.1.0](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0).
+[v0.2.0](https://github.com/Stealth-ip/statferry/releases/tag/v0.2.0).
 The following targets and observed combinations are not a claim that any
 version matching a major version will work.
 
@@ -14,6 +14,14 @@ version matching a major version will work.
 | Container | Linux amd64 and arm64 | Both images can be built from the Dockerfile. Build success is not native runtime validation. |
 
 ## Evidence and limits
+
+- [v0.2.0 stable](https://github.com/Stealth-ip/statferry/releases/tag/v0.2.0)
+  is the exact tested RC2 image, no rebuild. Final amd64 isolated real-source
+  acceptance verified two PVE-only identities across RC1 → RC2, restart,
+  RC1 rollback and RC2 restoration, with positive native PVE rates on RC2.
+  Fresh mixed adoption and restart preserved four identities and accepted
+  sampled accounting; mixed PVE device graph rates remained zero in that
+  lab run. See [v0.2.0 release notes](RELEASE_NOTES.md#v020).
 
 - [v0.2.0-rc.2](https://github.com/Stealth-ip/statferry/releases/tag/v0.2.0-rc.2)
   exact image verified native WAN, mixed PVE topology and nonzero selected

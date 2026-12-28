@@ -71,6 +71,13 @@ conditional PUT. Do not run direct registry tag writers concurrently: not
 all registries guarantee compare-and-set semantics for conditional tag
 writes. Verify the resulting version alias/index and record the exact source
 and immutable index in the GitHub prerelease record (separate action). A release candidate does
-not replace stable `v0.1.0` or `latest`, does not change the stable Compose
+not replace any stable version or `latest`, does not change the stable Compose
 example, and does not authorize a deployment. Keep RC image and deployment
 pins explicit and separate from stable references.
+
+Stable v0.2.0 was explicitly approved and promoted from the existing
+RC2 index via a separate exact-digest release job. The stable/index and
+`latest` aliases match the tested artifact, previous version/RC aliases
+are unchanged, and a GitHub stable release points to the exact source
+commit. See the [release record](RELEASE_NOTES.md#v020); promotion does
+not authorize a production deployment.

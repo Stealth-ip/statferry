@@ -2,8 +2,8 @@
 
 Use `-doctor` before adoption to check the configured RouterOS API-SSL
 transport, current accounting mappings, available sensor readings, and
-basic reachability of the UniFi controller. It is available from RC3;
-older images such as RC2 do not include it. In the v0.2.0-rc.1
+basic reachability of the UniFi controller. It was introduced in
+v0.1.0-rc.3. In the v0.2.0
 [compact format](COMPACT_CONFIG.md), doctor validates both source types,
 scoped PVE discovery and visible guest/NIC counts, but is explicitly
 source-only: it makes no controller connection, inform, adoption, identity

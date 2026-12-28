@@ -2,12 +2,11 @@
 
 The [Compose example](../compose.yaml) is for a fresh installation with a
 separate gateway and Flex companion. It pins the same published multiarch
-GHCR v0.1.0 image as the [quick start](../README.md#3-validate-start-and-adopt).
-This checked-in Compose example stays on the **stable v0.1.0** legacy
-format; it does not run compact v3. For the separately versioned
-v0.2.0-rc.1 mixed preview, see [compact configuration](COMPACT_CONFIG.md)
-and use a dedicated fresh state volume, explicit RC image, and restricted
-network with the additional PVE trust/credential mounts.
+GHCR v0.2.0 image as the [quick start](../README.md#3-validate-start-and-adopt).
+This default Compose example retains the existing RouterOS-only legacy
+schema and separate gateway/Flex state volumes. For compact v3 with
+RouterOS and/or Proxmox, use the [separate compact installation](#compact-mixed-source-installation)
+with its own state root, CA files and credentials.
 A Docker Engine with the Compose v2 plugin is required. No Docker registry
 login is required. For switch-only mode, use the single-state-volume
 [Docker CLI quick start](../README.md#quick-start) instead.
@@ -185,3 +184,48 @@ this fresh example alongside it. For migration, stop the previous instance
 and explicitly configure Compose to reuse the actual existing volumes
 as external volumes with their exact names; preserve their mount paths and
 inform URL. Back up state first.
+
+## Compact mixed-source installation
+
+Use [compose.compact.yaml](../compose.compact.yaml) in a new private
+directory with the [compact v3 configuration](COMPACT_CONFIG.md). Both
+examples pin the same v0.2.0 image; the compact example uses a separate
+project and one writable state volume, not the existing legacy volumes.
+
+Save the compact document as `config.local.d/config.yaml` using the
+paths under `/run/config` and `/run/secrets` in the
+[README example](../README.md#v020-compact-mixed-source-configuration).
+Place the CA files in `config.local.d/` and only the needed mounted
+credential files in `secrets/`. For rootful Linux Docker, give container
+UID/GID 10001 read access to the files and directories while keeping
+credentials private. For example, after creating the files:
+
+```sh
+sudo chgrp 10001 config.local.d secrets
+chmod 0750 config.local.d secrets
+sudo chgrp 10001 config.local.d/config.yaml config.local.d/*.pem
+chmod 0640 config.local.d/config.yaml config.local.d/*.pem
+sudo chown 10001:10001 secrets/*
+sudo chmod 0400 secrets/*
+```
+
+Adjust host ownership for user-namespace mapping or rootless Docker.
+Only include relevant files; directory bind mounts are read-only but
+visible to the application. The examples publish no ports and do not
+enforce outbound network isolation.
+
+```sh
+docker compose -f compose.compact.yaml pull statferry
+docker compose -f compose.compact.yaml config --quiet
+docker compose -f compose.compact.yaml run --rm --no-deps check
+docker compose -f compose.compact.yaml run --rm --no-deps statferry -config /run/config/config.yaml -doctor
+docker compose -f compose.compact.yaml up -d statferry
+```
+
+Run doctor and startup only on the independently restricted test network.
+Adopt the intended devices in an isolated site. On update, keep the exact
+inform URL, source keys, profile/bridge identities and state volume.
+Stop before backing up or restoring state, and never use `down -v`.
+Use the explicit offline import and rollback procedures in
+[compact configuration](COMPACT_CONFIG.md) rather than pointing the new
+state root at unrelated legacy volumes.

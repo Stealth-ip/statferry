@@ -4,7 +4,8 @@ StatFerry shows MikroTik RouterOS telemetry in UniFi Network without replacing
 your router. It runs in a separate Docker container, reads RouterOS over
 API-SSL, and presents measurements in UniFi as a standalone virtual Flex 2.5G 8 PoE
 switch (recommended for native Wi-Fi activity), or a virtual UXG-Fiber gateway
-with an optional Flex companion.
+with an optional Flex companion. It can also represent audited Proxmox VE
+nodes and their VM/LXC network inventory as logical switches in the same process.
 
 > [!WARNING]
 > **Known WAN / Wi-Fi activity limitation:** On self-hosted UniFi OS Server
@@ -17,13 +18,13 @@ with an optional Flex companion.
 > missing or zero download/upload activity; previously reported rates could
 > remain frozen. Stopping StatFerry alone did not restore them. A gateway
 > path for client counters exists, but duplicating AP counters through it
-> risks double-counting traffic. The v0.2.0-rc.2 opt-in sampled RouterOS
+> risks double-counting traffic. The v0.2.0 opt-in sampled RouterOS
 > accounting path restored nonzero native live rates on sampled clients
 > in a tested mixed home network. Coverage is limited, and default gateway
 > behavior is unchanged; see [observed client traffic](docs/COMPACT_CONFIG.md#optional-observed-client-traffic).
 >
 > The [switch-only mode](docs/CONFIGURATION.md#switch-only-mode-rb5009)
-> is available in v0.1.0. On the same test controller,
+> is available since v0.1.0. On the same test controller,
 > a standalone Flex with a third-party gateway preserved live Wi-Fi rates,
 > but cannot provide the native UniFi WAN dashboard. Test in a separate site
 > before adoption; do not assume that stopping an already adopted UXG
@@ -41,15 +42,20 @@ For installations prioritizing native Wi-Fi client activity, see the
 [switch-only mode](docs/CONFIGURATION.md#switch-only-mode-rb5009).
 It omits virtual gateway features and does not change the physical router.
 
-## v0.2.0-rc.1: compact mixed-source preview
+## v0.2.0: compact mixed-source configuration
 
-The opt-in **v0.2.0-rc.1** prerelease adds a compact configuration for one
-StatFerry process to represent a MikroTik router and audited Proxmox nodes.
-For the published RC, use its explicit version tag
-`ghcr.io/stealth-ip/statferry:v0.2.0-rc.1` (pin the immutable digest from its
-[release record](https://github.com/Stealth-ip/statferry/releases/tag/v0.2.0-rc.1)).
-The stable `v0.1.0` image and `latest` remain separate; the stable quick
-start below is not a compact configuration example.
+[Stable v0.2.0](https://github.com/Stealth-ip/statferry/releases/tag/v0.2.0)
+supports an opt-in compact configuration for one StatFerry process to
+represent a MikroTik router and audited Proxmox nodes. It is the exact
+previously verified RC2 image, promoted without rebuilding:
+
+```text
+ghcr.io/stealth-ip/statferry:v0.2.0@sha256:de089dcae53736c9d06be74d1da0050713a954b1820ed05e6fd07dec748d3c77
+```
+
+Use the [compact Compose example](docs/COMPOSE.md#compact-mixed-source-installation)
+for this configuration. The RouterOS-only quick start below uses the
+same image and the existing unversioned schema.
 
 Example: one RB5009 as a UXG-Fiber gateway and one Proxmox API origin
 for the audited nodes in a cluster. The gateway has an aggregate LAN
@@ -98,16 +104,9 @@ Gateway requires a new identity/model and [explicit cutover/rollback](docs/COMPA
 not an import of the old switch MAC. No production or migration success
 is implied.
 
-### v0.2.0-rc.2: mixed topology and observed client traffic
+### Mixed topology and observed client traffic
 
-[Published prerelease](https://github.com/Stealth-ip/statferry/releases/tag/v0.2.0-rc.2),
-using the exact verified and home-tested SHA image (no rebuild):
-
-```text
-ghcr.io/stealth-ip/statferry:v0.2.0-rc.2@sha256:de089dcae53736c9d06be74d1da0050713a954b1820ed05e6fd07dec748d3c77
-```
-
-RC2 adds explicit paired gateway/Flex topology, logical PVE guest links,
+v0.2.0 includes explicit paired gateway/Flex topology, logical PVE guest links,
 IPv4 when verified, optional native PVE node-wide counters and nominal
 logical 1 GbE guest link highlighting. Optional standard host
 [lldpd TX-only](docs/PROXMOX.md#optional-native-lldp-advertisement-physical-unifi-parent)
@@ -127,14 +126,16 @@ This is not evidence of full traffic coverage, DPI/24-hour Internet
 Activity, all Wi-Fi or all PVE device graphs. No admin API key, FastTrack
 changes, host helper or Prometheus is required or permitted by this path.
 
-See the [RC2 release notes](docs/RELEASE_NOTES.md#v020-rc2) for exact
-artifact and evidence details. Stable, latest and RC1 remain unchanged.
+See the [v0.2.0 release notes](docs/RELEASE_NOTES.md#v020) for exact
+artifact, final acceptance and evidence details. Previous stable and
+RC tags remain available for rollback.
 
 ## Quick start
 
-The first stable version is [v0.1.0](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0).
-The instructions below use its pinned image. See the
-[release notes](docs/RELEASE_NOTES.md#v010) for verified scope and limitations.
+The current stable version is [v0.2.0](https://github.com/Stealth-ip/statferry/releases/tag/v0.2.0).
+The instructions below use its pinned image with the existing RouterOS-only
+configuration. See the [release notes](docs/RELEASE_NOTES.md#v020) for
+verified scope and limitations.
 
 ### 1. Prepare RouterOS and UniFi
 
@@ -194,10 +195,10 @@ polling:
 ```
 
 Choose the actual native VLAN rather than assuming VLAN 1. Omit the `switch`
-block if wired-client reporting is not needed. This v0.1.0 quick start assumes
+block if wired-client reporting is not needed. This RouterOS-only quick start assumes
 the RB5009 still routes. For an RB5009 that instead acts as a Layer 2 switch
 behind another router, see [explicit switch uplink](docs/CONFIGURATION.md#explicit-uplink-for-a-layer-2-switch)
-(available in source builds that include the feature, not in v0.1.0).
+(available in v0.2.0 and later, not in v0.1.0).
 
 For gateway-only mode, omit `mode` and `switch` and use the
 [gateway configuration guide](docs/CONFIGURATION.md#automatic-rb5009-mapping).
@@ -219,10 +220,10 @@ alternative.
 
 Pull the public, pinned Linux amd64/arm64 image from GitHub Container Registry
 (GHCR). No registry login is required. See the
-[`v0.1.0` release](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0).
+[`v0.2.0` release](https://github.com/Stealth-ip/statferry/releases/tag/v0.2.0).
 
 ```sh
-IMAGE=ghcr.io/stealth-ip/statferry:v0.1.0@sha256:2a9d7def804c98ba8166032831a4ca61d713752739bd5e343705eb8c6e67f8db
+IMAGE=ghcr.io/stealth-ip/statferry:v0.2.0@sha256:de089dcae53736c9d06be74d1da0050713a954b1820ed05e6fd07dec748d3c77
 docker pull "$IMAGE"
 ```
 
@@ -300,16 +301,16 @@ volume at a time.
 
 Current hardware preflight and synthetic controller evidence are not a
 general hardware/UI compatibility claim. See [compatibility](docs/COMPATIBILITY.md)
-and the [v0.1.0 release record](docs/RELEASE_NOTES.md#v010).
+and the [v0.2.0 release record](docs/RELEASE_NOTES.md#v020).
 
 See [optional configuration](docs/CONFIGURATION.md) for WAN, Flex and wired
 clients. See [compatibility](docs/COMPATIBILITY.md) and
 [release notes](docs/RELEASE_NOTES.md) to distinguish historical lab results
 from the published stable release.
 
-### Experimental Proxmox and compact RC
+### Proxmox and compact configuration (experimental)
 
-The compact preview and newer unreleased v0.2.0-rc.2 candidate contain an opt-in
+v0.2.0 contains an opt-in
 [Proxmox inventory projection](docs/PROXMOX.md) for PVE 9: represent each
 selected node as a virtual 48-port switch, map current VM/LXC NICs in
 numeric order and show eligible running configured MACs as logical wired
@@ -320,15 +321,15 @@ positions are recomputed. Optional QEMU TAP measurements and restricted
 read-only LXC namespace diagnostics are separate evidence. Version 3 can
 run up to eight independent PVE nodes with conservative logical
 ownership handoff; see the [multi-node configuration](docs/PROXMOX.md#multiple-nodes-in-one-process-version-3).
-This is not part of the pinned v0.1.0 quick start. It was tested on an
+This is separate from the RouterOS-only quick start and was tested on an
 isolated controller with scoped real two-node inventory; see the
 [compatibility evidence](docs/COMPATIBILITY.md).
 
-A separate [compact v3 configuration preview](docs/COMPACT_CONFIG.md)
+A separate [compact v3 configuration](docs/COMPACT_CONFIG.md)
 supports RouterOS and scoped Proxmox auto-discovery in one process,
 independent reconciliation and source-only read-only `-doctor`.
-Compact RouterOS defaults to a single switch or gateway primary; newer
-post-RC1 SHA builds support an [explicit paired LAN companion](docs/COMPACT_CONFIG.md#optional-gateway-lan-companion-post-rc1-sha-builds).
+Compact RouterOS defaults to a single switch or gateway primary; v0.2.0
+supports an [explicit paired LAN companion](docs/COMPACT_CONFIG.md#optional-gateway-lan-companion-post-rc1-sha-builds).
 Switch/companion wired clients are explicit opt-in. Default disputed client suppression and
 optional same-site PVE-preferred ownership wait for verified prior
 omission. Use a fresh state root and isolated lab. For compatible

@@ -3,21 +3,22 @@
 Start with the [gateway quick start](../README.md#quick-start). Enable or
 validate one optional feature at a time in the test site.
 
-## Compact configuration preview
+## Compact configuration (v0.2.0)
 
 A new [compact version 3 schema](COMPACT_CONFIG.md) combines a shared
 controller with named sources and generic mounted-file authentication.
 Compact RouterOS and Proxmox sources support independent runtime and
 source-only read-only `-doctor`, including scoped PVE auto-discovery.
-The compact RouterOS primary is switch or aggregate gateway only;
-see the [gateway + Proxmox example](COMPACT_CONFIG.md#minimal-gateway--proxmox-example)
-for v0.2.0-rc.1. A switch-to-gateway model change requires a separate
+The compact RouterOS primary is a switch or aggregate gateway, with an
+[optional paired LAN companion](COMPACT_CONFIG.md#optional-gateway-lan-companion-post-rc1-sha-builds).
+See the [gateway + Proxmox example](COMPACT_CONFIG.md#minimal-gateway--proxmox-example)
+for v0.2.0. A switch-to-gateway model change requires a separate
 [fresh-state cutover](COMPACT_CONFIG.md#switch-only-to-gateway-is-a-profile-change),
 not reusing the old switch identity.
 Switch wired clients are opt-in with coordinated default suppression
 and optional same-site PVE preference. Existing formats and adoption
 state are unchanged;
-use a fresh dedicated state root for the preview, or the explicit
+use a fresh dedicated state root for compact configuration, or the explicit
 [offline identity import](COMPACT_CONFIG.md#offline-import-of-compatible-existing-identities)
 for compatible old switch/PVE configurations.
 
@@ -259,7 +260,7 @@ Do not run both services with the same identity concurrently.
 
 ### Explicit uplink for a Layer 2 switch
 
-This option is available in source builds that include it, not in v0.1.0.
+This option is available in v0.2.0, not in v0.1.0.
 When the RB5009 is physically bridged behind a separate router, use
 `switch.uplink` instead of route-based uplink discovery. For example, with
 RouterOS and UniFi settings as above:
