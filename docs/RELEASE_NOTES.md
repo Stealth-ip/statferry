@@ -1,5 +1,54 @@
 # Release notes
 
+## [v0.2.0](https://github.com/Stealth-ip/statferry/releases/tag/v0.2.0)
+
+Second stable release. Promoted the exact v0.2.0-rc.2 OCI index using
+[successful digest-only publication](https://github.com/Stealth-ip/statferry/actions/runs/52357074347)
+after explicit approval. No rebuild; `v0.2.0` and `latest` both resolve
+to the same immutable index. v0.1.0 and both v0.2.0 RC tags remain unchanged.
+
+```text
+ghcr.io/stealth-ip/statferry:v0.2.0@sha256:de089dcae53736c9d06be74d1da0050713a954b1820ed05e6fd07dec748d3c77
+```
+
+| Artifact | Digest |
+| --- | --- |
+| Source | `652fa5f3e1bd3781b239941f01d3b3bed1c395d3` |
+| OCI index | `sha256:de089dcae53736c9d06be74d1da0050713a954b1820ed05e6fd07dec748d3c77` |
+| Linux amd64 | `sha256:81d1fa5512fc97491b69b215c10c051c61491e0f8eb7bc0246bae00a35c8ad65` |
+| Linux arm64 | `sha256:d5dbbcd65b24838a3d0a77f42b8f851933947a3de8faa84faf5bab1611d48c96` |
+
+Includes all changes and limitations in the [RC2 record](#v020-rc2).
+The [compact v3 configuration](COMPACT_CONFIG.md) and [Compose examples](COMPOSE.md)
+now use the same stable image, retain the legacy RouterOS-only schema, and
+keep compact state separate. TP-Link and Docker sources remain future work.
+
+Final independent source security/correctness review found no release
+blocker; fresh internal race tests, targeted CLI race tests and go vet
+passed on the exact binary source. The final isolated amd64 Network
+11.1.61 real-source acceptance used exact extracted published RC1/RC2
+binaries and fresh lab identities, never production adoption state:
+
+- PVE-only: clean RC1 adoption, RC2 upgrade/restart, RC1 rollback and RC2
+  restoration retained both identities and working logical guest ports;
+  both PVE devices showed positive native DL/UL in RC2.
+- Mixed: fresh RC2 adoption of UXG-Fiber, Flex and two PVE nodes, 16
+  successful source-only doctor checks, native WAN and Flex link evidence,
+  and restart preserving all four identities. Observed sampled accounting
+  inform was accepted; mixed PVE native device graph rates remained zero in
+  this lab run. Earlier real home verification showed selected nonzero
+  client rates; full mixed-rate coverage is not claimed.
+- The real home configuration removed manual PVE uplink hints while
+  retaining verified bridge identities; optional Debian lldpd TX-only
+  produced both physical Mini parent LLDP entries. Cable-move and
+  post-reboot topology reconvergence remain unverified.
+
+All publishers were stopped cleanly and temporary lab access was removed.
+No native arm64 runtime, real guest lifecycle/migration, full traffic
+accounting, physical PVE slot speed or native WAN Speed Test is claimed.
+A future improvement is increasing backoff on persistent optional
+read-only controller proof mismatch; missing evidence remains omitted.
+
 ## v0.2.0-rc.2
 
 [Published prerelease](https://github.com/Stealth-ip/statferry/releases/tag/v0.2.0-rc.2).
@@ -14,7 +63,7 @@ and [digest-only promotion](https://github.com/Stealth-ip/statferry/actions/runs
 | Linux arm64 | `sha256:d5dbbcd65b24838a3d0a77f42b8f851933947a3de8faa84faf5bab1611d48c96` |
 
 The RC2 image is byte-identical to the exact previously published SHA index;
-no rebuild or stable/latest/RC1 promotion occurred.
+no rebuild or stable/latest/RC1 promotion occurred at that time.
 
 ### Changes
 
@@ -105,8 +154,8 @@ and remaining limits are in [compact configuration](COMPACT_CONFIG.md#verified-i
 and [compatibility](COMPATIBILITY.md). No production deployment or physical
 PVE parent links were established. Native Wi-Fi live rates can remain suppressed
 on the tested controller with an adopted virtual gateway, even when offline;
-native WAN Speed Test remains unsupported. Stable `v0.1.0` and `latest` are
-not promoted by this prerelease.
+native WAN Speed Test remains unsupported. This prerelease did not
+promote stable or `latest`.
 
 ## [v0.1.0](https://github.com/Stealth-ip/statferry/releases/tag/v0.1.0)
 

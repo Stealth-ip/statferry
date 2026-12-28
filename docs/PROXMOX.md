@@ -3,7 +3,7 @@
 The read-only Proxmox VE inventory and USL48 projection implement
 [ADR 0022](adr/0022-compiled-in-source-adapters.md) and the ordered logical
 inventory in [ADR 0023](adr/0023-stateless-proxmox-logical-inventory.md).
-The v0.2.0-rc.1 compact mixed-source preview can discover multiple audited
+The v0.2.0 compact mixed-source configuration can discover multiple audited
 nodes behind one verified API origin; see [compact configuration](COMPACT_CONFIG.md).
 In a real isolated Network 11.1.61 lab, two PVE 9 nodes reconnected with
 existing identities alongside a real RB5009 gateway. Four scoped running

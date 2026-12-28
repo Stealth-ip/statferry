@@ -16,7 +16,7 @@
   virtual Flex firmware metadata and version logging. The physical RB5009
   switch-only deployment restored Wi-Fi rates. See [release notes](docs/RELEASE_NOTES.md#v010).
 
-## Published v0.2.0-rc.2
+## Published v0.2.0 stable
 
 - Paired gateway/Flex and two audited PVE nodes passed isolated amd64
   mixed-site checks. The exact published RC2 image showed native WAN,
@@ -29,14 +29,17 @@
 - Optional standard host lldpd TX-only confirmed reciprocal LLDP at both
   physical Mini ports without manual uplink hints. Native arm64 runtime,
   cable-move reconvergence and real guest lifecycle remain unverified.
-- Stable, latest and RC1 are unchanged; see [RC2 release notes](docs/RELEASE_NOTES.md#v020-rc2).
+- Final real-source PVE-only upgrade, restart, rollback and restoration
+  retained both identities; mixed fresh adoption/restart retained all four.
+  Stable and latest use the exact RC2 OCI index without rebuilding, while
+  previous version/RC tags remain unchanged. See [v0.2.0 notes](docs/RELEASE_NOTES.md#v020).
 
 ## Next: expand validation
 
-- Exercise the exact stable image on an isolated real UniFi test site:
-  gateway/companion fresh adoption, restart, and upgrade/rollback with
-  protected state and preserved identities. Confirm native arm64 runtime
-  separately.
+- Expand exact-image acceptance to real guest lifecycle/migration, cable
+  moves and mixed-mode rollback with compatible state. Confirm native
+  arm64 runtime separately; improve retry backoff for repeated optional
+  controller proof failures.
 - Compare independent readings for physical WAN, LAN, PoE, SFP and wired
   clients against the UniFi UI. Confirm missing or ambiguous discovery
   evidence never selects a different WAN silently.

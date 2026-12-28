@@ -1,4 +1,4 @@
-# Compact version 3 configuration (v0.2.0-rc.1 preview)
+# Compact version 3 configuration (v0.2.0)
 
 The compact format is opt-in. Local `-check` validates the complete
 schema; `-doctor` and ordinary startup now support RouterOS and
@@ -8,14 +8,14 @@ cross-source client ownership are supported; both are explicitly scoped
 to eligible observations. An explicit offline migration tool preserves
 compatible existing switch/PVE identities. The compact mixed gateway and two-node PVE path has an isolated real
 source/controller acceptance record below; this is not a claim of general
-compatibility or live migration success. The compact schema is not supported
-by the stable v0.1.0 image. After publication, use the explicit
-`ghcr.io/stealth-ip/statferry:v0.2.0-rc.1` tag and pin its verified digest
-from the release record, rather than `latest`.
+compatibility or live migration success. The compact schema is supported
+by v0.2.0, not v0.1.0. Pin the published stable image:
+`ghcr.io/stealth-ip/statferry:v0.2.0@sha256:de089dcae53736c9d06be74d1da0050713a954b1820ed05e6fd07dec748d3c77`.
+See the [compact Compose installation](COMPOSE.md#compact-mixed-source-installation).
 
 The existing unversioned RouterOS, version 2 and version 3
 `instances` formats continue to work as before. Use a fresh, dedicated
-state root and an isolated controller site for this preview. Do not
+state root and an isolated controller site for this format. Do not
 point a fresh compact state root at an existing deployment or run both
 old and new representations simultaneously. Use the explicit offline
 migration procedure below if importing compatible identities and
@@ -84,8 +84,8 @@ accepted. Legacy formats retain their existing explicit options.
 
 ### Optional gateway LAN companion (post-RC1 SHA builds)
 
-The original v0.2.0-rc.1 image does not support this option. A newer
-verified build can use the same read-only RB5009 poll for the gateway WAN
+The original v0.2.0-rc.1 image does not support this option. v0.2.0
+can use the same read-only RB5009 poll for the gateway WAN
 and a separate USWED37 LAN projection rather than an aggregate LAN
 counter. The source key, gateway profile, binding and adoption identity
 stay unchanged. Example (use your verified bridge MAC, not this example):
@@ -118,7 +118,7 @@ controller topology and cache behavior still require acceptance at the
 actual site; the synthetic test proves wire behavior, not a particular
 physical network. The original gateway-only configuration remains valid.
 
-A newer compact paired-gateway build can describe the existing logical
+v0.2.0 compact paired-gateway mode can describe the existing logical
 UXG LAN interface when the same poll confirms one running mapped bridge,
 one directly assigned IPv4 host prefix and one matching directly connected
 active main-table route. It uses a bounded read-only address query; missing,
@@ -132,8 +132,9 @@ existing source ownership. Legacy and switch-only behavior is unchanged.
 
 ### Optional observed client traffic
 
-This is a v0.2.0-rc.2 **experimental opt-in** path, not part of the stable
-or RC1 image and not a claim of full native Wi-Fi/PVE traffic restoration.
+This is a v0.2.0 **experimental opt-in** path (introduced in v0.2.0-rc.2,
+not in v0.1.0 or v0.2.0-rc.1). It is not a claim of full native Wi-Fi/PVE
+traffic restoration.
 Use only after explicit native acceptance of the target controller.
 One compact paired RouterOS gateway is supported, with an explicit
 native VLAN 1 companion client scope and independent UniFi OS View Only
