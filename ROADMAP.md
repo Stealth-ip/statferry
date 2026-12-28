@@ -16,29 +16,19 @@
   virtual Flex firmware metadata and version logging. The physical RB5009
   switch-only deployment restored Wi-Fi rates. See [release notes](docs/RELEASE_NOTES.md#v010).
 
-## Unreleased v0.2.0-rc.2 candidate
+## Published v0.2.0-rc.2
 
-- Post-RC1 paired gateway/Flex and two real PVE nodes passed isolated
-  amd64 adoption, restart, rollback and restore checks with preserved
-  identities. WAN and logical guest link API evidence passed.
-  Native arm64 runtime and real guest start/stop/migration remain unverified.
-- A scoped operator snapshot confirmed logical guest highlights and IPv4
-  display. One-shot actual LLDP observations established both physical
-  PVE upstream Mini ports; continuous discovery is not established.
-- Optional native PVE node-wide counters require only the audited API,
-  not a persistent helper or external metrics service. PVE-only native
-  graph rates work. **Release blocker:** mixed UXG-Fiber + Flex + PVE
-  native PVE DL/UL remains zero despite valid counters on the inform
-  wire. Resolve and validate before promoting RC2.
-  Isolated synthetic tests found the controller can consume client-direction
-  cumulative counters from a correctly associated logical gateway LAN.
-  The LAN association itself needs current logical up evidence, not
-  fabricated PHY data. The compact paired LAN association is a first
-  step; safe real per-client accounting, controller network verification
-  and mixed native acceptance are still required. Do not label node-wide
-  PVE aggregate counters as routed per-MAC traffic.
-- Keep stable, latest and RC1 unchanged. See
-  [unreleased candidate notes](docs/RELEASE_NOTES.md#unreleased-v020-rc2-candidate).
+- Paired gateway/Flex and two audited PVE nodes passed isolated amd64
+  mixed-site checks. The exact published RC2 image showed native WAN,
+  topology and nonzero PVE/guest and Wi-Fi client live rates in a mixed
+  home network when opt-in observed accounting was enabled.
+- Optional bounded read-only RouterOS conntrack accounting uses dedicated
+  local UniFi OS View Only native LAN proof; this is sampled routed traffic,
+  not full coverage, DPI, PVE physical traffic or billing. No persistent
+  host helper or external metrics service is needed.
+- One-shot LLDP observations confirmed upstream Mini ports, not continuous
+  discovery. Native arm64 runtime and real guest lifecycle remain unverified.
+- Stable, latest and RC1 are unchanged; see [RC2 release notes](docs/RELEASE_NOTES.md#v020-rc2).
 
 ## Next: expand validation
 

@@ -1,12 +1,22 @@
 # Release notes
 
-## Unreleased v0.2.0-rc.2 candidate
+## v0.2.0-rc.2
 
-This records a tested post-RC1 SHA build, **not a published RC2 release**.
-Promotion remains deferred pending actual native mixed-source
-traffic acceptance; synthetic tests alone do not establish a fix. Stable and RC1 are unchanged.
+[Published prerelease](https://github.com/Stealth-ip/statferry/releases/tag/v0.2.0-rc.2).
+Exact source `652fa5f3e1bd3781b239941f01d3b3bed1c395d3`;
+[successful main CI](https://github.com/Stealth-ip/statferry/actions/runs/52182332190)
+and [digest-only promotion](https://github.com/Stealth-ip/statferry/actions/runs/52247632068).
 
-### Candidate changes
+| Artifact | Digest |
+| --- | --- |
+| OCI index | `sha256:de089dcae53736c9d06be74d1da0050713a954b1820ed05e6fd07dec748d3c77` |
+| Linux amd64 | `sha256:81d1fa5512fc97491b69b215c10c051c61491e0f8eb7bc0246bae00a35c8ad65` |
+| Linux arm64 | `sha256:d5dbbcd65b24838a3d0a77f42b8f851933947a3de8faa84faf5bab1611d48c96` |
+
+The RC2 image is byte-identical to the exact previously published SHA index;
+no rebuild or stable/latest/RC1 promotion occurred.
+
+### Changes
 
 - Explicit paired gateway/LAN companion, independent identities, and
   conservative client ownership across RouterOS and PVE.
@@ -24,7 +34,7 @@ traffic acceptance; synthetic tests alone do not establish a fix. Stable and RC1
   observations; child-side hints alone do not establish a numeric
   upstream port in the controller.
 
-- Unreleased optional compact paired RouterOS sampled client accounting:
+- Optional compact paired RouterOS sampled client accounting:
   independent verified HTTPS UniFi OS Network View Only session, exact
   matching site/native LAN and current source scope, bounded read-only
   conntrack counters, and fresh gateway LAN MAC-table publication only.
@@ -37,43 +47,32 @@ traffic acceptance; synthetic tests alone do not establish a fix. Stable and RC1
   with synthetic adopted device identities, reported one comparable
   routed-client observation, an authenticated accepted accounting inform,
   and nonzero native download/upload on one gateway-associated client
-  across two readbacks. Real home Wi-Fi and PVE device graphs, broader
-  coverage and candidate release acceptance remain pending.
+  across two readbacks.
 
-### Validation and release blocker
+### Validation and limitations
 
-Tested image:
-`ghcr.io/stealth-ip/statferry@sha256:d7cfbe816aa3bf8aef1adf2dddbcb39b6d59538856e5c0e5a1a70a62ffb0c333`
-(source `8b2beb7085ae5a8c52ce323f21d206eee7b552cd`;
-[successful CI](https://github.com/Stealth-ip/statferry/actions/runs/52146269433)).
-The exact image passed offline `-check` and read-only `-doctor`.
-An isolated amd64 Network 11.1.61 real-source test of a RB5009 gateway,
-its Flex LAN companion and two PVE nodes passed adoption, restart,
-rollback and restoration with preserved four-device identities,
-WAN and logical guest link evidence. Native v2 API observations do
-not prove visual UI rendering. Native arm64 runtime and real guest
-start/stop/migration remain unverified.
+An earlier isolated real-source amd64 mixed-site build passed adoption,
+restart, rollback and restoration preserving four identities, WAN and
+logical guest links. Earlier mixed-site native PVE rates remained zero
+despite valid node counters; PVE-only native rates were positive. The
+RC2 real-source lab with synthetic adopted identities then observed an
+accepted measured gateway accounting inform and one native routed client
+with both DL/UL. The exact RC2 image was subsequently deployed in a real
+home network, where visual native WAN, topology, both PVE nodes, selected
+LXC guests, and a Wi-Fi client's nonzero live download/upload were observed.
+This is a scoped positive result, not universal compatibility or coverage.
 
-A separate operator snapshot showed 11 active logical guest slots
-and 10 displayed guest IPv4 addresses. One-shot actual host LLDP
-observations confirmed both physical upstream Mini ports, not
-continuous discovery or measured physical uplink speed.
-
-- The same candidate gives nonzero device-level PVE download/upload
-  rates on an isolated PVE-only site.
-- **Unresolved:** a mixed UXG-Fiber + Flex + PVE site gives zero
-  native PVE DL/UL rates despite valid cumulative counters reaching
-  the inform wire. Do not interpret those zeros as no traffic.
-  RC2 publication is deferred pending resolution.
-- Repeated PVE cache frames can separately cause momentary zero rates;
-  no synthetic rate or counter smoothing is performed.
+- Opt-in observed accounting is a sampled lower bound of eligible public
+  IPv4 SNAT TCP/UDP, not full client accounting, DPI or 24-hour Internet
+  Activity. Missing or ambiguous evidence is withheld, not fabricated.
+- Repeated PVE cache frames and sparse/short-lived/offloaded flows may
+  lead to momentary zero or absent rates; no synthetic smoothing.
 - Physical port 48 speed, carrier and aggregate port traffic are not
-  inferred. Mini upstream numeric port depends on reciprocal LLDP
-  evidence. Gateway-mode Wi-Fi live rates and native WAN Speed Test
-  remain limitations on the tested controller. The experimental sampled
-  client-accounting path is not verified as restoring all native traffic;
-  sparse frames, resets, short-lived/offloaded flows and PVE physical
-  uplinks remain outside its claims.
+  inferred. Mini parent ports rely on reciprocal LLDP evidence; no
+  continuous helper is installed.
+- Gateway-mode Wi-Fi rates remain limited without the opt-in accounting;
+  native WAN Speed Test is unsupported. Native arm64 runtime and real
+  guest start/stop/migration remain unverified.
 
 See [Proxmox traffic evidence and limits](PROXMOX.md#optional-compact-node-aggregate-traffic)
 and [compact configuration](COMPACT_CONFIG.md).

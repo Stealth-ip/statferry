@@ -130,9 +130,9 @@ controller has a corresponding native network. The independent opt-in
 accounting path below verifies that network separately and respects
 existing source ownership. Legacy and switch-only behavior is unchanged.
 
-### Optional observed client traffic (unreleased)
+### Optional observed client traffic
 
-This is a post-RC1 **experimental opt-in** path, not part of the stable
+This is a v0.2.0-rc.2 **experimental opt-in** path, not part of the stable
 or RC1 image and not a claim of full native Wi-Fi/PVE traffic restoration.
 Use only after explicit native acceptance of the target controller.
 One compact paired RouterOS gateway is supported, with an explicit
@@ -207,7 +207,9 @@ client counts, and accepted GCM accounting inform row counts are logged
 without identities. Accepted inform is not proof of a native graph.
 An isolated Network 11.1.61 real-source test with synthetic device
 identities did show one native routed client with both download and
-upload rates. Actual home Wi-Fi and PVE device graphs remain unverified. `-doctor` validates local secret/CA access
+upload rates. The exact RC2 image subsequently showed nonzero native
+Wi-Fi client and PVE/guest live rates in a mixed home deployment; this
+is not full coverage or historical traffic accounting. `-doctor` validates local secret/CA access
 and existing source telemetry only, does not contact the controller or
 fetch connection rows, and cannot prove the View Only role or native
 traffic graph. See [security](SECURITY.md) and [scope ADR](adr/0027-observed-conntrack-accounting.md).

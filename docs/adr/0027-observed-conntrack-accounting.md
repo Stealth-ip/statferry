@@ -222,10 +222,10 @@ load and is not a default or requirement of this option. Fake HTTPS,
 encrypted inform and RouterOS TLS fixtures validate this wire behavior,
 not a guarantee of the native UI graph's handling of sparse frames,
 counter reset, Wi-Fi client classification or real RouterOS field
-availability. Validate these before a candidate release.
+availability. Continue testing these coverage limits before a stable release.
 
 RouterOS API property absence is explicit: a field requested in `.proplist` but absent has no value (see [RouterOS API Queries](https://help.mikrotik.com/docs/spaces/ROS/pages/47579160/API)). The exact batch count and data predicates also require a missing `connection-mark`, empty value, or `no-mark`; returned explicit marks invalidate that interval. This supports the actual unmarked RouterOS response without treating any other missing field as known.
 
 To avoid an equal-cadence source/inform phase lock, the optional gateway can wait once at its already scheduled successful adopted inform for current worker completion (at most half the configured interval, maximum three seconds). No extra inform or source requests, no extension of freshness; retry/adoption, non-opted-in devices and other source/companion polls are unchanged.
 
-Isolated Network 11.1.61 actual-source acceptance with synthetic adopted device identities verified one comparable routed client, an accepted authenticated accounting inform and nonzero native download/upload on one gateway-associated client across two readbacks. This is a narrow positive observation, not proof of home Wi-Fi, PVE device graphs, complete accounting or every sparse/reset case.
+Isolated Network 11.1.61 actual-source acceptance with synthetic adopted device identities verified one comparable routed client, an accepted authenticated accounting inform and nonzero native download/upload on one gateway-associated client across two readbacks. The subsequently promoted exact RC2 image showed nonzero selected home Wi-Fi and PVE/guest rates as well. These are narrow positive observations, not proof of complete accounting or every sparse/reset case.

@@ -17,10 +17,10 @@ with an optional Flex companion.
 > missing or zero download/upload activity; previously reported rates could
 > remain frozen. Stopping StatFerry alone did not restore them. A gateway
 > path for client counters exists, but duplicating AP counters through it
-> risks double-counting traffic; no correct native-WAN-plus-Wi-Fi fix has
-> been verified for ordinary home Wi-Fi client activity. A post-RC1
-> opt-in sampled RouterOS accounting path is under native acceptance; see
-> [observed client traffic](docs/COMPACT_CONFIG.md#optional-observed-client-traffic-unreleased).
+> risks double-counting traffic. The v0.2.0-rc.2 opt-in sampled RouterOS
+> accounting path restored nonzero native live rates on sampled clients
+> in a tested mixed home network. Coverage is limited, and default gateway
+> behavior is unchanged; see [observed client traffic](docs/COMPACT_CONFIG.md#optional-observed-client-traffic).
 >
 > The [switch-only mode](docs/CONFIGURATION.md#switch-only-mode-rb5009)
 > is available in v0.1.0. On the same test controller,
@@ -98,40 +98,36 @@ Gateway requires a new identity/model and [explicit cutover/rollback](docs/COMPA
 not an import of the old switch MAC. No production or migration success
 is implied.
 
-### Unreleased v0.2.0-rc.2 candidate
+### v0.2.0-rc.2: mixed topology and observed client traffic
 
-Post-RC1 builds add an explicit paired Flex LAN companion, improved logical
-PVE guest links and verified IPv4 addresses, and optional native PVE node-wide
-traffic counters. Eligible running guest NICs use nominal logical 1 GbE
-highlighting, not a physical link-speed measurement. A scoped operator
-snapshot showed 11 active guest slots and 10 displayed IPv4 addresses.
-One-shot actual LLDP observations also established both PVE upstream Mini
-ports; continuous discovery without an observer is not implied.
+[Published prerelease](https://github.com/Stealth-ip/statferry/releases/tag/v0.2.0-rc.2),
+using the exact verified and home-tested SHA image (no rebuild):
 
-**RC2 is not released.** An exact SHA build passed isolated real mixed-source
-adoption, restart, rollback and restore checks. But native PVE device-level
-DL/UL rates remain zero in a mixed UXG-Fiber + Flex + PVE site despite valid
-cumulative counters reaching the inform wire. A PVE-only site on the same
-build reported nonzero rates. See the
-[PVE aggregate traffic notes](docs/PROXMOX.md#optional-compact-node-aggregate-traffic)
-for this limitation, optional non-propagating root Sys.Audit privilege and
-polling cadence. No Prometheus or persistent host helper is required for
-node aggregate traffic. Physical port 48 telemetry and gateway-mode Wi-Fi
-activity remain limitations. See the
-[unreleased candidate notes](docs/RELEASE_NOTES.md#unreleased-v020-rc2-candidate).
-Stable and RC1 remain unchanged.
+```text
+ghcr.io/stealth-ip/statferry:v0.2.0-rc.2@sha256:de089dcae53736c9d06be74d1da0050713a954b1820ed05e6fd07dec748d3c77
+```
 
-An unreleased opt-in [observed client traffic path](docs/COMPACT_CONFIG.md#optional-observed-client-traffic-unreleased)
-uses bounded read-only RouterOS connection tracking and a dedicated
-local UniFi OS Network View Only session to verify the matching LAN.
-It reports only comparable sampled public IPv4 SNAT TCP/UDP traffic,
-not total client/physical-port accounting, and does not invent a rate
-when evidence is unavailable. An isolated Network 11.1.61 test with
-real RouterOS counters and synthetic device identities verified one
-native routed client reporting nonzero download and upload. This is
-not proof of native home Wi-Fi, PVE device graphs, or complete traffic. No admin API key,
-FastTrack changes, host helper or Prometheus is required or permitted
-by this path.
+RC2 adds explicit paired gateway/Flex topology, logical PVE guest links,
+IPv4 when verified, optional native PVE node-wide counters and nominal
+logical 1 GbE guest link highlighting. One-shot real LLDP observations
+confirmed upstream Mini ports; no continuous discovery or measured
+physical port 48 speed is implied. No Prometheus or persistent host
+helper is required.
+
+The opt-in [observed client traffic path](docs/COMPACT_CONFIG.md#optional-observed-client-traffic)
+uses bounded read-only RouterOS connection tracking and a dedicated local
+UniFi OS Network View Only session to verify the matching native LAN.
+It reports only comparable sampled public IPv4 SNAT TCP/UDP traffic, not
+complete client or physical-port accounting. On Network 11.1.61, a
+separate real-source lab established positive native routed-client rates;
+the exact published image then showed WAN, mixed topology and nonzero
+PVE/guest and Wi-Fi client live download/upload in a real home network.
+This is not evidence of full traffic coverage, DPI/24-hour Internet
+Activity, all Wi-Fi or all PVE device graphs. No admin API key, FastTrack
+changes, host helper or Prometheus is required or permitted by this path.
+
+See the [RC2 release notes](docs/RELEASE_NOTES.md#v020-rc2) for exact
+artifact and evidence details. Stable, latest and RC1 remain unchanged.
 
 ## Quick start
 
