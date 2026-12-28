@@ -561,6 +561,97 @@ placement, actual bridge MAC or topology browser rendering. No reciprocal
 parent observation, guest client activity, IP or link-up is synthesized
 by this option.
 
+### Optional native LLDP advertisement (physical UniFi parent)
+
+For a verified declared `bridge_identity`, standard Linux lldpd can
+announce the physical host to the directly connected UniFi switch.
+The switch reports its receiving port; StatFerry remains a central
+container with the existing read-only Proxmox API. No additional
+StatFerry agent, SSH, exporter, token, or inbound IP port is required.
+
+Example for Debian 13/PVE 9, lldpd 1.0.18-1+b1, and one physical NIC
+`nic0` directly enslaved to `vmbr0`. Confirm live bridge membership,
+carrier and both MACs match the already declared bridge identity.
+Do not copy this example for bonds, ambiguous/multiple uplinks or an
+existing LLDP configuration without reviewing them separately.
+
+```bash
+readlink -f /sys/class/net/nic0/master
+cat /sys/class/net/nic0/address /sys/class/net/vmbr0/address
+cat /sys/class/net/nic0/carrier
+apt-get -s install --no-install-recommends lldpd
+```
+
+On a host without lldpd, review APT's simulation and mask the service
+before installation so it cannot advertise on unrelated interfaces.
+The [standard daemon configuration](https://manpages.debian.org/trixie/lldpd/lldpcli.8.en.html)
+below limits advertisements to the physical NIC, with the real MAC as
+chassis ID and without management addresses or detailed OS identification.
+
+```bash
+(
+set -eu
+systemctl mask lldpd.service
+apt-get install --no-install-recommends lldpd
+mkdir -p /etc/lldpd.d
+cp -a /etc/default/lldpd /etc/default/lldpd.before-statferry
+cat > /etc/default/lldpd <<'EOF'
+DAEMON_ARGS="-I nic0 -C nic0 -k -i -S Proxmox"
+EOF
+cat > /etc/lldpd.d/90-statferry.conf <<'EOF'
+configure system interface pattern nic0
+configure system hostname .
+configure lldp portidsubtype ifname
+configure ports nic0 lldp portdescription nic0
+configure ports nic0 lldp status tx-only
+configure lldp tx-interval 30
+configure lldp tx-hold 4
+unconfigure lldp management-addresses-advertisements
+EOF
+systemctl unmask lldpd.service
+systemctl enable --now lldpd.service
+lldpcli show interfaces
+lldpcli show chassis
+)
+```
+
+Expect one NIC, TX-only, matching chassis MAC, interface-name port ID
+and TTL 120 seconds. If tcpdump is already installed, verify a
+transmitted frame without promiscuous mode:
+
+```sh
+timeout 45 tcpdump -p -Q out -ni nic0 -e -vv -c 1 'ether proto 0x88cc'
+```
+
+Verify the physical parent's own LLDP neighbor table and native topology
+after several announcements. Stop optional advertisements with
+`systemctl disable --now lldpd.service`. No bridge changes or reboot
+are required for this setup.
+
+After confirming the parent evidence, test omitting the explicit
+`uplink` hint while preserving the existing `bridge_identity`, source,
+controller, projection and adoption state. Compact example:
+
+```yaml
+node_overrides:
+  node-a:
+    bridge_identity: {bridge: vmbr0, mac: '00:00:5e:00:53:11'}
+  node-b:
+    bridge_identity: {bridge: vmbr0, mac: '00:00:5e:00:53:12'}
+```
+
+Use real verified MACs, not the examples. On the exact v0.2.0-rc.2
+image with two PVE nodes behind a real Flex Mini, removal of both
+manual parent hints preserved the adopted devices and topology.
+Initially only one node announced LLDP: the Mini reported it at
+physical port 3, while Network still displayed the second node at
+port 2 without reciprocal LLDP (cached versus independently learned
+evidence could not be distinguished). Enabling the same TX-only
+service on the second node produced both reciprocal Mini entries
+at their actual ports 2 and 3. This verifies native parent evidence,
+not universal compatibility, cable-move reconvergence or physical
+slot 48 link speed. Manual hints remain available if needed.
+
 ### Optional observed PVE uplink (LLDP)
 
 An optional per-node observer supplies the upstream switch chassis ID and
@@ -692,10 +783,8 @@ parent port 2 and child port 48. No firmware, real PVE host or production contro
 was made in that synthetic experiment, and its test inputs are not
 supported production configuration or proposed Inform fields.
 
-A separate operator verification used one-shot actual host LLDP
-observations and resolved both PVE connections to the correct physical
-upstream Mini ports. This is scoped topology evidence, not automatic
-continuous discovery without an observer. It does not establish measured
-port 48 carrier, negotiated speed or throughput. No persistent LLDP helper
-is required by compact configuration; native aggregate traffic is
-independent of LLDP.
+Later real-source verification established both reciprocal Mini LLDP
+entries with [standard host lldpd TX-only](#optional-native-lldp-advertisement-physical-unifi-parent),
+without manual child uplink hints or changing StatFerry identities.
+This does not establish measured port 48 carrier, negotiated speed or
+throughput. Native aggregate traffic is independent of LLDP.
