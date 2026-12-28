@@ -339,7 +339,8 @@ sources:
 
 An override can specify `bridges`, `guest_ids`, `lxc_runtime`,
 `bridge_identity`, `uplink`, `native_vlan`, or optional `lldp`. For
-observed uplinks, see [PVE LLDP setup](PROXMOX.md#optional-observed-pve-uplink-lldp).
+native parent evidence, see [optional standard LLDP advertisements](PROXMOX.md#optional-native-lldp-advertisement-physical-unifi-parent).
+For optional source-side observations, see [PVE LLDP setup](PROXMOX.md#optional-observed-pve-uplink-lldp).
 Other overrides use the same scope and validity rules
 as the explicit PVE configuration. The bridge identity is an
 operator-verified declaration, and uplink a logical hint, not physical
