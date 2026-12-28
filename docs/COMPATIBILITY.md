@@ -18,8 +18,10 @@ version matching a major version will work.
 - [v0.2.0-rc.2](https://github.com/Stealth-ip/statferry/releases/tag/v0.2.0-rc.2)
   exact image verified native WAN, mixed PVE topology and nonzero selected
   guest and Wi-Fi client DL/UL on Network 11.1.61 in a real home deployment
-  with experimental opt-in sampled RouterOS accounting. Not full accounting,
-  all clients, physical PVE link rates or arm64 runtime. See [RC2 notes](RELEASE_NOTES.md#v020-rc2).
+  with experimental opt-in sampled RouterOS accounting. Optional standard
+  host LLDP was later confirmed on a real Flex Mini for both PVE nodes
+  without manual uplink hints. Not full accounting, all clients, physical
+  PVE link rates, cable-move reconvergence or arm64 runtime. See [RC2 notes](RELEASE_NOTES.md#v020-rc2).
 
 - The v0.2.0-rc.1 compact preview runtime was verified in an amd64 isolated
   real-source lab with RB5009 RouterOS 7, two PVE 9 nodes and self-hosted
