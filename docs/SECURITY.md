@@ -50,7 +50,7 @@ own retention for learned records. The bridge keeps these observations in
 memory and excludes them from identity state and logs. See
 [ADR 0007](adr/0007-publish-wired-clients-from-bridge-hosts.md).
 
-For the unreleased opt-in sampled routed client accounting path,
+For the v0.2.0-rc.2 opt-in sampled routed client accounting path,
 use a dedicated local UniFi OS **Network View Only** account with no
 other grants. Never provide an administrator, API key or Control Plane
 credential. The optional API origin is independently operator-configured

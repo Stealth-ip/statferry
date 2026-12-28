@@ -264,16 +264,15 @@ and agree with the node boot epoch; missing, stale, duplicate/conflicting,
 rollback or reset evidence is withheld until valid new observations. No
 additional monitoring service, SSH, host agent, or PVE write permission is needed.
 
-A real isolated PVE-only Network 11.1.61 native API test on the candidate
-reported nonzero device-level download/upload rates. In contrast, the same
-candidate in a real mixed UXG-Fiber + Flex + PVE site reported **zero**
-native PVE DL/UL rates even though valid cumulative counters from the PVE
-API reached the inform wire. This is an unresolved controller presentation
-issue, distinct from repeated cache frame zeros below. Do not treat these
-mixed-site zeros as evidence of no traffic. RC2 publication is deferred
-pending a verified fix. Gateway mode can also suppress native Wi-Fi client
-activity (see the [README limitation](../README.md)). Neither Prometheus
-nor a persistent host helper is needed for native aggregate collection.
+A real isolated PVE-only Network 11.1.61 test reported nonzero native
+device-level download/upload. An earlier mixed UXG-Fiber + Flex + PVE
+build reported zero native PVE rates despite valid cumulative counters
+on the inform wire. That was a controller presentation issue, not proof
+of no traffic. The published RC2 with optional sampled routed-client
+accounting enabled subsequently showed nonzero native PVE/guest and Wi-Fi
+live rates in a real mixed home network. This does not turn node-wide
+physical counters into per-client traffic, or prove every client or
+physical port has a rate. See [optional accounting](COMPACT_CONFIG.md#optional-observed-client-traffic).
 
 The native PVE metric cache normally updates every ten seconds. If UniFi
 inform or StatFerry polling intervals differ from that cadence, the native
