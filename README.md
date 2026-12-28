@@ -109,10 +109,11 @@ ghcr.io/stealth-ip/statferry:v0.2.0-rc.2@sha256:de089dcae53736c9d06be74d1da00507
 
 RC2 adds explicit paired gateway/Flex topology, logical PVE guest links,
 IPv4 when verified, optional native PVE node-wide counters and nominal
-logical 1 GbE guest link highlighting. One-shot real LLDP observations
-confirmed upstream Mini ports; no continuous discovery or measured
-physical port 48 speed is implied. No Prometheus or persistent host
-helper is required.
+logical 1 GbE guest link highlighting. Optional standard host
+[lldpd TX-only](docs/PROXMOX.md#optional-native-lldp-advertisement-physical-unifi-parent)
+confirmed reciprocal LLDP on a real Flex Mini for two PVE nodes without
+manual uplink hints. No measured physical port 48 speed is implied.
+No Prometheus or persistent StatFerry host helper is required.
 
 The opt-in [observed client traffic path](docs/COMPACT_CONFIG.md#optional-observed-client-traffic)
 uses bounded read-only RouterOS connection tracking and a dedicated local

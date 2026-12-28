@@ -32,7 +32,9 @@ no rebuild or stable/latest/RC1 promotion occurred.
   logical topology remain independent if metrics are unavailable.
 - Documented Mini upstream port inference and optional actual LLDP
   observations; child-side hints alone do not establish a numeric
-  upstream port in the controller.
+  upstream port in the controller. Subsequent exact-image verification
+  with standard host lldpd TX-only confirmed two real parent-side Mini
+  LLDP neighbors without manual uplink hints.
 
 - Optional compact paired RouterOS sampled client accounting:
   independent verified HTTPS UniFi OS Network View Only session, exact
@@ -68,8 +70,9 @@ This is a scoped positive result, not universal compatibility or coverage.
 - Repeated PVE cache frames and sparse/short-lived/offloaded flows may
   lead to momentary zero or absent rates; no synthetic smoothing.
 - Physical port 48 speed, carrier and aggregate port traffic are not
-  inferred. Mini parent ports rely on reciprocal LLDP evidence; no
-  continuous helper is installed.
+  inferred. Optional standard host LLDP provides real reciprocal parent
+  evidence; no persistent StatFerry helper is installed. Cable-move and
+  post-reboot topology reconvergence remain unverified.
 - Gateway-mode Wi-Fi rates remain limited without the opt-in accounting;
   native WAN Speed Test is unsupported. Native arm64 runtime and real
   guest start/stop/migration remain unverified.

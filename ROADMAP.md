@@ -26,8 +26,9 @@
   local UniFi OS View Only native LAN proof; this is sampled routed traffic,
   not full coverage, DPI, PVE physical traffic or billing. No persistent
   host helper or external metrics service is needed.
-- One-shot LLDP observations confirmed upstream Mini ports, not continuous
-  discovery. Native arm64 runtime and real guest lifecycle remain unverified.
+- Optional standard host lldpd TX-only confirmed reciprocal LLDP at both
+  physical Mini ports without manual uplink hints. Native arm64 runtime,
+  cable-move reconvergence and real guest lifecycle remain unverified.
 - Stable, latest and RC1 are unchanged; see [RC2 release notes](docs/RELEASE_NOTES.md#v020-rc2).
 
 ## Next: expand validation
