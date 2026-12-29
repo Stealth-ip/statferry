@@ -1,0 +1,32 @@
+name: Feature request
+description: Suggest an improvement to StatFerry.
+title: "[Feature]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing your idea! Please [search existing issues](https://github.com/Stealth-ip/statferry/issues?q=is%3Aissue) first.
+
+        Issues are public. Keep credentials, network identifiers, and private data out of descriptions and screenshots. Report suspected vulnerabilities privately according to the [security policy](https://github.com/Stealth-ip/statferry/blob/main/SECURITY.md).
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to achieve, and what is missing today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: What should StatFerry do differently?
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or additional context
+      description: Other approaches, relevant source or device models, or examples (optional).
