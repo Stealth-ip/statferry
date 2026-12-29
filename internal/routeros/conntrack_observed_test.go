@@ -90,7 +90,7 @@ func TestConntrackInputNeedsFreshUniqueFDBAndARP(t *testing.T) {
 	b := x.bindings[0]
 	sample := telemetry.Sample{ObservedAt: x.at, LANAssociation: x.scope.LAN, Interfaces: []telemetry.Interface{{Name: "wan", WANLease: x.scope.WANPrefix, LinkState: telemetry.LinkUp}}, WiredClients: []telemetry.WiredClient{{MAC: b.MAC, IPv4: b.IP, Interface: b.Interface, VLAN: b.VLAN}}}
 	arp := telemetry.ClientObservation{Source: telemetry.ClientSourceARP, ObservedAt: x.at, IP: b.IP, MAC: b.MAC, State: telemetry.ClientCurrent, Interface: x.scope.LAN.Bridge, VRF: "main"}
-	input, ok := makeConntrackInput(sample, []telemetry.ClientObservation{arp}, "wan", 1)
+	input, ok := makeConntrackInput(sample, []telemetry.ClientObservation{arp}, nil, "wan", 1)
 	if !ok || len(input.bindings) != 1 || input.bindings[0] != b {
 		t.Fatal("valid binding lost")
 	}
@@ -100,22 +100,22 @@ func TestConntrackInputNeedsFreshUniqueFDBAndARP(t *testing.T) {
 		{Source: telemetry.ClientSourceARP, ObservedAt: x.at.Add(time.Minute), IP: b.IP, MAC: b.MAC, State: telemetry.ClientCurrent, Interface: x.scope.LAN.Bridge, VRF: "main"},
 		{Source: telemetry.ClientSourceARP, ObservedAt: x.at.Add(-time.Second), IP: b.IP, MAC: b.MAC, State: telemetry.ClientCurrent, Interface: x.scope.LAN.Bridge, VRF: "main"},
 	} {
-		input, _ := makeConntrackInput(sample, []telemetry.ClientObservation{other}, "wan", 1)
+		input, _ := makeConntrackInput(sample, []telemetry.ClientObservation{other}, nil, "wan", 1)
 		if len(input.bindings) != 0 {
 			t.Fatal("unconfirmed binding accepted")
 		}
 	}
 	conflict := arp
 	conflict.MAC = "02:00:00:00:00:02"
-	input, _ = makeConntrackInput(sample, []telemetry.ClientObservation{arp, conflict}, "wan", 1)
+	input, _ = makeConntrackInput(sample, []telemetry.ClientObservation{arp, conflict}, nil, "wan", 1)
 	if len(input.bindings) != 0 {
 		t.Fatal("conflicting ARP accepted")
 	}
-	input, _ = makeConntrackInput(sample, []telemetry.ClientObservation{arp, arp}, "wan", 1)
+	input, _ = makeConntrackInput(sample, []telemetry.ClientObservation{arp, arp}, nil, "wan", 1)
 	if len(input.bindings) != 0 {
 		t.Fatal("duplicate ARP accepted")
 	}
-	input, _ = makeConntrackInput(sample, []telemetry.ClientObservation{arp}, "wan", 2)
+	input, _ = makeConntrackInput(sample, []telemetry.ClientObservation{arp}, nil, "wan", 2)
 	if len(input.bindings) != 0 {
 		t.Fatal("wrong native VLAN accepted")
 	}

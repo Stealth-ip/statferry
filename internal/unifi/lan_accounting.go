@@ -43,7 +43,7 @@ func populateLANAccounting(fields map[string]any, gateway, peer string, snapshot
 	for _, t := range totals {
 		b := t.Binding
 		mac, err := net.ParseMAC(b.MAC)
-		if err != nil || len(mac) != 6 || mac.String() != b.MAC || mac[0]&1 != 0 || [6]byte(mac) == [6]byte{} || b.MAC == gateway || b.MAC == peer || b.VLAN != 1 || seen[b.MAC] || counts[b.MAC] != 1 || ips[b.IP.String()] != 1 || !b.IP.Is4() || b.IP == snapshot.LANAssociation.IPv4.Addr() || !snapshot.LANAssociation.IPv4.Contains(b.IP) || !(telemetry.LANAssociation{Bridge: snapshot.LANAssociation.Bridge, IPv4: netip.PrefixFrom(b.IP, snapshot.LANAssociation.IPv4.Bits())}).Valid() {
+		if err != nil || len(mac) != 6 || mac.String() != b.MAC || mac[0]&1 != 0 || [6]byte(mac) == [6]byte{} || b.MAC == gateway || b.MAC == peer || b.VLAN != 1 || seen[b.MAC] || counts[b.MAC] != 1 || !b.IP.Is4() || b.IP == snapshot.LANAssociation.IPv4.Addr() || !snapshot.LANAssociation.IPv4.Contains(b.IP) || !(telemetry.LANAssociation{Bridge: snapshot.LANAssociation.Bridge, IPv4: netip.PrefixFrom(b.IP, snapshot.LANAssociation.IPv4.Bits())}).Valid() {
 			return 0, false
 		}
 		mapped := 0
@@ -57,10 +57,29 @@ func populateLANAccounting(fields map[string]any, gateway, peer string, snapshot
 		}
 		current := false
 		for _, c := range snapshot.WiredClients {
-			if c.MAC == b.MAC && c.Interface == b.Interface && c.VLAN == b.VLAN && c.IPv4 == b.IP {
-				current = true
-				break
+			if c.MAC != b.MAC || c.Interface != b.Interface || c.VLAN != b.VLAN {
+				continue
 			}
+			switch b.Evidence {
+			case telemetry.ConntrackReachable:
+				current = c.IPv4 == b.IP && ips[b.IP.String()] == 1
+			case telemetry.ConntrackConfigured:
+				// A separate source proof is required. Never infer it from
+				// a display IP, guest config or mere presence of the MAC.
+				proofs := 0
+				conflict := false
+				for _, proof := range snapshot.ConfiguredAccountingBindings {
+					if proof == b {
+						proofs++
+					} else if proof.MAC == b.MAC || proof.IP == b.IP {
+						conflict = true
+					}
+				}
+				current = proofs == 1 && !conflict &&
+					(!c.IPv4.IsValid() && ips[b.IP.String()] == 0 || c.IPv4 == b.IP && ips[b.IP.String()] == 1) &&
+					(t.Upload != 0 || t.Download != 0)
+			}
+			break
 		}
 		if !current {
 			return 0, false

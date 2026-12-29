@@ -26,17 +26,18 @@ type InterfaceStats struct {
 // Snapshot is a view of the last accepted sample at the requested time.
 // Measurements are available only while the snapshot is fresh.
 type Snapshot struct {
-	ObservedAt         time.Time
-	Freshness          Freshness
-	Resources          *Resources
-	DeviceTemperatureC *float64
-	PoEBudgetWatts     *uint32
-	WANMonitor         WANMonitorMeasurements
-	WiredClients       []WiredClient
-	LLDPNeighbors      []LLDPNeighbor
-	interfaces         map[string]InterfaceStats
-	LANAssociation     LANAssociation
-	CompanionLAN       *[8]string
+	ObservedAt                   time.Time
+	Freshness                    Freshness
+	Resources                    *Resources
+	DeviceTemperatureC           *float64
+	PoEBudgetWatts               *uint32
+	WANMonitor                   WANMonitorMeasurements
+	WiredClients                 []WiredClient
+	ConfiguredAccountingBindings []ConntrackBinding `json:"-"`
+	LLDPNeighbors                []LLDPNeighbor
+	interfaces                   map[string]InterfaceStats
+	LANAssociation               LANAssociation
+	CompanionLAN                 *[8]string
 }
 
 // Interface returns the counters and any usable rates for the named source.
@@ -80,12 +81,13 @@ func (t *Tracker) Observe(sample Sample) {
 	}
 	t.lastObserved = sample.ObservedAt
 	current := Snapshot{
-		ObservedAt:    sample.ObservedAt,
-		Freshness:     Fresh,
-		WiredClients:  slices.Clone(sample.WiredClients),
-		LLDPNeighbors: slices.Clone(sample.LLDPNeighbors),
-		WANMonitor:    sample.WANMonitor,
-		interfaces:    make(map[string]InterfaceStats, len(sample.Interfaces)),
+		ObservedAt:                   sample.ObservedAt,
+		Freshness:                    Fresh,
+		WiredClients:                 slices.Clone(sample.WiredClients),
+		ConfiguredAccountingBindings: slices.Clone(sample.ConfiguredAccountingBindings),
+		LLDPNeighbors:                slices.Clone(sample.LLDPNeighbors),
+		WANMonitor:                   sample.WANMonitor,
+		interfaces:                   make(map[string]InterfaceStats, len(sample.Interfaces)),
 	}
 	if sample.DeviceTemperatureC != nil {
 		temperature := *sample.DeviceTemperatureC
@@ -160,6 +162,7 @@ func (t *Tracker) Snapshot(now time.Time) Snapshot {
 		latest.CompanionLAN = &ports
 	}
 	latest.WiredClients = slices.Clone(latest.WiredClients)
+	latest.ConfiguredAccountingBindings = slices.Clone(latest.ConfiguredAccountingBindings)
 	latest.LLDPNeighbors = slices.Clone(latest.LLDPNeighbors)
 	return latest
 }

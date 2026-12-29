@@ -13,13 +13,25 @@ const (
 	MaxConntrackGlobal   = 4096
 )
 
-// ConntrackBinding identifies one presently verified native LAN attachment.
-// The source must establish current FDB plus unique reachable ARP evidence;
-// an address from a guest configuration or DHCP assignment alone is not enough.
+// ConntrackBindingEvidence distinguishes reachability from a configured assignment.
+type ConntrackBindingEvidence uint8
+
+const (
+	// Reachable is zero for existing precise dynamic source bindings.
+	ConntrackReachable ConntrackBindingEvidence = iota
+	// Configured is a complete configured binding independently joined
+	// to a fresh native FDB observation; it is not reachability evidence.
+	ConntrackConfigured
+)
+
+// ConntrackBinding identifies one verified native LAN attachment. The source
+// establishes fresh FDB plus unique scoped ARP evidence; a guest config or
+// DHCP assignment alone is insufficient.
 type ConntrackBinding struct {
 	MAC, Interface string
 	IP             netip.Addr
 	VLAN           int
+	Evidence       ConntrackBindingEvidence
 }
 
 // ConntrackScope is the exact source-side route/address scope of one sample.
@@ -43,6 +55,7 @@ func (s ConntrackScope) Accepts(b ConntrackBinding) bool {
 	return s.Valid() && err == nil && len(m) == 6 && m.String() == b.MAC && m[0]&1 == 0 &&
 		[6]byte(m) != [6]byte{} && b.Interface != "" && b.Interface != s.LAN.Bridge &&
 		b.Interface != s.WANInterface && b.VLAN == s.NativeVLAN &&
+		(b.Evidence == ConntrackReachable || b.Evidence == ConntrackConfigured) &&
 		b.IP.Is4() && b.IP != s.LAN.IPv4.Addr() &&
 		(LANAssociation{Bridge: s.LAN.Bridge, IPv4: netip.PrefixFrom(b.IP, s.LAN.IPv4.Bits())}).Valid() &&
 		s.LAN.IPv4.Contains(b.IP)
@@ -152,7 +165,8 @@ func (t *ConntrackTracker) Observe(sample ConntrackSample) []ConntrackDelta {
 	}
 	var out []ConntrackDelta
 	for _, b := range sample.Bindings {
-		if d, found := results[b]; found && !invalid[b] {
+		if d, found := results[b]; found && !invalid[b] &&
+			(b.Evidence != ConntrackConfigured || d.Upload != 0 || d.Download != 0) {
 			out = append(out, d)
 		}
 	}

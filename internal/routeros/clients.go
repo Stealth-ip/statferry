@@ -123,8 +123,18 @@ func arpObservation(fields map[string]string, observedAt time.Time) (telemetry.C
 		state = telemetry.ClientCurrent
 	case "stale":
 		state = telemetry.ClientStale
-	case "delay", "probe", "permanent":
+	case "delay", "probe":
 		state = telemetry.ClientUnconfirmed
+	case "permanent":
+		state = telemetry.ClientUnconfirmed
+		// Require complete, explicit flags; a partly described static
+		// neighbor is not authoritative evidence of an assignment.
+		if explicitFlag(fields["complete"], true) &&
+			explicitFlag(fields["disabled"], false) &&
+			explicitFlag(fields["invalid"], false) &&
+			explicitFlag(fields["published"], false) {
+			state = telemetry.ClientConfiguredBinding
+		}
 	default:
 		return telemetry.ClientObservation{}, false
 	}

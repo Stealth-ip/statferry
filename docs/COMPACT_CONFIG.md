@@ -179,15 +179,20 @@ is local login. Multi-site accounts require an explicit short site
 reference, not the display name. No other site's device/network records
 are queried.
 
-Only current native LAN FDB and unique reachable IPv4 ARP bindings,
-confirmed routed public IPv4 source-NAT TCP/UDP, inactive FastTrack
+Only current native LAN FDB and unique IPv4 ARP bindings (reachable, or
+a complete explicitly configured permanent assignment independently confirmed
+as the same MAC/IP on the native bridge), confirmed routed public IPv4
+source-NAT TCP/UDP, inactive FastTrack
 and zero hardware-offloaded connections, a verified WAN lease and
 matching native controller LAN can contribute. The source is bounded
 (128 candidate bindings, 512 scoped rows, global count at most 4096,
 two-second separate session), and only comparable adjacent samples
 are accumulated. New, missing, short-lived, reset, excluded or
 offloaded flows are not charged. No firewall/routing features are
-changed and no raw connection tuples are sent to UniFi. Unknown is
+changed and no raw connection tuples are sent to UniFi. Permanent ARP
+entries alone do not prove reachability: only advancing comparable routed
+flow counters qualify, with unchanged binding type and no competing
+ARP/DHCP/FDB evidence. Unknown is
 omitted; measured zero requires a comparable observation. The reported
 totals are a sampled lower bound, not complete accounting or billing
 data. The gateway's logical LAN MAC-table alone receives client-relative
@@ -227,7 +232,10 @@ new complete node inventory can release its configured-MAC reservations
 within the running process.
 PVE guests retain their source-native port telemetry; gateway sampled
 routed counters are not duplicated for those guests. Other eligible
-clients retain the existing accounting behavior.
+clients retain their eligible accounting behavior, including the configured
+ARP case above. With a gateway present, Network 11 may show zero live
+client rates for PVE-owned guests even with valid source-native port
+telemetry. Do not duplicate their gateway MAC entries to restore rates.
 An operator-verified actual PVE bridge identity can let a native upstream
 switch correlate the real MAC; it does not prove any particular parent or
 port. Do not guess an uplink hint. Existing compact explicit parent hints cannot
