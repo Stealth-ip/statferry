@@ -48,7 +48,20 @@ bridge until native acceptance is complete.
 
 ## Scoped source
 
-Use current compact paired bridge/FDB and unique reachable IPv4 main-table
+A complete configured permanent ARP entry is a separate form of address
+binding, not a reachability observation. When the existing observed-accounting
+option is enabled, it may join a unique fresh dynamic FDB MAC in the native
+bridge/VLAN only if every completeness/disabled/invalid/published flag is
+explicit, the address belongs to that LAN, there are no competing MAC/IP
+assignments (including a conflicting display IP), and the separate bounded
+ARP read confirms the same binding type and fields. Static entries with no
+advancing comparable routed flow counters emit no accounting row. A transition
+between reachable and configured binding types breaks flow and cumulative
+counter continuity. This qualification does not change FDB claims, normal
+client addresses, Proxmox ownership, or the native controller proof. It adds
+no source command and does not make permanent ARP itself proof of reachability.
+
+Use current compact paired bridge/FDB and unique reachable or complete configured IPv4 main-table
 ARP evidence for each exact native-VLAN client, never a configured guest
 IP or DHCP assignment alone. Conflicting, stale or duplicate evidence
 does not establish a binding. Require verified DHCP WAN lease, one

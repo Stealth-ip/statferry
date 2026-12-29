@@ -48,9 +48,10 @@ type conntrackInput struct {
 }
 
 // makeConntrackInput does not create any client row. A binding requires
-// existing FDB VLAN membership and current main-table ARP for the same MAC/IP.
+// existing FDB VLAN membership and current or complete configured main-table
+// ARP for the same MAC/IP.
 // Conflicting or duplicate evidence is excluded without substituting DHCP.
-func makeConntrackInput(sample telemetry.Sample, arp []telemetry.ClientObservation, wan string, vlan int) (conntrackInput, bool) {
+func makeConntrackInput(sample telemetry.Sample, arp, leases []telemetry.ClientObservation, wan string, vlan int) (conntrackInput, bool) {
 	input := conntrackInput{at: sample.ObservedAt, scope: telemetry.ConntrackScope{LAN: sample.LANAssociation, WANInterface: wan, NativeVLAN: vlan}}
 	now := time.Now()
 	if input.at.IsZero() || now.Before(input.at) || now.Sub(input.at) > conntrackBindingMaxAge || !sample.LANAssociation.Valid() || len(arp) == 0 {
@@ -79,6 +80,7 @@ func makeConntrackInput(sample telemetry.Sample, arp []telemetry.ClientObservati
 	badMAC := map[string]bool{}
 	badIP := map[netip.Addr]bool{}
 	current := map[pair]int{}
+	configured := map[pair]int{}
 	seen := map[pair]int{}
 	for _, a := range arp {
 		if a.Source != telemetry.ClientSourceARP || a.Interface != input.scope.LAN.Bridge || a.VRF != "main" || !a.IP.Is4() || a.MAC == "" {
@@ -93,8 +95,13 @@ func makeConntrackInput(sample telemetry.Sample, arp []telemetry.ClientObservati
 			badIP[a.IP] = true
 		}
 		byMAC[a.MAC], byIP[a.IP] = a.IP, a.MAC
-		if a.State == telemetry.ClientCurrent && !a.ObservedAt.Before(input.at) && !a.ObservedAt.After(now) && now.Sub(a.ObservedAt) <= conntrackBindingMaxAge {
-			current[p]++
+		if !a.ObservedAt.Before(input.at) && !a.ObservedAt.After(now) && now.Sub(a.ObservedAt) <= conntrackBindingMaxAge {
+			switch a.State {
+			case telemetry.ClientCurrent:
+				current[p]++
+			case telemetry.ClientConfiguredBinding:
+				configured[p]++
+			}
 		}
 	}
 	macs := map[string]int{}
@@ -110,6 +117,31 @@ func makeConntrackInput(sample telemetry.Sample, arp []telemetry.ClientObservati
 		p := pair{w.MAC, w.IPv4}
 		if input.scope.Accepts(b) && !badMAC[w.MAC] && !badIP[w.IPv4] && macs[w.MAC] == 1 &&
 			ips[w.IPv4] == 1 && current[p] == 1 && seen[p] == 1 {
+			input.bindings = append(input.bindings, b)
+			continue
+		}
+		// A complete permanent ARP assignment may bind an independently
+		// observed FDB MAC to an address for accounting. Keep the ordinary
+		// display IP untouched, and exclude any conflict with that IP or
+		// another visible client's display IP (including DHCP enrichment).
+		ip := byMAC[w.MAC]
+		p = pair{w.MAC, ip}
+		b.IP, b.Evidence = ip, telemetry.ConntrackConfigured
+		ownIP := w.IPv4.IsValid() && w.IPv4 == ip
+		leaseConflict := false
+		// Existing bridge-scoped current DHCP observations are used only
+		// to reject contradictions, not to establish configured evidence.
+		// Conflicts can leave a normal display IP blank.
+		for _, lease := range leases {
+			if lease.Source == telemetry.ClientSourceDHCP && lease.State == telemetry.ClientCurrent &&
+				(lease.MAC == b.MAC && lease.IP != b.IP || lease.IP == b.IP && lease.MAC != b.MAC) {
+				leaseConflict = true
+				break
+			}
+		}
+		if !leaseConflict && input.scope.Accepts(b) && !badMAC[w.MAC] && !badIP[ip] && macs[w.MAC] == 1 &&
+			configured[p] == 1 && seen[p] == 1 &&
+			(!w.IPv4.IsValid() && ips[ip] == 0 || ownIP && ips[ip] == 1) {
 			input.bindings = append(input.bindings, b)
 		}
 	}
@@ -380,8 +412,13 @@ func (r conntrackReader) sample(s session, input conntrackInput) (telemetry.Conn
 	}, nil
 }
 
+func bindingEvidenceMatches(state telemetry.ClientState, evidence telemetry.ConntrackBindingEvidence) bool {
+	return state == telemetry.ClientCurrent && evidence == telemetry.ConntrackReachable ||
+		state == telemetry.ClientConfiguredBinding && evidence == telemetry.ConntrackConfigured
+}
+
 // A separate sampler must not charge a reused local IP after the candidate
-// poll. Verify exactly one reachable current main-bridge ARP row by its
+// poll. Verify exactly one matching typed main-bridge ARP binding by its
 // already eligible address; do not fetch unrelated client records here.
 func (s session) confirmConntrackBindings(scope telemetry.ConntrackScope, bindings []telemetry.ConntrackBinding) bool {
 	if len(bindings) == 0 || len(bindings) > telemetry.MaxConntrackBindings {
@@ -408,7 +445,7 @@ func (s session) confirmConntrackBindings(scope telemetry.ConntrackScope, bindin
 	err := s.readConntrackRows(len(bindings), func(fields map[string]string) {
 		a, ok := arpObservation(fields, time.Now())
 		b, known := expected[a.IP]
-		if !ok || !known || seen[a.IP] || a.State != telemetry.ClientCurrent || a.MAC != b.MAC ||
+		if !ok || !known || seen[a.IP] || !bindingEvidenceMatches(a.State, b.Evidence) || a.MAC != b.MAC ||
 			a.Interface != scope.LAN.Bridge || a.VRF != "main" || !explicitFlag(fields["complete"], true) ||
 			!explicitFlag(fields["disabled"], false) || !explicitFlag(fields["invalid"], false) || !explicitFlag(fields["published"], false) {
 			valid = false

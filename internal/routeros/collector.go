@@ -399,11 +399,11 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 	lan := c.routedLAN(sample.CompanionLAN, physicalClientPorts, names, routes)
 	wiredIPv4Poll := !conn.failed && ctx.Err() == nil &&
 		c.wiredClients.UntaggedVLAN != 0 && len(sample.WiredClients) != 0
-	var arp []telemetry.ClientObservation
+	var arp, leases []telemetry.ClientObservation
 	if wiredIPv4Poll {
 		if rows, err := s.arpEntries(); err == nil {
 			arp = rows
-			leases := s.wiredDHCPBindings(c.wiredClients.Bridge)
+			leases = s.wiredDHCPBindings(c.wiredClients.Bridge)
 			enrichWiredIPv4(sample.WiredClients, arp, leases, c.wiredClients)
 		}
 	}
@@ -466,7 +466,12 @@ func (c *Collector) Poll(parent context.Context) (result telemetry.Sample, resul
 		}
 	}
 	if c.observedConntrack != nil && !conn.failed && ctx.Err() == nil && resourceErr == nil && activeWANSource != "" && activeWANSource == c.wanLeaseSource {
-		if input, ok := makeConntrackInput(sample, arp, activeWANSource, c.wiredClients.UntaggedVLAN); ok && len(input.bindings) > 0 {
+		if input, ok := makeConntrackInput(sample, arp, leases, activeWANSource, c.wiredClients.UntaggedVLAN); ok && len(input.bindings) > 0 {
+			for _, b := range input.bindings {
+				if b.Evidence == telemetry.ConntrackConfigured {
+					sample.ConfiguredAccountingBindings = append(sample.ConfiguredAccountingBindings, b)
+				}
+			}
 			c.observedConntrack.capture(input)
 		}
 	}

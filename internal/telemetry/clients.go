@@ -20,6 +20,9 @@ const (
 	ClientCurrent ClientState = iota + 1
 	ClientStale
 	ClientUnconfirmed
+	// ClientConfiguredBinding identifies an explicitly configured address/
+	// hardware binding, not an assertion that the neighbor is reachable.
+	ClientConfiguredBinding
 )
 
 type ClientObservation struct {

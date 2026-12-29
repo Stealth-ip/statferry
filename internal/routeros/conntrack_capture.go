@@ -2,6 +2,7 @@ package routeros
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"statferry/internal/telemetry"
@@ -33,7 +34,16 @@ func (c *conntrackCapture) consume(sample telemetry.Snapshot) (conntrackInput, u
 	defer c.mu.Unlock()
 	input, epoch := c.input, c.epoch
 	c.input = conntrackInput{}
-	return input, epoch, sample.Freshness == telemetry.Fresh && !input.at.IsZero() && sample.ObservedAt == input.at && sample.LANAssociation == input.scope.LAN && len(input.bindings) > 0
+	ok := sample.Freshness == telemetry.Fresh && !input.at.IsZero() && sample.ObservedAt == input.at && sample.LANAssociation == input.scope.LAN && len(input.bindings) > 0
+	if ok {
+		for _, b := range input.bindings {
+			if b.Evidence == telemetry.ConntrackConfigured && !slices.Contains(sample.ConfiguredAccountingBindings, b) {
+				ok = false
+				break
+			}
+		}
+	}
+	return input, epoch, ok
 }
 func (c *conntrackCapture) current(epoch uint64) bool {
 	c.mu.Lock()
