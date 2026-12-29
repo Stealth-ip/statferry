@@ -8,29 +8,29 @@ import (
 
 // Attach accounting only to the exact Phase-A logical LAN port, never
 // physical port or switch MAC table. Counter orientation is client-relative.
-func populateLANAccounting(fields map[string]any, gateway, peer string, snapshot telemetry.Snapshot, totals []telemetry.ConntrackTotal) int {
-	if len(totals) == 0 || len(totals) > telemetry.MaxConntrackBindings || snapshot.Freshness != telemetry.Fresh || !snapshot.LANAssociation.Valid() || snapshot.CompanionLAN == nil {
-		return 0
+func populateLANAccounting(fields map[string]any, gateway, peer string, snapshot telemetry.Snapshot, totals []telemetry.ConntrackTotal) (int, bool) {
+	if totals == nil || len(totals) > telemetry.MaxConntrackBindings || snapshot.Freshness != telemetry.Fresh || !snapshot.LANAssociation.Valid() || snapshot.CompanionLAN == nil {
+		return 0, false
 	}
 	logical, ok := gatewayProfile.Port(gatewayProfile.LogicalUplink)
 	if !ok {
-		return 0
+		return 0, false
 	}
 	ports, ok := fields["port_table"].([]map[string]any)
 	if !ok {
-		return 0
+		return 0, false
 	}
 	var row map[string]any
 	for _, p := range ports {
 		if p["port_idx"] == logical.Slot || p["ifname"] == logical.Interface {
 			if row != nil || p["port_idx"] != logical.Slot || p["ifname"] != logical.Interface || p["name"] != logical.Interface || p["mac"] != gateway || p["up"] != true || p["is_uplink"] != false {
-				return 0
+				return 0, false
 			}
 			row = p
 		}
 	}
 	if row == nil || row["mac_table"] != nil {
-		return 0
+		return 0, false
 	}
 	counts := map[string]int{}
 	ips := map[string]int{}
@@ -44,7 +44,7 @@ func populateLANAccounting(fields map[string]any, gateway, peer string, snapshot
 		b := t.Binding
 		mac, err := net.ParseMAC(b.MAC)
 		if err != nil || len(mac) != 6 || mac.String() != b.MAC || mac[0]&1 != 0 || [6]byte(mac) == [6]byte{} || b.MAC == gateway || b.MAC == peer || b.VLAN != 1 || seen[b.MAC] || counts[b.MAC] != 1 || ips[b.IP.String()] != 1 || !b.IP.Is4() || b.IP == snapshot.LANAssociation.IPv4.Addr() || !snapshot.LANAssociation.IPv4.Contains(b.IP) || !(telemetry.LANAssociation{Bridge: snapshot.LANAssociation.Bridge, IPv4: netip.PrefixFrom(b.IP, snapshot.LANAssociation.IPv4.Bits())}).Valid() {
-			return 0
+			return 0, false
 		}
 		mapped := 0
 		for _, name := range snapshot.CompanionLAN {
@@ -53,7 +53,7 @@ func populateLANAccounting(fields map[string]any, gateway, peer string, snapshot
 			}
 		}
 		if mapped != 1 {
-			return 0
+			return 0, false
 		}
 		current := false
 		for _, c := range snapshot.WiredClients {
@@ -63,11 +63,11 @@ func populateLANAccounting(fields map[string]any, gateway, peer string, snapshot
 			}
 		}
 		if !current {
-			return 0
+			return 0, false
 		}
 		seen[b.MAC] = true
 		out = append(out, map[string]any{"mac": b.MAC, "ip": b.IP.String(), "vlan": b.VLAN, "age": 0, "static": false, "rx_bytes": t.Download, "tx_bytes": t.Upload})
 	}
 	row["mac_table"] = out
-	return len(out)
+	return len(out), true
 }

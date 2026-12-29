@@ -219,6 +219,15 @@ Omit both client_accounting and controller.api to retain default behavior.
 With PVE guests, the explicit same-site `client_ownership: pve-preferred`
 option prevents upstream forwarding observations from competing with the
 logical guest association, with the same accepted-omission safeguards.
+Gateway accounting likewise omits MACs in the last complete PVE guest
+inventory, including stopped guests and temporarily unavailable nodes; a gateway
+MAC-table entry can otherwise change the native topology parent. A guest
+association waits for an authenticated gateway withdrawal when needed. Only a
+new complete node inventory can release its configured-MAC reservations
+within the running process.
+PVE guests retain their source-native port telemetry; gateway sampled
+routed counters are not duplicated for those guests. Other eligible
+clients retain the existing accounting behavior.
 An operator-verified actual PVE bridge identity can let a native upstream
 switch correlate the real MAC; it does not prove any particular parent or
 port. Do not guess an uplink hint. Existing compact explicit parent hints cannot

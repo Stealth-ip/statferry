@@ -22,11 +22,12 @@ func buildGatewayPayload(record identity.Record, key string, ports []config.Port
 	return buildGatewayPayloadWithAccounting(record, key, ports, started, now, snapshot, peerMAC, virtualWAN, canReassign, nil)
 }
 func buildGatewayPayloadWithAccounting(record identity.Record, key string, ports []config.Port, started, now time.Time, snapshot func(time.Time) telemetry.Snapshot, peerMAC string, virtualWAN, canReassign bool, accounting []telemetry.ConntrackTotal) ([]byte, error) {
-	payload, _, err := buildGatewayPayloadWithAccountingCount(record, key, ports, started, now, snapshot, peerMAC, virtualWAN, canReassign, accounting)
+	payload, _, _, err := buildGatewayPayloadWithAccountingCount(record, key, ports, started, now, snapshot, peerMAC, virtualWAN, canReassign, accounting)
 	return payload, err
 }
-func buildGatewayPayloadWithAccountingCount(record identity.Record, key string, ports []config.Port, started, now time.Time, snapshot func(time.Time) telemetry.Snapshot, peerMAC string, virtualWAN, canReassign bool, accounting []telemetry.ConntrackTotal) ([]byte, int, error) {
+func buildGatewayPayloadWithAccountingCount(record identity.Record, key string, ports []config.Port, started, now time.Time, snapshot func(time.Time) telemetry.Snapshot, peerMAC string, virtualWAN, canReassign bool, accounting []telemetry.ConntrackTotal) ([]byte, int, bool, error) {
 	accountingCount := 0
+	accountingTable := false
 	fields := informIdentity(record, key, now)
 	if canReassign {
 		fields["usg_caps"] = wanReassignmentCapability
@@ -120,7 +121,7 @@ func buildGatewayPayloadWithAccountingCount(record identity.Record, key string, 
 	if record.Session.Adopted && !synthetic {
 		if peerMAC != "" {
 			populateLANAssociation(fields, record.MAC, measured.LANAssociation)
-			accountingCount = populateLANAccounting(fields, record.MAC, peerMAC, measured, accounting)
+			accountingCount, accountingTable = populateLANAccounting(fields, record.MAC, peerMAC, measured, accounting)
 		}
 		for _, port := range ports {
 			if port.Role == "lan" && (port.Slot != gatewayProfile.LogicalUplink || (!virtualWAN && peerMAC == "")) {
@@ -130,9 +131,9 @@ func buildGatewayPayloadWithAccountingCount(record identity.Record, key string, 
 	}
 	payload, err := json.Marshal(fields)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, false, err
 	}
-	return payload, accountingCount, nil
+	return payload, accountingCount, accountingTable, nil
 }
 
 func informIdentity(record identity.Record, key string, now time.Time) map[string]any {

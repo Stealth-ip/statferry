@@ -3,6 +3,7 @@ package projection
 import (
 	"statferry/internal/identity"
 	"statferry/internal/profile"
+	"statferry/internal/telemetry"
 	"time"
 )
 
@@ -15,6 +16,9 @@ type routerClientOwner struct {
 	rows                      map[SwitchClientRow]int
 	claims                    map[string]bool
 	inFlight                  bool
+	gatewayClaims             map[string]bool
+	gatewaySequence           uint64
+	gatewayInFlight           bool
 }
 
 // ConfigureClientOwnership installs a compact-only, bounded first-attempt
@@ -90,7 +94,7 @@ func (c *PVEMulti) RegisterRouter(record identity.Record, maxAge time.Duration) 
 		}
 		n = &routerClientOwner{binding: record.Binding, mac: record.MAC, maxAge: maxAge}
 		c.routers[id] = n
-	} else if n.binding != record.Binding || n.mac != record.MAC || n.maxAge != maxAge || n.inFlight {
+	} else if n.binding != record.Binding || n.mac != record.MAC || n.maxAge != maxAge || n.inFlight || n.gatewayInFlight {
 		return 0, ErrMultiScope
 	}
 	// The primary was admitted by the shared root; reserve it only after
@@ -315,4 +319,98 @@ func (c *PVEMulti) PrepareRouter(id string, epoch, revision uint64, now time.Tim
 		}
 	}
 	return allowed, finish
+}
+
+// PrepareGatewayAccounting grants a separate wire reservation for the paired
+// gateway's accounting rows. A gateway row is also a topology claim in
+// Network, even when it is meant only to carry counters. Sharing its MAC
+// with a PVE access port must therefore use the same omission/ACK barrier.
+// Gateway accounting and its own Flex FDB are intentionally not exclusive.
+func (c *PVEMulti) PrepareGatewayAccounting(id string, epoch uint64, observedAt, now time.Time, rows []telemetry.ConntrackTotal) ([]telemetry.ConntrackTotal, func(bool)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := c.routers[id]
+	if n == nil || n.epoch != epoch || n.gatewayInFlight {
+		return nil, func(bool) {}
+	}
+	now = c.evaluationTime(now)
+	sent := map[string]bool{}
+	var allowed []telemetry.ConntrackTotal
+	// Keep known PVE guest MACs out of the gateway's accounting table
+	// across transient inventory failures or momentarily unavailable slots.
+	// Only a new complete inventory for that node can remove this reservation.
+	c.freshSnapshots(now)
+	reserved := c.reservedMACs()
+	blocked := func(mac string) bool {
+		if reserved[mac] || c.outstandingPVELogicalMAC(mac) || c.outstandingGatewayMAC(id, mac) {
+			return true
+		}
+		for _, node := range c.nodes {
+			if node.gatewayKnown[mac] {
+				return true
+			}
+		}
+		return false
+	}
+	// Ordinary no-sample frames must not clear unrelated live accounting.
+	// An explicit empty table is needed only for a potential competing claim
+	// (or to drain the bounded pending ledger).
+	for mac := range n.gatewayClaims {
+		if blocked(mac) {
+			allowed = []telemetry.ConntrackTotal{}
+			break
+		}
+	}
+	if len(rows) <= telemetry.MaxConntrackBindings && c.clientsReady() && n.fresh(now) && n.observedAt == observedAt {
+		counts := map[string]int{}
+		for _, row := range rows {
+			counts[row.Binding.MAC]++
+		}
+		for _, row := range rows {
+			mac := row.Binding.MAC
+			if counts[mac] != 1 || !identity.ValidCompanionMAC(mac) || blocked(mac) {
+				continue
+			}
+			sent[mac] = true
+			allowed = append(allowed, row)
+		}
+	}
+	additions := 0
+	for mac := range sent {
+		if !n.gatewayClaims[mac] {
+			additions++
+		}
+	}
+	if len(n.gatewayClaims)+additions > maxPendingPVEClaims {
+		sent = map[string]bool{}
+		allowed = []telemetry.ConntrackTotal{}
+	}
+	if n.gatewayClaims == nil {
+		n.gatewayClaims = map[string]bool{}
+	}
+	for mac := range sent {
+		n.gatewayClaims[mac] = true
+	}
+	n.gatewaySequence++
+	n.gatewayInFlight = true
+	seq := n.gatewaySequence
+	return allowed, func(accepted bool) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if cur := c.routers[id]; cur != nil && cur.epoch == epoch && cur.gatewaySequence == seq && cur.gatewayInFlight {
+			cur.gatewayInFlight = false
+			if accepted && allowed != nil {
+				cur.gatewayClaims = sent
+			}
+		}
+	}
+}
+
+func (c *PVEMulti) outstandingGatewayMAC(except, mac string) bool {
+	for id, n := range c.routers {
+		if id != except && n.gatewayClaims[mac] {
+			return true
+		}
+	}
+	return false
 }

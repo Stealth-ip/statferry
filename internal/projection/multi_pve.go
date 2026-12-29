@@ -23,14 +23,15 @@ type claimKey struct {
 	vmid        int
 }
 type pveMultiNode struct {
-	scope      PVEMultiScope
-	layout     *PVE
-	observedAt time.Time
-	lldp       proxmox.LLDPObservation
-	lastLLDPAt time.Time
-	nics       map[PVENICKey]string // all visible selected configured NICs, even overflow
-	guests     map[int]bool
-	ipv4       []configuredIPv4Claim
+	scope        PVEMultiScope
+	layout       *PVE
+	observedAt   time.Time
+	lldp         proxmox.LLDPObservation
+	lastLLDPAt   time.Time
+	nics         map[PVENICKey]string // all visible selected configured NICs, even overflow
+	gatewayKnown map[string]bool      // last complete selected NIC inventory; transient loss is not removal
+	guests       map[int]bool
+	ipv4         []configuredIPv4Claim
 	// Claims are potential wire ownership, not FDB. Reserve before a request:
 	// a transport error does not prove the controller did not process a frame.
 	claims        map[claimKey]bool
@@ -180,6 +181,7 @@ func (c *PVEMulti) Observe(index int, inv proxmox.Inventory, now time.Time) (PVE
 	}
 	n.observedAt = inv.ObservedAt
 	n.nics = map[PVENICKey]string{}
+	n.gatewayKnown = map[string]bool{}
 	n.guests = map[int]bool{}
 	n.ipv4 = nil
 	if ip := boundManagementIPv4(inv, n.scope.Binding.Bridge); ip.IsValid() {
@@ -189,6 +191,9 @@ func (c *PVEMulti) Observe(index int, inv proxmox.Inventory, now time.Time) (PVE
 		n.guests[g.VMID] = true
 		for _, nic := range g.NICs {
 			n.nics[PVENICKey{Kind: string(g.Kind), VMID: g.VMID, Index: nic.Key.Index}] = nic.MAC
+			if identity.ValidCompanionMAC(nic.MAC) {
+				n.gatewayKnown[nic.MAC] = true
+			}
 			if ip := staticGuestIPv4(nic); ip.IsValid() {
 				n.ipv4 = append(n.ipv4, configuredIPv4Claim{mac: nic.MAC, addr: ip})
 			}
@@ -382,7 +387,7 @@ func (c *PVEMulti) Prepare(index int, now time.Time) (PVESnapshot, func(bool), P
 			case routerCounts[mac] > 1 || routerCounts[mac] == 1 && !c.preferPVE:
 				s.LogicalClient = nil
 				report.ConflictingSlots++
-			case c.outstandingRouterMAC("", mac):
+			case c.outstandingRouterMAC("", mac) || c.outstandingGatewayMAC("", mac):
 				s.LogicalClient = nil
 				report.WaitingForWithdrawal++
 			}
@@ -492,7 +497,7 @@ func (c *PVEMulti) reserveDeviceMAC(mac string, binding identity.Binding, physic
 			}
 		}
 	}
-	if c.outstandingRouterMAC("", mac) || !physical && c.routerCounts(now)[mac] > 0 {
+	if c.outstandingRouterMAC("", mac) || c.outstandingGatewayMAC("", mac) || !physical && c.routerCounts(now)[mac] > 0 {
 		return ErrMultiScope
 	}
 	c.reserved[mac] = true
