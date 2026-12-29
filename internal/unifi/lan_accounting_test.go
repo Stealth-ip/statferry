@@ -66,3 +66,35 @@ func TestGatewayObservedAccountingOnlyExactLogicalBinding(t *testing.T) {
 		t.Fatal("duplicate binding emitted")
 	}
 }
+
+func TestGatewayExplicitAccountingWithdrawal(t *testing.T) {
+	now := time.Now()
+	s := telemetry.Snapshot{Freshness: telemetry.Fresh, ObservedAt: now, CompanionLAN: &[8]string{"ether2"}, LANAssociation: telemetry.LANAssociation{Bridge: "bridge", IPv4: netip.MustParsePrefix("192.0.2.1/24")}}
+	r := identity.Record{MAC: "02:00:00:00:00:01", Session: identity.Session{Adopted: true}}
+	ports := []config.Port{{Slot: 5, Role: "wan", CounterSource: "wan"}}
+	build := func(rows []telemetry.ConntrackTotal, want bool) {
+		t.Helper()
+		raw, count, table, e := buildGatewayPayloadWithAccountingCount(r, adoptedKey, ports, now, now, func(time.Time) telemetry.Snapshot { return s }, "02:00:00:00:00:02", false, false, rows)
+		if e != nil || count != 0 || table != want {
+			t.Fatalf("table=%t count=%d error=%v", table, count, e)
+		}
+		fields := decodePayload(t, raw)
+		found := false
+		for _, v := range fields["port_table"].([]any) {
+			row := v.(map[string]any)
+			if tbl, ok := row["mac_table"].([]any); ok {
+				found = true
+				if len(tbl) != 0 || row["ifname"] != "eth5" {
+					t.Fatal("invalid withdrawal")
+				}
+			}
+		}
+		if found != want {
+			t.Fatal("wrong wire withdrawal indication")
+		}
+	}
+	build(nil, false)                         // unchanged when optional accounting is disabled
+	build([]telemetry.ConntrackTotal{}, true) // explicit withdrawal when enabled
+	s.Freshness = telemetry.Stale
+	build([]telemetry.ConntrackTotal{}, false)
+}

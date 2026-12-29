@@ -479,6 +479,13 @@ func runMeasuredPrepared(ctx context.Context, settings config.Config, state, com
 					workers.Wait()
 					return err
 				}
+				if err = client.ConfigureGatewayAccountingOwnership(func(now time.Time, measured telemetry.Snapshot, rows []telemetry.ConntrackTotal) ([]telemetry.ConntrackTotal, func(bool)) {
+					return ownership.PrepareGatewayAccounting(ownerID, epoch, measured.ObservedAt, now, rows)
+				}); err != nil {
+					stopPolling()
+					workers.Wait()
+					return err
+				}
 				logger.Info("optional observed accounting configured", "mode", "sampled-lower-bound")
 				workers.Go(func() { accounting.run(pollCtx) })
 			}

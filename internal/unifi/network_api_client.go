@@ -113,3 +113,15 @@ func (c *Client) NetworkLANCounterScope() uint64 {
 	}
 	return c.networkAPI.ScopeEpoch()
 }
+
+// ConfigureGatewayAccountingOwnership is used only by compact sources sharing
+// a topology coordinator. It filters just before rendering, after proof and
+// fresh counter sampling, and keeps reservations until an exact acknowledged
+// table (including an empty withdrawal) has been sent.
+func (c *Client) ConfigureGatewayAccountingOwnership(prepare func(time.Time, telemetry.Snapshot, []telemetry.ConntrackTotal) ([]telemetry.ConntrackTotal, func(bool))) error {
+	if c.observedAccounting == nil || c.gatewayAccountingPrepare != nil || prepare == nil {
+		return errNetworkProof
+	}
+	c.gatewayAccountingPrepare = prepare
+	return nil
+}

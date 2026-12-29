@@ -382,7 +382,7 @@ func (c *PVEMulti) Prepare(index int, now time.Time) (PVESnapshot, func(bool), P
 			case routerCounts[mac] > 1 || routerCounts[mac] == 1 && !c.preferPVE:
 				s.LogicalClient = nil
 				report.ConflictingSlots++
-			case c.outstandingRouterMAC("", mac):
+			case c.outstandingRouterMAC("", mac) || c.outstandingGatewayMAC("", mac):
 				s.LogicalClient = nil
 				report.WaitingForWithdrawal++
 			}
@@ -492,7 +492,7 @@ func (c *PVEMulti) reserveDeviceMAC(mac string, binding identity.Binding, physic
 			}
 		}
 	}
-	if c.outstandingRouterMAC("", mac) || !physical && c.routerCounts(now)[mac] > 0 {
+	if c.outstandingRouterMAC("", mac) || c.outstandingGatewayMAC("", mac) || !physical && c.routerCounts(now)[mac] > 0 {
 		return ErrMultiScope
 	}
 	c.reserved[mac] = true

@@ -47,6 +47,7 @@ type Client struct {
 	apiSession                 *apiSessionLiveness
 	observedAccounting         func(time.Time, telemetry.Snapshot) []telemetry.ConntrackTotal
 	observedAccountingWait     func(context.Context, time.Duration)
+	gatewayAccountingPrepare   func(time.Time, telemetry.Snapshot, []telemetry.ConntrackTotal) ([]telemetry.ConntrackTotal, func(bool))
 	lastAcceptedAccountingRows int
 	started                    time.Time
 	snapshot                   func(time.Time) telemetry.Snapshot
@@ -302,7 +303,17 @@ func (c *Client) exchange(ctx context.Context, now time.Time) error {
 				rows = nil
 			}
 		}
-		payload, accountingCount, err = buildGatewayPayloadWithAccountingCount(record, key, ports, c.started, now, snapshot, peerMAC, virtualWAN, canReassign, rows)
+		var table bool
+		if record.Session.Adopted && peerMAC != "" && c.gatewayAccountingPrepare != nil {
+			rows, ownershipFinish = c.gatewayAccountingPrepare(time.Now(), measured, rows)
+		}
+		payload, accountingCount, table, err = buildGatewayPayloadWithAccountingCount(record, key, ports, c.started, now, snapshot, peerMAC, virtualWAN, canReassign, rows)
+		// Only an explicitly rendered table plus an authenticated GCM response
+		// can release a possible previous gateway ownership reservation.
+		if ownershipFinish != nil {
+			finish := ownershipFinish
+			ownershipFinish = func(ok bool) { finish(ok && table && useGCM) }
+		}
 	} else if record.Model == profile.Switch48G2 && c.pveSnapshot != nil {
 		var snap projection.PVESnapshot
 		if c.pvePrepare != nil && record.Session.Adopted {
