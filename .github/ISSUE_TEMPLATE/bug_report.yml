@@ -1,0 +1,97 @@
+name: Bug report
+description: Report a reproducible problem with StatFerry.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve StatFerry! Please [search existing issues](https://github.com/Stealth-ip/statferry/issues?q=is%3Aissue) first.
+
+        **This report is public.** Never include passwords, tokens, API keys, IP or MAC addresses, hostnames, serial numbers, site names, or other private network information. Replace them with synthetic identifiers and reserved addresses (for example, 192.0.2.1). For a suspected vulnerability, follow the [security policy](https://github.com/Stealth-ip/statferry/blob/main/SECURITY.md) instead of opening a public issue.
+
+  - type: input
+    id: version
+    attributes:
+      label: StatFerry version or image
+      description: Provide the release tag, SHA build, image digest, or output of -version.
+      placeholder: "v0.2.0, sha-..., or ghcr.io/stealth-ip/statferry:..."
+    validations:
+      required: true
+
+  - type: dropdown
+    id: sources
+    attributes:
+      label: Data sources
+      options:
+        - MikroTik RouterOS only
+        - Proxmox VE only
+        - MikroTik RouterOS and Proxmox VE
+        - Other / not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: RouterOS mode (if applicable)
+      options:
+        - Gateway only
+        - Switch only
+        - Gateway and LAN companion switch
+        - Not applicable / not sure
+
+  - type: input
+    id: platform
+    attributes:
+      label: Platform and architecture
+      description: Where and how is StatFerry running?
+      placeholder: "Docker Compose on Debian, linux/amd64"
+
+  - type: textarea
+    id: versions
+    attributes:
+      label: Other relevant versions and hardware
+      description: Include only the components involved; no serial numbers or identifying information.
+      placeholder: |
+        UniFi OS Server / Network application version:
+        RouterOS version and router model:
+        Proxmox VE version:
+        StatFerry configuration format (legacy / v2 / compact v3):
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Describe the smallest reproducible scenario, ideally in a separate test site. Include relevant actions and when the problem appears.
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+      placeholder: |
+        Expected:
+
+        Actual:
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Relevant configuration, diagnostics or screenshots
+      description: |
+        Optional: include only a minimal sanitized YAML excerpt, relevant log lines, or [read-only doctor results](https://github.com/Stealth-ip/statferry/blob/main/docs/DOCTOR.md). Review every screenshot and excerpt for private information before sharing. Do not upload full configs, logs, identity/state files, credential files or raw packet captures. A successful compact doctor checks sources, not controller adoption.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and removed sensitive information from my report.
+          required: true
