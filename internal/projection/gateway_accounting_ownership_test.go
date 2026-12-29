@@ -73,6 +73,8 @@ func TestGatewayAccountingPVEHandoff(t *testing.T) {
 	prepare(later, 1, true)
 	_, finish, _ = c.Prepare(0, later)
 	finish(true)
+	prepare(later, 1, true)                           // transient inventory loss is not proof of removal
+	multiObserve(t, c, 0, multiInv(scopes, 0, later)) // complete fresh inventory confirms removal
 	prepare(later, 2, true)
 	// No-current-sample frames preserve prior accounting claims; they are
 	// not an explicit table replacement.

@@ -336,11 +336,21 @@ func (c *PVEMulti) PrepareGatewayAccounting(id string, epoch uint64, observedAt,
 	now = c.evaluationTime(now)
 	sent := map[string]bool{}
 	var allowed []telemetry.ConntrackTotal
-	facts := c.pveClientFacts(now)
+	// Keep known PVE guest MACs out of the gateway's accounting table
+	// across transient inventory failures or momentarily unavailable slots.
+	// Only a new complete inventory for that node can remove this reservation.
+	c.freshSnapshots(now)
 	reserved := c.reservedMACs()
 	blocked := func(mac string) bool {
-		fact := facts[mac]
-		return reserved[mac] || fact.disputed || fact.eligible > 0 || c.outstandingPVELogicalMAC(mac) || c.outstandingGatewayMAC(id, mac)
+		if reserved[mac] || c.outstandingPVELogicalMAC(mac) || c.outstandingGatewayMAC(id, mac) {
+			return true
+		}
+		for _, node := range c.nodes {
+			if node.gatewayKnown[mac] {
+				return true
+			}
+		}
+		return false
 	}
 	// Ordinary no-sample frames must not clear unrelated live accounting.
 	// An explicit empty table is needed only for a potential competing claim
